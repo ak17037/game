@@ -1,0 +1,28 @@
+// Bundles every page entry into dist/ as classic scripts so the game also
+// runs when index.html is opened straight from disk (file://).
+import * as esbuild from 'esbuild';
+import { readdirSync } from 'node:fs';
+
+const pages = readdirSync('src/pages').filter((f) => f.endsWith('.js'));
+const options = {
+  entryPoints: pages.map((p) => `src/pages/${p}`),
+  outdir: 'dist',
+  bundle: true,
+  format: 'iife',
+  target: ['es2020'],
+  minify: !process.argv.includes('--dev'),
+  sourcemap: process.argv.includes('--dev') ? 'inline' : false,
+  legalComments: 'none',
+  logLevel: 'info',
+};
+
+if (process.argv.includes('--watch') || process.argv.includes('--serve')) {
+  const ctx = await esbuild.context(options);
+  await ctx.watch();
+  if (process.argv.includes('--serve')) {
+    const { port } = await ctx.serve({ servedir: '.', port: 5173 });
+    console.log(`Serving on http://localhost:${port}`);
+  }
+} else {
+  await esbuild.build(options);
+}

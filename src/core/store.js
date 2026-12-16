@@ -1,0 +1,108 @@
+// Persistent save game in localStorage. Every page reads and writes through here.
+import { CARS, TRACKS, TIMES, WEATHER, MODES, DIFFICULTY, carById, trackById } from './data.js';
+
+const KEY = 'horizon-run-save-v2';
+
+export function defaultSetup(car) {
+  return {
+    frontWing: 5, rearWing: 6,
+    rideF: Math.round(car.aero.hOpt * 1000 + 5), rideR: Math.round(car.aero.hOpt * 1000 + 15),
+    springF: car.springs[0], springR: car.springs[1],
+    arbF: 6, arbR: 5,
+    brakeBias: Math.round(car.brakeBias * 100), brakePressure: 100,
+    diffPower: 55, diffCoast: 35, preload: 80,
+    finalDrive: 0, // percent change from stock
+    compound: 'medium', pressureF: 24.5, pressureR: 24.0,
+    camberF: -3.0, camberR: -2.0,
+    fuel: car.fuelDefault,
+  };
+}
+
+function defaults() {
+  const setups = {};
+  for (const c of CARS) setups[c.id] = defaultSetup(c);
+  const colors = {};
+  for (const c of CARS) colors[c.id] = { body: c.color, accent: c.accent };
+  return {
+    version: 2,
+    profile: { name: 'Driver', code: 'YOU', number: 17, created: Date.now(), races: 0, wins: 0, podiums: 0, poles: 0, fastestLaps: 0, distance: 0, penalties: 0, records: {}, history: [] },
+    garage: { carId: 'apex', colors },
+    setups,
+    event: { mode: 'grandprix', trackId: 'suncoast', laps: 5, opponents: 7, difficulty: 'club', weather: 'dry', time: 'golden', startPos: 'back', rules: { damage: true, tyreWear: true, fuel: true, penalties: true, flags: true, drs: true, ghost: true } },
+    championship: null,
+    settings: {
+      quality: 'high', resolution: 1, shadows: true, bloom: true, motionBlur: false, particles: true,
+      camera: 'chase', fov: 62, shake: 0.6, units: 'kmh',
+      abs: true, tc: true, steeringAid: true, autoGears: true, racingLine: 'braking', autoDrs: false,
+      volume: 0.8, engineVolume: 0.9, sfxVolume: 0.8, showFps: false, sensitivity: 1, deadzone: 0.08,
+    },
+    lastResult: null,
+    ghosts: {},
+  };
+}
+
+function merge(base, extra) {
+  if (!extra || typeof extra !== 'object' || Array.isArray(extra)) return extra === undefined ? base : extra;
+  const out = { ...base };
+  for (const k of Object.keys(extra)) {
+    out[k] = base && typeof base[k] === 'object' && !Array.isArray(base[k]) && base[k] !== null ? merge(base[k], extra[k]) : extra[k];
+  }
+  return out;
+}
+
+// An old or hand-edited save must never leave an id the pages cannot look up.
+function sanitize(d) {
+  const base = defaults();
+  const ev = d.event;
+  const ok = (v, table) => Object.prototype.hasOwnProperty.call(table, v);
+  if (!ok(ev.mode, MODES)) ev.mode = base.event.mode;
+  if (!TRACKS.some((t) => t.id === ev.trackId)) ev.trackId = base.event.trackId;
+  if (!ok(ev.weather, WEATHER)) ev.weather = base.event.weather;
+  if (ev.time !== 'auto' && !ok(ev.time, TIMES)) ev.time = base.event.time;
+  if (!ok(ev.difficulty, DIFFICULTY)) ev.difficulty = base.event.difficulty;
+  if (!['pole', 'middle', 'back', 'random'].includes(ev.startPos)) ev.startPos = base.event.startPos;
+  ev.laps = Math.min(30, Math.max(1, Math.round(+ev.laps) || base.event.laps));
+  ev.opponents = Math.min(9, Math.max(1, Math.round(+ev.opponents) || base.event.opponents));
+  if (!CARS.some((c) => c.id === d.garage.carId)) d.garage.carId = base.garage.carId;
+  for (const c of CARS) {
+    if (!d.setups[c.id] || typeof d.setups[c.id] !== 'object') d.setups[c.id] = base.setups[c.id];
+    if (!d.garage.colors[c.id]) d.garage.colors[c.id] = base.garage.colors[c.id];
+  }
+  const ch = d.championship;
+  if (ch && (!Array.isArray(ch.tracks) || !ch.tracks.every((id) => TRACKS.some((t) => t.id === id)) || typeof ch.standings !== 'object')) d.championship = null;
+  return d;
+}
+
+let cache = null;
+export function load() {
+  if (cache) return cache;
+  let saved = null;
+  try { saved = JSON.parse(localStorage.getItem(KEY) || 'null'); } catch (_) { saved = null; }
+  cache = sanitize(merge(defaults(), saved || {}));
+  return cache;
+}
+
+export function save(data = cache) {
+  cache = data;
+  try { localStorage.setItem(KEY, JSON.stringify(data)); } catch (_) { /* storage full or blocked */ }
+}
+
+export function update(fn) { const d = load(); fn(d); save(d); return d; }
+
+export function resetAll() { cache = defaults(); save(cache); return cache; }
+
+export const currentCar = () => carById(load().garage.carId);
+export const currentSetup = () => { const d = load(); const car = currentCar(); return { ...defaultSetup(car), ...(d.setups[car.id] || {}) }; };
+export const currentTrack = () => trackById(load().event.trackId);
+
+export function recordKey(trackId, carId) { return `${trackId}|${carId}`; }
+
+export function formatTime(t, plus = false) {
+  if (t == null || !isFinite(t)) return '--:--.---';
+  const sign = t < 0 ? '-' : plus ? '+' : '';
+  t = Math.abs(t);
+  const m = Math.floor(t / 60), s = t - m * 60;
+  return m > 0 ? `${sign}${m}:${s.toFixed(3).padStart(6, '0')}` : `${sign}${s.toFixed(3)}`;
+}
+
+export function speedUnit(ms, units) { return units === 'mph' ? ms * 2.23694 : ms * 3.6; }
