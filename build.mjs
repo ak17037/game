@@ -1,7 +1,7 @@
 // Bundles every page entry into dist/ as classic scripts so the game also
 // runs when index.html is opened straight from disk (file://).
 import * as esbuild from 'esbuild';
-import { readdirSync } from 'node:fs';
+import { cpSync, mkdirSync, readdirSync, rmSync } from 'node:fs';
 
 const pages = readdirSync('src/pages').filter((f) => f.endsWith('.js'));
 const options = {
@@ -25,4 +25,13 @@ if (process.argv.includes('--watch') || process.argv.includes('--serve')) {
   }
 } else {
   await esbuild.build(options);
+
+  // Stage only runtime assets into public/ for Vercel static deployments.
+  rmSync('public', { recursive: true, force: true });
+  mkdirSync('public', { recursive: true });
+  for (const file of readdirSync('.')) {
+    if (file.endsWith('.html')) cpSync(file, `public/${file}`);
+  }
+  cpSync('css', 'public/css', { recursive: true });
+  cpSync('dist', 'public/dist', { recursive: true });
 }
