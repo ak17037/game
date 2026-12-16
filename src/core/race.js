@@ -42,7 +42,7 @@ export class Race {
 
   buildGrid() {
     const tr = this.track, cfg = this.cfg;
-    const opts = { abs: cfg.assists.abs, tc: cfg.assists.tc, wet: this.wet, ambient: this.ambient, damage: this.rules.damage, tyreWear: this.rules.tyreWear, fuel: this.rules.fuel };
+    const opts = { abs: cfg.assists.abs, tc: cfg.assists.tc, esc: cfg.assists.esc, wet: this.wet, ambient: this.ambient, damage: this.rules.damage, tyreWear: this.rules.tyreWear, fuel: this.rules.fuel };
     const player = {
       id: 'player', isPlayer: true, name: cfg.profile.name, code: cfg.profile.code || 'YOU', number: cfg.profile.number,
       car: cfg.car, setup: cfg.setup, color: cfg.colors.body, accent: cfg.colors.accent,
@@ -64,7 +64,7 @@ export class Race {
 
     const hist = Math.ceil(((this.laps + 2) * tr.length + 600) / HIST_STEP);
     order.forEach((d, k) => {
-      const v = new Vehicle(d.car, d.setup, { ...opts, abs: d.isPlayer ? opts.abs : true, tc: d.isPlayer ? opts.tc : true });
+      const v = new Vehicle(d.car, d.setup, { ...opts, abs: d.isPlayer ? opts.abs : true, tc: d.isPlayer ? opts.tc : true, esc: d.isPlayer ? opts.esc : false });
       const entry = {
         ...d, vehicle: v, grid: k, dist: 0, lastS: 0, lap: 0, nextLine: this.timeTrial ? 0 : tr.length,
         lapStart: 0, sectorStart: 0, sector: 0, sectorTimes: [null, null, null], lastLap: null, bestLap: null, laps: [],
@@ -223,6 +223,8 @@ export class Race {
         const hit = obb(A, B);
         if (!hit) continue;
         resolve(A, B, hit);
+        // being shoved by another car must not push either one through a wall
+        A.collideBarriers(this.track, A.q); B.collideBarriers(this.track, B.q);
         const impact = hit.impact;
         if (impact > 0.8) {
           this.events.push({ type: 'contact', speed: impact, x: hit.cx, z: hit.cz, player: E[i].isPlayer || E[j].isPlayer });
@@ -584,16 +586,19 @@ function resolve(A, B, h) {
   const vn = vrel[0] * n[0] + vrel[1] * n[1];
   if (vn >= 0) return;
   const crA = rA[1] * n[0] - rA[0] * n[1], crB = rB[1] * n[0] - rB[0] * n[1];
-  const e = 0.25;
-  const j = -(1 + e) * vn / (1 / mA + 1 / mB + crA * crA / IA + crB * crB / IB);
+  // Bodywork crumples and tyres scrub, so contacts transfer less spin than a
+  // rigid-body bounce would: soften the rotational response.
+  const e = 0.15, spinK = 0.5;
+  const IA2 = IA / spinK, IB2 = IB / spinK;
+  const j = -(1 + e) * vn / (1 / mA + 1 / mB + crA * crA / IA2 + crB * crB / IB2);
   // friction
   const t = [-n[1], n[0]];
   const vt = vrel[0] * t[0] + vrel[1] * t[1];
   const ctA = rA[1] * t[0] - rA[0] * t[1], ctB = rB[1] * t[0] - rB[0] * t[1];
-  let jt = -vt / (1 / mA + 1 / mB + ctA * ctA / IA + ctB * ctB / IB);
-  jt = clamp(jt, -0.3 * j, 0.3 * j);
+  let jt = -vt / (1 / mA + 1 / mB + ctA * ctA / IA2 + ctB * ctB / IB2);
+  jt = clamp(jt, -0.2 * j, 0.2 * j);
   const ix = n[0] * j + t[0] * jt, iz = n[1] * j + t[1] * jt;
-  A.vx -= ix / mA; A.vz -= iz / mA; A.r -= (rA[1] * ix - rA[0] * iz) / IA;
-  B.vx += ix / mB; B.vz += iz / mB; B.r += (rB[1] * ix - rB[0] * iz) / IB;
+  A.vx -= ix / mA; A.vz -= iz / mA; A.r -= (rA[1] * ix - rA[0] * iz) / IA2;
+  B.vx += ix / mB; B.vz += iz / mB; B.r += (rB[1] * ix - rB[0] * iz) / IB2;
   h.impact = -vn;
 }

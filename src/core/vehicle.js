@@ -1,8 +1,15 @@
-// Vehicle dynamics: planar rigid body with four independently simulated
-// wheels. Includes a combined-slip "magic formula" tyre, quasi-static load
-// transfer, aerodynamic drag/downforce with ground effect, slipstream and DRS,
-// engine + gearbox + limited-slip differentials, brakes with ABS and fade,
-// tyre temperature/wear, fuel burn and barrier collisions.
+// Vehicle dynamics. The chassis moves in the ground plane (x, z, yaw) and, on
+// top of that, the sprung body heaves, pitches and rolls on four suspension
+// corners. Each corner has a spring, a two-rate damper, an anti-roll bar link,
+// a bump stop and a droop limit, and carries an unsprung wheel that rides on
+// its own tyre spring over the road surface (kerbs, crests, compressions).
+// Tyre loads therefore build up and settle over time, the way a real car's
+// weight transfers. Roll centres and anti-dive/anti-squat send part of the
+// transfer straight through the linkages; body roll changes camber.
+// Also: combined-slip "magic formula" tyre, aerodynamic drag/downforce with
+// ground effect, slipstream and DRS, engine + gearbox + limited-slip
+// differentials, brakes with ABS and fade, tyre temperature/wear, fuel burn
+// and barrier collisions against the real wall lines.
 import { G, AIR_DENSITY, COMPOUNDS, SURFACES } from './data.js';
 import { SURF, SURF_NAMES } from './track.js';
 
@@ -54,7 +61,7 @@ export function buildParams(car, setup) {
   p.rideF = setup.rideF / 1000; p.rideR = setup.rideR / 1000;
   p.springF = setup.springF; p.springR = setup.springR;
   // Roll-stiffness distribution from anti-roll bars and springs.
-  const rollF = setup.arbF * 9 + setup.springF * 0.25, rollR = setup.arbR * 9 + setup.springR * 0.25;
+  const rollF = (setup.arbF * 9 + setup.springF * 0.5) * car.trackF ** 2, rollR = (setup.arbR * 7.5 + setup.springR * 0.5) * car.trackR ** 2;
   p.rsdF = clamp(rollF / (rollF + rollR), 0.3, 0.75);
   // Aero
   const ae = car.aero;
@@ -90,6 +97,23 @@ export function buildParams(car, setup) {
   p.camLatF = camLat(setup.camberF); p.camLatR = camLat(setup.camberR);
   p.camLongF = camLong(setup.camberF); p.camLongR = camLong(setup.camberR);
   p.camWearF = 1 + 0.07 * (Math.abs(setup.camberF) - 2); p.camWearR = 1 + 0.07 * (Math.abs(setup.camberR) - 2);
+  p.camF = Math.abs(setup.camberF); p.camR = Math.abs(setup.camberR);
+  // Suspension: wheel rates (N/m), anti-roll bars, dampers, tyre spring, geometry
+  const sg = car.susp || {};
+  p.mu = sg.unsprung ?? 42;
+  p.kF = setup.springF * 1000; p.kR = setup.springR * 1000;
+  p.karbF = setup.arbF * 9000; p.karbR = setup.arbR * 7500; // rear bars are thinner per click
+  p.kt = 320000; p.ct = 400;
+  p.rcF = sg.rcF ?? 0.05; p.rcR = sg.rcR ?? 0.08;
+  p.antiDive = sg.antiDive ?? 0.25; p.antiSquat = sg.antiSquat ?? 0.3;
+  p.camberGain = sg.camberGain ?? 0.55;
+  p.bumpTravel = sg.bumpTravel ?? 0.045; p.droop = sg.droop ?? 0.07;
+  // damper clicks -> damping ratio of the corner (bump ~0.055 per click, rebound ~0.09)
+  const msC = (car.mass + (setup.fuel || 0) * FUEL_DENSITY - 4 * p.mu);
+  const cornF = msC * p.fw / 2, cornR = msC * (1 - p.fw) / 2;
+  const crit = (k, m) => 2 * Math.sqrt(k * m);
+  p.cbF = crit(p.kF, cornF) * 0.055 * (setup.bumpF ?? 6); p.cbR = crit(p.kR, cornR) * 0.055 * (setup.bumpR ?? 6);
+  p.crF = crit(p.kF, cornF) * 0.09 * (setup.reboundF ?? 7); p.crR = crit(p.kR, cornR) * 0.09 * (setup.reboundR ?? 7);
   p.fuel0 = (setup.fuel || 0) * FUEL_DENSITY;
   p.steerLock = 0.42;
   p.rearGrip = car.rearGrip || (car.drivetrain === 'AWD' && car.frontWeight > 0.5 ? 1.02 : 1.07); // wider rear rubber
@@ -97,13 +121,16 @@ export function buildParams(car, setup) {
 }
 
 const WHEEL_NAMES = ['FL', 'FR', 'RL', 'RR'];
+// Points on the car's outline tested against the walls, as (forward, left)
+// fractions of the half-length and half-width: corners, sides and nose/tail.
+const CAR_OUTLINE = [1, 1, 1, -1, -1, 1, -1, -1, 1, 0, -1, 0, 0.45, 1, 0.45, -1, -0.45, 1, -0.45, -1];
 
 export class Vehicle {
   constructor(car, setup, opts = {}) {
     this.car = car;
     this.setup = setup;
     this.p = buildParams(car, setup);
-    this.opts = { abs: true, tc: true, wet: 0, ambient: 22, damage: true, tyreWear: true, fuel: true, ...opts };
+    this.opts = { abs: true, tc: true, esc: false, wet: 0, ambient: 22, damage: true, tyreWear: true, fuel: true, ...opts };
     const p = this.p;
     this.x = 0; this.z = 0; this.y = 0; this.yaw = 0;
     this.vx = 0; this.vz = 0; this.r = 0;
@@ -115,11 +142,12 @@ export class Vehicle {
     this.engineTorque = 0; this.power = 0;
     this.fuel = this.opts.fuel ? p.fuel0 : p.fuel0;
     this.damage = { front: 0, rear: 0, engine: 0, susp: 0 };
+    this.damagePull = 0; // bent steering pulls toward the side that was hit
     this.tow = 0; this.drsOpen = false; this.drsAvailable = false;
     this.downforceF = 0; this.downforceR = 0; this.drag = 0; this.cdA = p.cdA; this.clA = 0;
     this.rideHF = p.rideF; this.rideHR = p.rideR; this.bottoming = 0;
     this.brakeTemp = [this.opts.ambient + 200, this.opts.ambient + 200];
-    this.absActive = false; this.tcActive = false;
+    this.absActive = false; this.tcActive = false; this.escActive = false;
     this.wheels = [0, 1, 2, 3].map((i) => ({
       name: WHEEL_NAMES[i],
       front: i < 2, left: i % 2 === 0,
@@ -127,11 +155,17 @@ export class Vehicle {
       pL: (i % 2 === 0 ? 1 : -1) * (i < 2 ? p.trackF : p.trackR) / 2,
       omega: 0, angle: 0, steer: 0, fz: 0, fx: 0, fy: 0, kappa: 0, alpha: 0, slip: 0, slipPower: 0,
       temp: 82, core: 82, wear: 0, surface: SURF.ASPHALT, absScale: 1, rot: 0, lat: 0, offTrack: false,
+      zRel: 0, travel: 0, camber: 0, roadRate: 0,
     }));
     this.tcScale = 1;
     this.q = { i: -1, t: 0, s: 0, lat: 0, y: 0, grade: 0 };
     this.trackIdx = -1;
-    this.susp = { pitch: 0, pv: 0, roll: 0, rv: 0, heave: 0, hv: 0, bump: 0 };
+    this.susp = { pitch: 0, roll: 0, heave: 0, bump: 0 };
+    // vertical state, in the frame of the road tangent plane under the car:
+    // body heave h (m, up), pitch th (rad, nose up), roll ph (rad, left side up),
+    // wheel-centre heights zw, plus their rates. Zero = static equilibrium.
+    this.vs = { h: 0, vh: 0, th: 0, vth: 0, ph: 0, vph: 0, zw: [0, 0, 0, 0], vzw: [0, 0, 0, 0], road: [0, 0, 0, 0], curve: [0, 0, 0, 0], ft: [0, 0, 0, 0], fs: [0, 0, 0, 0], xs: [0, 0, 0, 0], init: false };
+    this.plankDrag = 0;
     this.events = [];
     this.lastImpact = 0;
     this.time = 0;
@@ -149,6 +183,11 @@ export class Vehicle {
     this.vx = this.vz = this.r = 0;
     for (const w of this.wheels) w.omega = 0;
     this.trackIdx = -1;
+    const vs = this.vs;
+    vs.h = vs.vh = vs.th = vs.vth = vs.ph = vs.vph = 0;
+    for (let i = 0; i < 4; i++) { vs.zw[i] = vs.vzw[i] = 0; vs.road[i] = 0; }
+    vs.init = false;
+    this.aySm = this.axSm = 0;
   }
 
   shift(dir) {
@@ -208,7 +247,7 @@ export class Vehicle {
     this.u = u; this.v = v; this.speed = speed;
 
     // ---------------------------------------------------------- steering
-    const steerTarget = clamp(c.steer, -1, 1) * p.steerLock + this.damage.susp * 0.02;
+    const steerTarget = clamp(c.steer, -1, 1) * p.steerLock + this.damage.susp * 0.005 * this.damagePull;
     const rate = 3.2 * dt;
     this.steerAngle += clamp(steerTarget - this.steerAngle, -rate, rate);
     const d = this.steerAngle, ack = 0.1 * Math.abs(d);
@@ -220,12 +259,9 @@ export class Vehicle {
     // ---------------------------------------------------------- aerodynamics
     const qd = 0.5 * AIR_DENSITY * speed * speed;
     const ae = p.aero;
-    // Dynamic ride height: aero load compresses the springs, pitch moves the nose.
-    const pitch = this.susp.pitch;
-    const hF = p.rideF - this.downforceF / (p.springF * 2000) - pitch * p.a * 0.6;
-    const hR = p.rideR - this.downforceR / (p.springR * 2000) + pitch * p.b * 0.6;
-    this.rideHF = hF; this.rideHR = hR;
-    this.bottoming = Math.max(0, 0.012 - Math.min(hF, hR)) / 0.012;
+    // Ride height comes from the suspension state (springs compressed by aero
+    // load, pitch under braking and acceleration, crests and compressions).
+    const hF = this.rideHF, hR = this.rideHR;
     const geF = groundEffect(hF, p.hOpt), geR = groundEffect(hR, p.hOpt);
     const rake = clamp((hR - hF) * 3.5, -0.08, 0.1);
     const floorShare = 0.42 + rake;
@@ -245,38 +281,33 @@ export class Vehicle {
     this.downforceR = lerp(this.downforceR, qd * clR, 0.5);
     this.drag = qd * cdA;
 
-    // ---------------------------------------------------------- vertical loads
-    const W = mass * G;
-    const cgH = p.cgH;
-    const longT = mass * this.axF * cgH / p.wb;
-    let Ff = W * p.fw - longT + this.downforceF;
-    let Fr = W * (1 - p.fw) + longT + this.downforceR;
-    const latM = mass * this.ayL * cgH;
-    const dF = latM * p.rsdF / p.trackF, dR = latM * (1 - p.rsdF) / p.trackR;
+    // ---------------------------------------------------------- road under each tyre
     const w = this.wheels;
-    w[0].fz = Ff / 2 - dF; w[1].fz = Ff / 2 + dF;
-    w[2].fz = Fr / 2 - dR; w[3].fz = Fr / 2 + dR;
-    const fzNom = W / 4;
-
-    // per-wheel surface
-    let bump = 0;
-    const nxT = track.nx[q.i], nzT = track.nz[q.i];
-    for (const wh of w) {
-      const wx = this.x + fx * wh.pF + lx * wh.pL, wz = this.z + fz * wh.pF + lz * wh.pL;
-      const lat = q.lat + (wx - this.x) * nxT + (wz - this.z) * nzT;
+    const vs = this.vs;
+    const nxT = track.nx[q.i], nzT = track.nz[q.i], txT = track.tx[q.i], tzT = track.tz[q.i];
+    const vc = track.vcurvAt(q.s);
+    let rough = 0;
+    for (let i = 0; i < 4; i++) {
+      const wh = w[i];
+      const ox = fx * wh.pF + lx * wh.pL, oz = fz * wh.pF + lz * wh.pL;
+      const lat = q.lat + ox * nxT + oz * nzT;
+      const along = ox * txT + oz * tzT;
       wh.lat = lat;
       wh.surface = track.surfaceAt(q.i, lat);
       wh.offTrack = Math.abs(lat) > track.halfW + 0.1; // beyond the white line
-      const surf = SURFACES[SURF_NAMES[wh.surface]];
-      if (surf.bump && speed > 2) {
-        const phase = Math.sin((q.s + wh.pF) * (wh.surface === SURF.KERB ? 3.2 : 1.7) + wh.pL * 7) * surf.bump;
-        const softness = 120 / (wh.front ? p.springF : p.springR);
-        wh.fz *= 1 + phase * 0.22 / Math.sqrt(softness);
-        bump += phase * Math.min(1, speed / 25);
-      }
-      wh.fz = Math.max(0, wh.fz);
+      // height of the ground under this tyre relative to the road's tangent plane
+      const curve = 0.5 * vc * along * along;
+      const r = curve + track.surfaceHeight(wh.surface, q.s + along, lat);
+      wh.roadRate = vs.init ? clamp((r - vs.road[i]) / dt, -2.5, 2.5) : 0;
+      vs.road[i] = r; vs.curve[i] = curve;
+      if (wh.surface !== SURF.ASPHALT) rough += Math.abs(wh.roadRate);
     }
-    this.susp.bump = bump * 0.25;
+    vs.init = true;
+    this.susp.bump = Math.min(1.5, rough * 0.25);
+    // ---------------------------------------------------------- suspension and tyre loads
+    const vAlong = this.vx * txT + this.vz * tzT;
+    this.suspend(dt, mass, vAlong * vAlong * vc);
+    const fzNom = mass * G / 4;
 
     // ---------------------------------------------------------- drivetrain
     if (this.shiftTimer > 0) {
@@ -287,6 +318,41 @@ export class Vehicle {
     const wDriven = this.avgDrivenOmega();
     let throttle = clamp(c.throttle, 0, 1);
     if (this.retired || (o.fuel && p.fuel0 > 0 && this.fuel <= 0)) throttle = 0;
+    // ---------------------------------------------------------- stability control
+    // Compares the yaw rate with what the front wheels are pointing at (neutral
+    // steer, capped by the grip available). Only when the car rotates clearly
+    // faster than that *and* the rear is sliding does it brake the outside front
+    // wheel and trim the throttle, the way road-car ESC catches a slide; normal
+    // cornering at the limit is left alone.
+    let escBrake = 0, escWheel = -1, rearBrakeScale = 1;
+    this.escActive = false;
+    if (o.esc && u > 6) {
+      const gripLat = p.compound.mu * p.gripScale * G * (1 + this.clA * 0.5 * AIR_DENSITY * u * u / (mass * G));
+      const rMax = gripLat / u;
+      // cornering brake control: the more of the grip a turn is using, the less
+      // brake the rear axle gets, so braking into a corner does not step the tail out
+      rearBrakeScale = 1 - 0.45 * clamp((Math.abs(u * this.r) / gripLat - 0.25) / 0.6, 0, 1);
+      const rRef = clamp(u * this.steerAngle / p.wb, -rMax * 1.1, rMax * 1.1);
+      const err = this.r - rRef;
+      const beta = Math.atan2(v, Math.abs(u));
+      // how fast the slide is growing, and whether the rear tyres are past
+      // their peak while the fronts still have grip (a slide about to start)
+      const betaRate = (beta - (this._betaPrev ?? beta)) / dt;
+      this._betaPrev = beta;
+      this._betaRate = (this._betaRate ?? 0) + (betaRate - (this._betaRate ?? 0)) * clamp(dt / 0.05, 0, 1);
+      const satF = (this.wheels[0].slip + this.wheels[1].slip) / 2, satR = (this.wheels[2].slip + this.wheels[3].slip) / 2;
+      const rearGoing = satR > 1.02 && satR > satF + 0.06;
+      const growing = Math.sign(this._betaRate) === Math.sign(beta) && Math.abs(this._betaRate) > 0.06;
+      const sliding = Math.abs(beta) > 0.07 || Math.abs(this.r) > rMax * 1.25 || (rearGoing && growing && Math.abs(beta) > 0.03);
+      if (sliding && Math.abs(err) > 0.04 && Math.sign(err) === Math.sign(this.r)) {
+        const k = clamp((Math.abs(err) - 0.04) * 3 + Math.max(0, Math.abs(beta) - 0.04) * 4 + (rearGoing ? (satR - 1) * 1.2 : 0), 0, 1);
+        escWheel = err > 0 ? 1 : 0; // rotating left (+) -> brake front right, and vice versa
+        escBrake = k * p.brakeTorque * 0.35;
+        rearBrakeScale *= 1 - 0.85 * k; // free the rear tyres to grip sideways again
+        throttle *= 1 - 0.7 * k;
+        this.escActive = k > 0.05;
+      }
+    }
     let driveTorque = 0;
     const eng = p.engine;
     if (p.ev) {
@@ -339,6 +405,12 @@ export class Vehicle {
       else this.tcScale = Math.min(1, this.tcScale + dt * 3);
       driveTorque *= this.tcScale;
     } else this.tcScale = 1;
+    // engine-braking control: a downshift must not lock the driven wheels
+    if (driveTorque < 0 && (o.tc || o.esc)) {
+      let minK = 0;
+      for (let i = 0; i < 4; i++) if (p.frontSplit > 0 || i > 1) minK = Math.min(minK, w[i].kappa);
+      if (minK < -KAPPA_PEAK * 0.8) driveTorque *= clamp(1 - (-minK - KAPPA_PEAK * 0.8) / (KAPPA_PEAK * 0.6), 0, 1);
+    }
 
     const Tw = [0, 0, 0, 0];
     const split = p.frontSplit;
@@ -359,9 +431,10 @@ export class Vehicle {
     const fadeR = bt[1] > 780 ? Math.max(0.6, 1 - (bt[1] - 780) * 0.0011) : bt[1] < 120 ? 0.92 : 1;
     const Tb = [
       brake * p.brakeTorque * p.bias / 2 * fadeF, brake * p.brakeTorque * p.bias / 2 * fadeF,
-      brake * p.brakeTorque * (1 - p.bias) / 2 * fadeR, brake * p.brakeTorque * (1 - p.bias) / 2 * fadeR,
+      brake * p.brakeTorque * (1 - p.bias) / 2 * fadeR * rearBrakeScale, brake * p.brakeTorque * (1 - p.bias) / 2 * fadeR * rearBrakeScale,
     ];
     if (c.handbrake > 0) { Tb[2] += c.handbrake * 3500; Tb[3] += c.handbrake * 3500; }
+    if (escWheel >= 0) Tb[escWheel] += escBrake;
 
     // ---------------------------------------------------------- tyres
     const comp = p.compound;
@@ -387,9 +460,15 @@ export class Vehicle {
       const loadF = clamp(1 - 0.11 * (wh.fz / fzNom - 1), 0.72, 1.12);
       const pressF = (wh.front ? p.pressF : p.pressR * p.rearGrip);
       const mu = baseMu * surf.mu * tempF * wearF * loadF * pressF * (wh.surface === SURF.KERB ? lerp(1, 0.8, wet) : 1) * (1 - wet * 0.04);
-      const latScale = wh.front ? p.camLatF : p.camLatR;
       const longScale = wh.front ? p.camLongF : p.camLongR;
       const sx = kappa / KAPPA_PEAK, sy = tanA / (wh.front ? ALPHA_PEAK_F : ALPHA_PEAK_R);
+      // Dynamic camber: static negative camber, minus the body roll the linkage
+      // does not cancel. A wheel leaning into its side force (~3 deg) grips best;
+      // one leaning away (the inside wheel in a corner) grips less.
+      const eps = (wh.left ? -1 : 1) * (wh.front ? p.camF : p.camR) - vs.ph * 57.2958 * (1 - p.camberGain);
+      wh.camber = eps;
+      const lean = eps * clamp(-sy * 3, -1, 1);
+      const latScale = lean >= 0 ? Math.max(0.9, 1.04 - 0.0028 * (lean - 3.2) ** 2) : Math.max(0.9, 1.0113 + 0.006 * lean);
       const s = Math.hypot(sx, sy);
       let Fx = 0, Fy = 0;
       if (s > 1e-6 && wh.fz > 0) {
@@ -418,7 +497,7 @@ export class Vehicle {
       if (o.abs && tb > 0 && speed > 3) {
         // releases on longitudinal lock-up or when braking would push the
         // combined (braking + cornering) slip past the tyre's peak
-        if (kappa < -KAPPA_PEAK * 1.05 || (s > 1.08 && kappa < -0.025)) { wh.absScale = Math.max(0.15, wh.absScale - dt * 16); this.absActive = true; }
+        if (kappa < -KAPPA_PEAK * 1.05 || (s > 1.08 && kappa < -0.025)) { wh.absScale = Math.max(wh.fz < fzNom * 0.25 ? 0 : 0.15, wh.absScale - dt * 16); this.absActive = true; }
         else wh.absScale = Math.min(1, wh.absScale + dt * 7);
         tb *= wh.absScale;
       } else wh.absScale = 1;
@@ -454,7 +533,7 @@ export class Vehicle {
 
     // ---------------------------------------------------------- integrate
     let Fwx = sumF * fx + sumL * lx, Fwz = sumF * fz + sumL * lz;
-    if (speed > 0.01) { Fwx -= this.drag * this.vx / speed; Fwz -= this.drag * this.vz / speed; }
+    if (speed > 0.01) { const resist = this.drag + this.plankDrag; Fwx -= resist * this.vx / speed; Fwz -= resist * this.vz / speed; }
     // gravity along the slope
     Fwx -= mass * G * q.grade * track.tx[q.i];
     Fwz -= mass * G * q.grade * track.tz[q.i];
@@ -469,70 +548,271 @@ export class Vehicle {
 
     // felt accelerations (body frame) feed next step's load transfer
     const ax = axw * fx + azw * fz, ay = axw * lx + azw * lz;
-    const k = clamp(dt / 0.05, 0, 1);
+    // light filter only: the suspension itself now provides the lag
+    const k = clamp(dt / 0.015, 0, 1);
     this.axF += (clamp(ax, -60, 60) - this.axF) * k;
     this.ayL += (clamp(ay, -60, 60) - this.ayL) * k;
     this.gLong = this.axF / G; this.gLat = this.ayL / G;
 
-    // suspension visual (spring-damper on pitch, roll, heave)
-    const s = this.susp;
-    const stiff = 120 / ((p.springF + p.springR) / 2);
-    const pitchT = -this.axF * 0.0016 * stiff, rollT = -this.ayL * 0.0021 * stiff * (1.3 - (this.setup.arbF + this.setup.arbR) / 22);
-    const heaveT = -(this.downforceF + this.downforceR) / ((p.springF + p.springR) * 2000) + s.bump * 0.02;
-    s.pv += ((pitchT - s.pitch) * 170 - s.pv * 15) * dt; s.pitch += s.pv * dt;
-    s.rv += ((rollT - s.roll) * 150 - s.rv * 13) * dt; s.roll += s.rv * dt;
-    s.hv += ((heaveT - s.heave) * 260 - s.hv * 18) * dt; s.heave += s.hv * dt;
+    // body pose for rendering (renderer: pitch + = nose down, roll + = left side down)
+    const su = this.susp;
+    su.pitch = -vs.th; su.roll = -vs.ph; su.heave = vs.h;
+    for (let i = 0; i < 4; i++) { w[i].zRel = vs.zw[i]; w[i].travel = vs.xs[i]; }
 
     this.collideBarriers(track, q);
   }
 
+  // Sprung body on four suspension corners, two sub-steps per physics step.
+  // aRoad is the vertical acceleration of the road under the car (u^2 * d2y/ds2):
+  // positive in a compression (more load), negative over a crest (less).
+  suspend(dt, mass, aRoad) {
+    const p = this.p, vs = this.vs, w = this.wheels;
+    const mu = p.mu, ms = mass - 4 * mu;
+    const gEff = G + aRoad;
+    // sprung-mass CG height (the car's CG height includes the low wheels)
+    const hs = (mass * p.cgH - 4 * mu * p.R) / ms;
+    const tAvg = (p.trackF + p.trackR) / 2;
+    const Iroll = ms * (0.36 * tAvg) ** 2, Ipitch = ms * (0.5 * p.wb) ** 2;
+    const ax = this.axF, ay = this.ayL;
+    // the linkages react to the tyre forces, which build over the tyre's
+    // relaxation length: use a smoothed lateral g for the geometric transfer
+    this.aySm = (this.aySm ?? 0) + (ay - (this.aySm ?? 0)) * clamp(dt / 0.03, 0, 1);
+    this.axSm = (this.axSm ?? 0) + (ax - (this.axSm ?? 0)) * clamp(dt / 0.03, 0, 1);
+    const anti = ax < 0 ? p.antiDive : p.antiSquat;
+    const hra = (p.rcF * p.b + p.rcR * p.a) / p.wb; // roll axis height under the CG
+    // inertia of the body about its roll axis / pitch centre; the rest of the
+    // transfer goes through the linkages instantly (added to the loads below)
+    const Mroll = ms * ay * (hs - hra);
+    const Mpitch = (1 - anti) * ms * ax * hs;
+    const Fs0F = ms * G * p.fw / 2, Fs0R = ms * G * (1 - p.fw) / 2;
+    const DFf = this.downforceF, DFr = this.downforceR;
+    const fs = vs.fs, xs = vs.xs, ft = vs.ft;
+    const tyreF = this._tyreF || (this._tyreF = [0, 0, 0, 0]);
+    tyreF[0] = tyreF[1] = tyreF[2] = tyreF[3] = 0;
+    let plank = 0;
+    const n = 2, h = dt / n;
+    for (let sub = 0; sub < n; sub++) {
+      // ---- suspension forces at each corner (compression x > 0)
+      for (let i = 0; i < 4; i++) {
+        const wh = w[i], front = i < 2;
+        const zb = vs.h + vs.th * wh.pF + vs.ph * wh.pL;
+        const vzb = vs.vh + vs.vth * wh.pF + vs.vph * wh.pL;
+        const x = vs.zw[i] - zb, xd = vs.vzw[i] - vzb;
+        let F = Math.max(0, (front ? Fs0F : Fs0R) + (front ? p.kF : p.kR) * x);
+        const over = x - p.bumpTravel;
+        if (over > 0) F += 4e5 * over + 3e7 * over * over; // progressive bump stop
+        if (x < -p.droop) F += 3e5 * (x + p.droop);         // droop limiter: wheel hangs from the car
+        // two-rate damper: firm at low shaft speed (platform), softer over bumps
+        const c = xd > 0 ? (front ? p.cbF : p.cbR) : (front ? p.crF : p.crR);
+        const av = Math.abs(xd);
+        F += Math.sign(xd) * (av < 0.1 ? c * av : c * 0.1 + c * 0.45 * (av - 0.1));
+        fs[i] = F; xs[i] = x;
+      }
+      // anti-roll bars push the more compressed side up harder
+      const aF = p.karbF * (xs[0] - xs[1]), aR = p.karbR * (xs[2] - xs[3]);
+      fs[0] += aF; fs[1] -= aF; fs[2] += aR; fs[3] -= aR;
+      // ---- tyres and unsprung wheels
+      let Fb = 0, Mp = 0, Mr = 0;
+      for (let i = 0; i < 4; i++) {
+        const wh = w[i];
+        const st0 = ((i < 2 ? Fs0F : Fs0R) + mu * G) / p.kt; // static tyre squash
+        const defl = vs.road[i] - vs.zw[i] + st0;
+        let Ft = 0;
+        if (defl > 0) Ft = Math.max(0, p.kt * defl + p.ct * (wh.roadRate - vs.vzw[i]));
+        ft[i] = Ft;
+        tyreF[i] += Ft / n;
+        vs.vzw[i] += ((Ft - fs[i]) / mu - gEff) * h;
+        vs.zw[i] += vs.vzw[i] * h;
+        Fb += fs[i]; Mp += fs[i] * wh.pF; Mr += fs[i] * wh.pL;
+      }
+      // ---- floor (plank) striking the road when the car bottoms out
+      const clrF = p.rideF + vs.h + vs.th * p.a - (vs.curve[0] + vs.curve[1]) / 2;
+      const clrR = p.rideR + vs.h - vs.th * p.b - (vs.curve[2] + vs.curve[3]) / 2;
+      let pF = 0, pR = 0;
+      if (clrF < 0.004) pF = 6e5 * (0.004 - clrF) + Math.max(0, -(vs.vh + vs.vth * p.a)) * 4000;
+      if (clrR < 0.004) pR = 6e5 * (0.004 - clrR) + Math.max(0, -(vs.vh - vs.vth * p.b)) * 4000;
+      Fb += pF + pR; Mp += pF * p.a - pR * p.b; plank += (pF + pR) / n;
+      // ---- sprung body
+      vs.vh += ((Fb - DFf - DFr) / ms - gEff) * h;
+      vs.vth += (Mp - DFf * p.a + DFr * p.b + Mpitch) / Ipitch * h;
+      vs.vph += (Mr + Mroll) / Iroll * h;
+      vs.h += vs.vh * h; vs.th += vs.vth * h; vs.ph += vs.vph * h;
+    }
+    // keep things sane if a car is launched (crests, big kerb strikes)
+    vs.h = clamp(vs.h, -0.2, 1.2); vs.th = clamp(vs.th, -0.35, 0.35); vs.ph = clamp(vs.ph, -0.35, 0.35);
+    this.plankDrag = plank * 0.35; // skid blocks scraping the asphalt
+    // ---- ride height seen by the floor and wings
+    this.rideHF = p.rideF + vs.h + vs.th * p.a - (vs.curve[0] + vs.curve[1]) / 2;
+    this.rideHR = p.rideR + vs.h - vs.th * p.b - (vs.curve[2] + vs.curve[3]) / 2;
+    this.bottoming = Math.max(0, 0.012 - Math.min(this.rideHF, this.rideHR)) / 0.012;
+    // ---- tyre loads: elastic (through the springs, above) + geometric (through
+    // the roll centres and anti-dive/anti-squat links) + unsprung mass transfer
+    const dLong = (anti * ms * hs + 4 * mu * p.R) * this.axSm / p.wb;
+    const dLatF = (ms * p.fw * p.rcF + 2 * mu * p.R) * this.aySm / p.trackF;
+    const dLatR = (ms * (1 - p.fw) * p.rcR + 2 * mu * p.R) * this.aySm / p.trackR;
+    const geo0 = -dLong / 2 - dLatF, geo1 = -dLong / 2 + dLatF, geo2 = dLong / 2 - dLatR, geo3 = dLong / 2 + dLatR;
+    w[0].fz = tyreF[0] > 0 ? Math.max(0, tyreF[0] + geo0) : 0;
+    w[1].fz = tyreF[1] > 0 ? Math.max(0, tyreF[1] + geo1) : 0;
+    w[2].fz = tyreF[2] > 0 ? Math.max(0, tyreF[2] + geo2) : 0;
+    w[3].fz = tyreF[3] > 0 ? Math.max(0, tyreF[3] + geo3) : 0;
+  }
+
+  // Barrier collision against the real wall lines (the same polylines the
+  // renderer draws): the car's outline is tested against each wall segment and
+  // every wall vertex against the car's box, so the ends of run-off areas, the
+  // pit wall and the inside of curved walls all stop the car instead of letting
+  // it slip past or teleporting it sideways. Contacts are solved with
+  // sequential impulses: restitution and friction depend on the wall type and
+  // the impact speed, and the full yaw inertia is used so a corner hit turns
+  // the car the way it would in reality.
   collideBarriers(track, q) {
+    if (q.i < 0) return;
     const p = this.p, car = this.car;
     const hl = car.dims.length / 2, hw = car.dims.width / 2;
     const sinY = Math.sin(this.yaw), cosY = Math.cos(this.yaw);
-    const nx = track.nx[q.i], nz = track.nz[q.i];
-    let worst = null;
-    for (const [cf, cl] of [[hl, hw], [hl, -hw], [-hl, hw], [-hl, -hw]]) {
-      const ox = sinY * cf + cosY * cl, oz = cosY * cf - sinY * cl;
-      const lat = q.lat + ox * nx + oz * nz;
-      const bar = track.barrierAt(q.i, lat, this.inPit);
-      const pen = Math.abs(lat) - bar;
-      if (pen > 0 && (!worst || pen > worst.pen)) worst = { pen, ox, oz, side: Math.sign(lat) };
+    const fX = sinY, fZ = cosY, lX = cosY, lZ = -sinY;
+    const cx = this.x, cz = this.z;
+    const N = track.N;
+    const contacts = this._contacts || (this._contacts = []);
+    contacts.length = 0;
+    const pts = this._barPts || (this._barPts = { x: new Float64Array(12), z: new Float64Array(12), i: new Int32Array(12) });
+    const outline = CAR_OUTLINE;
+    for (const side of [1, -1]) {
+      // wall polyline around the car: samples q.i-5 .. q.i+6
+      const K = 12;
+      for (let k = 0; k < K; k++) {
+        const i = (q.i - 5 + k + N) % N;
+        const lat = track.barrierFace(i, side, this.inPit);
+        pts.x[k] = track.px[i] + track.nx[i] * lat; pts.z[k] = track.pz[i] + track.nz[i] * lat; pts.i[k] = i;
+      }
+      // A wall far out on the inside of a tight curve can fold back on itself
+      // (offset larger than the radius); those segments face the wrong way.
+      const ok = this._segOk || (this._segOk = new Uint8Array(12));
+      for (let k = 0; k < K - 1; k++) {
+        const i = pts.i[k];
+        ok[k] = (pts.x[k + 1] - pts.x[k]) * track.tx[i] + (pts.z[k + 1] - pts.z[k]) * track.tz[i] > 0.05 ? 1 : 0;
+      }
+      // (a) points of the car's outline that are beyond the wall
+      for (let o = 0; o < outline.length; o += 2) {
+        const ofx = outline[o] * hl, ofl = outline[o + 1] * hw;
+        const Px = cx + fX * ofx + lX * ofl, Pz = cz + fZ * ofx + lZ * ofl;
+        let best = Infinity, bk = -1, bt = 0, bQx = 0, bQz = 0;
+        for (let k = 0; k < K - 1; k++) {
+          if (!ok[k]) continue;
+          const ax = pts.x[k], az = pts.z[k], dx = pts.x[k + 1] - ax, dz = pts.z[k + 1] - az;
+          const L2 = dx * dx + dz * dz || 1e-9;
+          let t = ((Px - ax) * dx + (Pz - az) * dz) / L2;
+          t = t < 0 ? 0 : t > 1 ? 1 : t;
+          const Qx = ax + dx * t, Qz = az + dz * t;
+          const d2 = (Px - Qx) ** 2 + (Pz - Qz) ** 2;
+          if (d2 < best) { best = d2; bk = k; bt = t; bQx = Qx; bQz = Qz; }
+        }
+        if (bk < 0) continue;
+        // inward normal (towards the track); at a vertex use the mean of both segments
+        let nX = 0, nZ = 0;
+        const segN = (k) => {
+          const dx = pts.x[k + 1] - pts.x[k], dz = pts.z[k + 1] - pts.z[k], l = Math.hypot(dx, dz) || 1;
+          return side > 0 ? [-dz / l, dx / l] : [dz / l, -dx / l];
+        };
+        const n0 = segN(bk);
+        nX = n0[0]; nZ = n0[1];
+        if (bt <= 0 && bk > 0 && ok[bk - 1]) { const n1 = segN(bk - 1); nX += n1[0]; nZ += n1[1]; }
+        else if (bt >= 1 && bk < K - 2 && ok[bk + 1]) { const n1 = segN(bk + 1); nX += n1[0]; nZ += n1[1]; }
+        const nl = Math.hypot(nX, nZ) || 1; nX /= nl; nZ /= nl;
+        const sd = (Px - bQx) * nX + (Pz - bQz) * nZ;
+        if (sd >= 0) continue;
+        const d = Math.sqrt(best);
+        // a car moves < 0.5 m per step: anything deeper is a different stretch of wall
+        if (d > 2.5) continue;
+        // push straight back onto the wall line
+        let pnX = nX, pnZ = nZ;
+        if (d > 1e-4) { pnX = (bQx - Px) / d; pnZ = (bQz - Pz) / d; }
+        contacts.push({ x: Px, z: Pz, nx: pnX, nz: pnZ, depth: d, i: pts.i[bk], side });
+      }
+      // (b) wall corners poking into the side of the car (inside of curves,
+      // ends of run-off areas)
+      for (let k = 1; k < K - 1; k++) {
+        if (!ok[k - 1] && !ok[k]) continue;
+        const rx = pts.x[k] - cx, rz = pts.z[k] - cz;
+        const lf = rx * fX + rz * fZ, ll = rx * lX + rz * lZ;
+        if (Math.abs(lf) >= hl || Math.abs(ll) >= hw) continue;
+        const pen = [hl - lf, hl + lf, hw - ll, hw + ll];
+        let m = 0;
+        for (let j = 1; j < 4; j++) if (pen[j] < pen[m]) m = j;
+        // car must move away from the vertex: opposite to the face it is nearest
+        const nrm = m === 0 ? [-fX, -fZ] : m === 1 ? [fX, fZ] : m === 2 ? [-lX, -lZ] : [lX, lZ];
+        contacts.push({ x: pts.x[k], z: pts.z[k], nx: nrm[0], nz: nrm[1], depth: pen[m], i: pts.i[k], side });
+      }
     }
-    if (!worst) return;
+    if (!contacts.length) return;
+    // ---- separate (iterate so several contacts share the push)
+    let sx = 0, sz = 0;
+    for (let it = 0; it < 3; it++) {
+      for (const c of contacts) {
+        const cur = c.depth - (sx * c.nx + sz * c.nz);
+        if (cur > 0) { sx += c.nx * cur; sz += c.nz * cur; }
+      }
+    }
+    this.x += sx; this.z += sz;
+    // ---- impulses
     const mass = this.mass, Iz = mass * p.yawRadius * p.yawRadius;
-    // contact normal points back towards the track
-    const n = [-nx * worst.side, -nz * worst.side];
-    this.x += n[0] * worst.pen; this.z += n[1] * worst.pen;
-    const rx = worst.ox, rz = worst.oz;
-    // velocity of contact point: v + r x p  (yaw rate about +y)
-    const cvx = this.vx + this.r * rz, cvz = this.vz - this.r * rx;
-    const vn = cvx * n[0] + cvz * n[1];
-    if (vn >= 0) return;
-    const rn = rx * n[1] - rz * n[0];
-    const e = 0.18;
-    const j = -(1 + e) * vn / (1 / mass + (rn * rn) / Iz);
-    // tangential friction impulse
-    const tx = -n[1], tz = n[0];
-    const vt = cvx * tx + cvz * tz;
-    const rt = rx * tz - rz * tx;
-    let jt = -vt / (1 / mass + (rt * rt) / Iz);
-    jt = clamp(jt, -0.35 * j, 0.35 * j);
-    const ix = n[0] * j + tx * jt, iz = n[1] * j + tz * jt;
-    this.vx += ix / mass; this.vz += iz / mass;
-    this.r -= (rx * iz - rz * ix) / Iz;
-    const impact = -vn;
-    if (impact > 1.5) this.applyDamage(impact, worst.ox * Math.sin(this.yaw) + worst.oz * Math.cos(this.yaw) > 0);
-    this.events.push({ type: 'wall', speed: impact, x: this.x + rx, z: this.z + rz });
+    let maxImpact = 0, maxScrape = 0, hitC = contacts[0], Jx = 0, Jz = 0;
+    for (const c of contacts) {
+      c.rx = c.x - cx; c.rz = c.z - cz;
+      c.tx = -c.nz; c.tz = c.nx;
+      const rn = c.rz * c.nx - c.rx * c.nz, rt = c.rz * c.tx - c.rx * c.tz;
+      c.kn = 1 / mass + rn * rn / Iz; c.kt = 1 / mass + rt * rt / Iz;
+      const vn = (this.vx + this.r * c.rz) * c.nx + (this.vz - this.r * c.rx) * c.nz;
+      const kind = track.barrierKind(c.i, c.side);
+      const a = Math.max(0, -vn);
+      // crumpling bodywork: bouncy at parking speed, dead at crash speed
+      c.e = kind === 'tyres' ? 0.06 + 0.2 * Math.exp(-a / 4) : kind === 'armco' ? 0.12 + 0.33 * Math.exp(-a / 6) : 0.1 + 0.3 * Math.exp(-a / 5);
+      c.mu = kind === 'tyres' ? 0.7 : kind === 'armco' ? 0.35 : 0.5;
+      c.target = a > 0.5 ? c.e * a : 0;
+      c.jn = 0; c.jt = 0;
+      if (a > maxImpact) { maxImpact = a; hitC = c; }
+    }
+    for (let it = 0; it < 6; it++) {
+      for (const c of contacts) {
+        const vn = (this.vx + this.r * c.rz) * c.nx + (this.vz - this.r * c.rx) * c.nz;
+        let dj = (c.target - vn) / c.kn;
+        const nj = Math.max(0, c.jn + dj); dj = nj - c.jn; c.jn = nj;
+        this.applyImpulse(c, c.nx * dj, c.nz * dj, mass, Iz); Jx += c.nx * dj; Jz += c.nz * dj;
+        const vt = (this.vx + this.r * c.rz) * c.tx + (this.vz - this.r * c.rx) * c.tz;
+        let dt2 = -vt / c.kt;
+        const tj = clamp(c.jt + dt2, -c.mu * c.jn, c.mu * c.jn); dt2 = tj - c.jt; c.jt = tj;
+        this.applyImpulse(c, c.tx * dt2, c.tz * dt2, mass, Iz); Jx += c.tx * dt2; Jz += c.tz * dt2;
+        if (it === 0) maxScrape = Math.max(maxScrape, Math.abs(vt));
+      }
+    }
+    // the hit is low on the car (bumper/sill below the CG): it rocks the body
+    const jF = Jx * fX + Jz * fZ, jL = Jx * lX + Jz * lZ, ms = mass - 4 * p.mu;
+    this.vs.vph += jL * 0.06 / (ms * (0.36 * (p.trackF + p.trackR) / 2) ** 2);
+    this.vs.vth += jF * 0.05 / (ms * (0.5 * p.wb) ** 2);
+    if (maxImpact > 1.5) {
+      const local = hitC.rx * lX + hitC.rz * lZ; // +left
+      this.applyDamage(maxImpact, hitC.rx * fX + hitC.rz * fZ > 0, Math.sign(local) || 1);
+    }
+    this.events.push({ type: 'wall', speed: maxImpact, scrape: maxScrape, kind: track.barrierKind(hitC.i, hitC.side), x: hitC.x, z: hitC.z });
   }
 
-  applyDamage(impact, frontHit) {
+  applyImpulse(c, jx, jz, mass, Iz) {
+    this.vx += jx / mass; this.vz += jz / mass;
+    this.r += (c.rz * jx - c.rx * jz) / Iz;
+  }
+
+  // Damage grows with the square of the impact speed above a threshold, so
+  // scrapes and nudges cost nothing and only real crashes hurt the car.
+  applyDamage(impact, frontHit, side = 0) {
     if (!this.opts.damage) return;
-    const amt = Math.max(0, impact - 3) * 0.018;
+    const x = Math.max(0, impact - 6);
+    const amt = Math.min(0.35, x * x * 0.0012);
+    if (amt <= 0) return;
     if (frontHit) this.damage.front = Math.min(1, this.damage.front + amt);
     else this.damage.rear = Math.min(1, this.damage.rear + amt);
-    this.damage.susp = Math.min(1, this.damage.susp + amt * 0.4);
-    if (impact > 14) this.damage.engine = Math.min(1, this.damage.engine + amt * 0.5);
+    this.damage.susp = Math.min(1, this.damage.susp + amt * 0.35);
+    if (side) this.damagePull = side;
+    if (impact > 20) this.damage.engine = Math.min(0.6, this.damage.engine + amt * 0.4);
   }
 
   totalDamage() { const d = this.damage; return Math.min(1, (d.front + d.rear + d.engine + d.susp) / 2.2); }

@@ -43,11 +43,15 @@ const groups = [
     ['rideF', 'Front ride height', hopt - 25, hopt + 45, 1, (v) => `${v} mm`],
     ['rideR', 'Rear ride height', hopt - 25, hopt + 55, 1, (v) => `${v} mm`],
   ]],
-  ['Suspension', 'Stiffer springs hold the platform under aero load; anti-roll bars shift the balance.', [
+  ['Suspension', 'Stiffer springs hold the platform under aero load; anti-roll bars shift the balance. Dampers set how fast weight moves: more bump slows dive and roll, more rebound holds the car down.', [
     ['springF', 'Front springs', 60, 220, 5, (v) => `${v} N/mm`],
     ['springR', 'Rear springs', 60, 220, 5, (v) => `${v} N/mm`],
     ['arbF', 'Front anti-roll bar', 1, 11, 1, (v) => `${v}`],
     ['arbR', 'Rear anti-roll bar', 1, 11, 1, (v) => `${v}`],
+    ['bumpF', 'Front bump damping', 1, 12, 1, (v) => `${v} clicks`],
+    ['bumpR', 'Rear bump damping', 1, 12, 1, (v) => `${v} clicks`],
+    ['reboundF', 'Front rebound damping', 1, 12, 1, (v) => `${v} clicks`],
+    ['reboundR', 'Rear rebound damping', 1, 12, 1, (v) => `${v} clicks`],
   ]],
   ['Brakes', 'More front bias is stable; more rear helps rotation but locks the rears.', [
     ['brakeBias', 'Brake bias', 45, 70, 0.5, (v) => `${v.toFixed(1)}% F`],

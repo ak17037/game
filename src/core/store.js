@@ -9,6 +9,7 @@ export function defaultSetup(car) {
     rideF: Math.round(car.aero.hOpt * 1000 + 5), rideR: Math.round(car.aero.hOpt * 1000 + 15),
     springF: car.springs[0], springR: car.springs[1],
     arbF: 6, arbR: 5,
+    bumpF: 6, bumpR: 6, reboundF: 7, reboundR: 7, // damper clicks
     brakeBias: Math.round(car.brakeBias * 100), brakePressure: 100,
     diffPower: 55, diffCoast: 35, preload: 80,
     finalDrive: 0, // percent change from stock
@@ -31,9 +32,9 @@ function defaults() {
     event: { mode: 'grandprix', trackId: 'suncoast', laps: 5, opponents: 7, difficulty: 'club', weather: 'dry', time: 'golden', startPos: 'back', rules: { damage: true, tyreWear: true, fuel: true, penalties: true, flags: true, drs: true, ghost: true } },
     championship: null,
     settings: {
-      quality: 'high', resolution: 1, shadows: true, bloom: true, motionBlur: false, particles: true,
+      quality: 'auto', gpu: 'auto', ao: true, gfxRev: 2, dynamicRes: true, resolution: 1, shadows: true, bloom: true, motionBlur: false, particles: true,
       camera: 'chase', fov: 62, shake: 0.6, units: 'kmh',
-      abs: true, tc: true, steeringAid: true, autoGears: true, racingLine: 'braking', autoDrs: false,
+      abs: true, tc: true, stability: true, steeringAid: true, autoGears: true, racingLine: 'braking', autoDrs: false,
       volume: 0.8, engineVolume: 0.9, sfxVolume: 0.8, showFps: false, sensitivity: 1, deadzone: 0.08,
     },
     lastResult: null,
@@ -68,6 +69,12 @@ function sanitize(d) {
     if (!d.setups[c.id] || typeof d.setups[c.id] !== 'object') d.setups[c.id] = base.setups[c.id];
     if (!d.garage.colors[c.id]) d.garage.colors[c.id] = base.garage.colors[c.id];
   }
+  const st = d.settings;
+  // saves from before graphics revision 2 used a fixed High preset that is too
+  // heavy for integrated graphics: move them onto automatic detection once
+  if (!(st.gfxRev >= 2)) { st.quality = 'auto'; st.gfxRev = 2; }
+  if (!['auto', 'low', 'medium', 'high', 'ultra'].includes(st.quality)) st.quality = 'auto';
+  if (!['auto', 'integrated', 'dedicated'].includes(st.gpu)) st.gpu = 'auto';
   const ch = d.championship;
   if (ch && (!Array.isArray(ch.tracks) || !ch.tracks.every((id) => TRACKS.some((t) => t.id === id)) || typeof ch.standings !== 'object')) d.championship = null;
   return d;

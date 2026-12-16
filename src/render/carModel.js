@@ -123,8 +123,8 @@ function buildBody(car, mats) {
       const j = m < half - 1 ? m : ringSize - 2 - m;
       const cls = segClass(j, sections[i], sections[i + 1]);
       const A = i * ringSize + m, B = A + 1, C = A + ringSize, D = C + 1;
-      if (m < half - 1) groups[cls].push(A, C, B, B, C, D);
-      else groups[cls].push(A, C, B, B, C, D);
+      // the ring runs anticlockwise seen from the nose, so this winding faces outwards
+      groups[cls].push(A, B, C, B, D, C);
     }
   }
   // end caps
@@ -374,10 +374,11 @@ export function buildCar(car, colors, number, opts = {}) {
       // body motion
       body.rotation.x = v.susp.pitch;
       body.rotation.z = -v.susp.roll;
-      body.position.y = cgH + v.susp.heave + (v.susp.bump || 0) * 0.008;
+      body.position.y = cgH + v.susp.heave;
       for (let i = 0; i < 4; i++) {
         const w = v.wheels[i], wl = wheels[i];
         wl.pivot.rotation.y = w.steer;
+        wl.pivot.position.y = R + (w.zRel || 0); // each wheel follows its own suspension travel
         wl.spin.rotation.x = w.rot;
         const spinRate = Math.abs(w.omega);
         const blur = Math.min(1, Math.max(0, (spinRate - 25) / 40));

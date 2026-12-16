@@ -25,7 +25,7 @@ export class HUD {
     this.t = 0;
     this.slow = 0;
     root.innerHTML = `
-      <div class="hud-tower" id="tower"><div class="tower-head"><span id="lapLabel">LAP</span><b id="lapCount">1/5</b></div><ol id="towerList"></ol></div>
+      <div class="hud-tower" id="tower"><div class="tower-head"><span id="lapLabel">LAP</span><b id="lapCount">1/5</b></div><div class="tower-sub"><span>POS</span><span>DRIVER</span><span>INTERVAL</span></div><ol id="towerList"></ol></div>
       <div class="hud-top">
         <div class="timing">
           <div class="t-row"><span class="lbl">LAP TIME</span><b id="lapTime">0:00.000</b><span id="delta" class="delta">--</span></div>
@@ -299,7 +299,7 @@ export class HUD {
     // tags
     setCls(this.el.drs, 'tag' + (v.drsOpen ? ' active' : v.drsAvailable ? ' ready' : e.drsEligible && race.drsEnabled ? ' armed' : ''));
     setCls(this.el.abs, 'tag' + (!v.opts.abs ? ' off' : v.absActive ? ' active-y' : ''));
-    setCls(this.el.tc, 'tag' + (!v.opts.tc ? ' off' : v.tcActive ? ' active-y' : ''));
+    setCls(this.el.tc, 'tag' + (!v.opts.tc && !v.opts.esc ? ' off' : v.tcActive || v.escActive ? ' active-y' : ''));
     setCls(this.el.pitLim, 'tag' + (e.pitState ? ' active-y' : ' hidden'));
     if (race.rules.fuel && v.p.fuel0 > 0) {
       const perLap = e.lap > 0 ? (v.p.fuel0 - v.fuel) / e.lap : null;
@@ -310,7 +310,7 @@ export class HUD {
     setText(this.el.pen, e.penalties ? `+${e.penalties}s PEN` : e.warnings ? `TL ${Math.min(e.warnings, 3)}/3` : '');
     const dmg = v.totalDamage();
     setText(this.el.dmg, dmg > 0.03 ? `DMG ${Math.round(dmg * 100)}%` : '');
-    setText(this.el.fps, s.showFps && extra.fps ? `${extra.fps} FPS` : '');
+    setText(this.el.fps, s.showFps && extra.fps ? `${extra.fps} FPS · ${extra.quality || ""} ${extra.res || 100}%` : '');
     this.drawMap();
     // hint
     let hint = '';
@@ -323,7 +323,7 @@ export class HUD {
     const race = this.race, list = this.el.towerList, order = race.order || race.entries;
     while (this.towerRows.length < order.length) {
       const li = document.createElement('li');
-      li.innerHTML = '<span class="p"></span><i class="c"></i><span class="code"></span><span class="tyre"></span><span class="gap"></span>';
+      li.innerHTML = '<span class="tw-pos"></span><i class="tw-col"></i><span class="tw-code"></span><span class="tw-tyre"></span><span class="tw-gap"></span>';
       list.appendChild(li);
       this.towerRows.push({ li, p: li.children[0], c: li.children[1], code: li.children[2], tyre: li.children[3], gap: li.children[4] });
     }
@@ -334,7 +334,7 @@ export class HUD {
       setText(r.code, e.code);
       const comp = COMPOUNDS[e.compound];
       setText(r.tyre, comp ? comp.name[0] : '');
-      r.tyre.style.color = comp ? comp.color : '#fff';
+      if (r.tyre._col !== e.compound) { r.tyre._col = e.compound; r.tyre.style.borderColor = comp ? comp.color : '#fff'; r.tyre.style.color = comp ? comp.color : '#fff'; }
       let gap;
       if (k === 0) gap = e.finished ? 'FIN' : 'LEADER';
       else if (e.pitState) gap = 'PIT';

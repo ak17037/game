@@ -10,6 +10,9 @@ export const AIR_DENSITY = 1.225;
 // aero: cd0 = base drag area (m^2), clF0/clR0 = base lift-coefficient areas
 // (negative lift = downforce, stored positive), kF/kR = ClA per wing click,
 // kdF/kdR = CdA per wing click, floor = ground-effect ClA at optimum height.
+// susp: unsprung mass per corner (kg), roll-centre heights (m), anti-dive and
+// anti-squat fractions, camber gain (share of body roll the linkage cancels),
+// bump-stop gap and droop travel (m).
 export const CARS = [
   {
     id: 'apex', name: 'APEX R', class: 'GT3', style: 'gt', number: 7,
@@ -25,7 +28,9 @@ export const CARS = [
     gears: [3.10, 2.30, 1.82, 1.49, 1.25, 1.07], finalDrive: 3.60, shiftTime: 0.075, efficiency: 0.9,
     aero: { cd0: 0.80, clF0: 0.55, clR0: 0.55, kF: 0.085, kR: 0.11, kdF: 0.006, kdR: 0.016, floor: 0.55, hOpt: 0.055, drsDrag: 0.10 },
     brakeTorque: 13200, brakeBias: 0.57, fuelCapacity: 110, fuelDefault: 45,
-    springs: [120, 130], dims: { length: 4.62, width: 2.02, height: 1.19 },
+    springs: [120, 130],
+    susp: { unsprung: 42, rcF: 0.05, rcR: 0.06, antiDive: 0.25, antiSquat: 0.3, camberGain: 0.55, bumpTravel: 0.045, droop: 0.07 },
+    dims: { length: 4.62, width: 2.02, height: 1.19 },
     color: '#e8ecef', accent: '#ff3b2f',
   },
   {
@@ -42,7 +47,9 @@ export const CARS = [
     gears: [2.95, 2.25, 1.82, 1.53, 1.32, 1.16, 1.04], finalDrive: 3.55, shiftTime: 0.04, efficiency: 0.92,
     aero: { cd0: 0.82, clF0: 1.15, clR0: 1.05, kF: 0.13, kR: 0.16, kdF: 0.008, kdR: 0.02, floor: 1.45, hOpt: 0.045, drsDrag: 0.12 },
     brakeTorque: 12500, brakeBias: 0.56, fuelCapacity: 75, fuelDefault: 35,
-    springs: [170, 180], dims: { length: 4.75, width: 1.98, height: 1.05 },
+    springs: [170, 180],
+    susp: { unsprung: 36, rcF: 0.03, rcR: 0.045, antiDive: 0.3, antiSquat: 0.35, camberGain: 0.65, bumpTravel: 0.035, droop: 0.06 },
+    dims: { length: 4.75, width: 1.98, height: 1.05 },
     color: '#121417', accent: '#2ee6c5',
   },
   {
@@ -59,7 +66,9 @@ export const CARS = [
     gears: [3.30, 2.40, 1.86, 1.50, 1.24, 1.04, 0.88], finalDrive: 3.35, shiftTime: 0.09, efficiency: 0.88,
     aero: { cd0: 0.70, clF0: 0.30, clR0: 0.35, kF: 0.05, kR: 0.08, kdF: 0.004, kdR: 0.012, floor: 0.35, hOpt: 0.07, drsDrag: 0.06 },
     brakeTorque: 13000, brakeBias: 0.6, fuelCapacity: 90, fuelDefault: 45,
-    springs: [95, 105], dims: { length: 4.70, width: 2.04, height: 1.14 },
+    springs: [95, 105],
+    susp: { unsprung: 45, rcF: 0.06, rcR: 0.075, antiDive: 0.2, antiSquat: 0.25, camberGain: 0.5, bumpTravel: 0.055, droop: 0.08 },
+    dims: { length: 4.70, width: 2.04, height: 1.14 },
     color: '#6a2bd6', accent: '#ffb020',
   },
   {
@@ -76,7 +85,9 @@ export const CARS = [
     gears: [3.40, 2.42, 1.85, 1.48, 1.20, 1.0], finalDrive: 4.1, shiftTime: 0.07, efficiency: 0.86,
     aero: { cd0: 0.74, clF0: 0.35, clR0: 0.40, kF: 0.05, kR: 0.08, kdF: 0.004, kdR: 0.012, floor: 0.25, hOpt: 0.08, drsDrag: 0.07 },
     brakeTorque: 10500, brakeBias: 0.64, fuelCapacity: 70, fuelDefault: 35,
-    springs: [80, 70], dims: { length: 4.30, width: 1.90, height: 1.40 },
+    springs: [80, 70],
+    susp: { unsprung: 40, rcF: 0.09, rcR: 0.1, antiDive: 0.15, antiSquat: 0.15, camberGain: 0.35, bumpTravel: 0.07, droop: 0.1 },
+    dims: { length: 4.30, width: 1.90, height: 1.40 },
     color: '#ff6a1a', accent: '#111418',
   },
   {
@@ -92,7 +103,9 @@ export const CARS = [
     gears: [1], finalDrive: 8.6, shiftTime: 0, efficiency: 0.94,
     aero: { cd0: 0.64, clF0: 0.25, clR0: 0.30, kF: 0.045, kR: 0.07, kdF: 0.004, kdR: 0.011, floor: 0.3, hOpt: 0.07, drsDrag: 0.05 },
     brakeTorque: 14500, brakeBias: 0.6, fuelCapacity: 0, fuelDefault: 0,
-    springs: [110, 115], dims: { length: 4.95, width: 2.0, height: 1.28 },
+    springs: [110, 115],
+    susp: { unsprung: 48, rcF: 0.06, rcR: 0.07, antiDive: 0.2, antiSquat: 0.25, camberGain: 0.5, bumpTravel: 0.05, droop: 0.08 },
+    dims: { length: 4.95, width: 2.0, height: 1.28 },
     color: '#1fb7c7', accent: '#e8ecef',
   },
 ];
@@ -181,9 +194,9 @@ export const TRACKS = [
 export const trackById = (id) => TRACKS.find((t) => t.id === id) || TRACKS[0];
 
 export const TIMES = {
-  morning: { id: 'morning', name: 'Morning', sunElevation: 14, sunAzimuth: 110, exposure: 0.62 },
+  morning: { id: 'morning', name: 'Morning', sunElevation: 18, sunAzimuth: 110, exposure: 0.68 },
   noon:    { id: 'noon',    name: 'Midday',  sunElevation: 58, sunAzimuth: 165, exposure: 0.5 },
-  golden:  { id: 'golden',  name: 'Golden hour', sunElevation: 6, sunAzimuth: 250, exposure: 0.62 },
+  golden:  { id: 'golden',  name: 'Golden hour', sunElevation: 11, sunAzimuth: 250, exposure: 0.74 },
   night:   { id: 'night',   name: 'Night',   sunElevation: -12, sunAzimuth: 250, exposure: 0.85 },
 };
 

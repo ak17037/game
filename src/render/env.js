@@ -6,73 +6,89 @@ import { EffectComposer } from 'three/addons/postprocessing/EffectComposer.js';
 import { RenderPass } from 'three/addons/postprocessing/RenderPass.js';
 import { UnrealBloomPass } from 'three/addons/postprocessing/UnrealBloomPass.js';
 import { ShaderPass } from 'three/addons/postprocessing/ShaderPass.js';
-import { OutputPass } from 'three/addons/postprocessing/OutputPass.js';
+import { FXAAShader } from 'three/addons/shaders/FXAAShader.js';
+import { GTAOPass } from 'three/addons/postprocessing/GTAOPass.js';
+import { resolveQuality } from './gpu.js';
 import { TIMES, WEATHER } from '../core/data.js';
 import { starsTexture } from './textures.js';
 
-const QUALITY = {
-  low:    { shadow: 0,    pr: 0.75, msaa: 0, bloom: false },
-  medium: { shadow: 1024, pr: 1.0,  msaa: 2, bloom: true },
-  high:   { shadow: 2048, pr: 1.25, msaa: 4, bloom: true },
-  ultra:  { shadow: 4096, pr: 2.0,  msaa: 4, bloom: true },
+// pr: maximum pixel ratio. bloomDiv: bloom works at 1/bloomDiv of the frame size.
+// ao: screen-space ambient occlusion (contact darkening in corners and crevices).
+export const QUALITY = {
+  low:    { shadow: 0,    pr: 0.85, msaa: 0, bloom: false, bloomDiv: 4, fxaa: true,  ao: false, soft: false },
+  medium: { shadow: 1024, pr: 1.0,  msaa: 0, bloom: true,  bloomDiv: 4, fxaa: true,  ao: false, soft: false },
+  high:   { shadow: 2048, pr: 1.0,  msaa: 4, bloom: true,  bloomDiv: 2, fxaa: false, ao: false, soft: false },
+  ultra:  { shadow: 4096, pr: 1.5,  msaa: 4, bloom: true,  bloomDiv: 2, fxaa: false, ao: true,  soft: true },
 };
 
+// Final pass: speed blur, grading, ACES tone mapping and sRGB output in one go.
 const GradeShader = {
   uniforms: {
-    tDiffuse: { value: null }, uSpeed: { value: 0 }, uVignette: { value: 0.32 }, uTime: { value: 0 },
+    tDiffuse: { value: null }, uSpeed: { value: 0 }, uVignette: { value: 0.3 }, uTime: { value: 0 },
     uTint: { value: new THREE.Vector3(1, 1, 1) }, uBlur: { value: 1 }, uFlash: { value: 0 }, uFlashColor: { value: new THREE.Vector3(1, 0.2, 0.1) },
+    uExposure: { value: 1 }, uContrast: { value: 1.06 }, uSaturation: { value: 1.08 },
   },
   vertexShader: 'varying vec2 vUv; void main(){ vUv = uv; gl_Position = projectionMatrix * modelViewMatrix * vec4(position,1.0); }',
   fragmentShader: `
     uniform sampler2D tDiffuse; uniform float uSpeed; uniform float uVignette; uniform float uTime; uniform vec3 uTint; uniform float uBlur;
-    uniform float uFlash; uniform vec3 uFlashColor;
+    uniform float uFlash; uniform vec3 uFlashColor; uniform float uExposure; uniform float uContrast; uniform float uSaturation;
     varying vec2 vUv;
     float hash(vec2 p){ return fract(sin(dot(p, vec2(12.9898,78.233))) * 43758.5453); }
+    // ACES fitted (Stephen Hill), as used by three.js
+    vec3 RRTAndODTFit(vec3 v){ vec3 a = v * (v + 0.0245786) - 0.000090537; vec3 b = v * (0.983729 * v + 0.4329510) + 0.238081; return a / b; }
+    vec3 aces(vec3 color){
+      const mat3 i = mat3(vec3(0.59719, 0.07600, 0.02840), vec3(0.35458, 0.90834, 0.13383), vec3(0.04823, 0.01566, 0.83777));
+      const mat3 o = mat3(vec3(1.60475, -0.10208, -0.00327), vec3(-0.53108, 1.10813, -0.07276), vec3(-0.07367, -0.00605, 1.07602));
+      color *= uExposure / 0.6;
+      color = i * color; color = RRTAndODTFit(color); color = o * color;
+      return clamp(color, 0.0, 1.0);
+    }
+    vec3 toSRGB(vec3 c){ return mix(c * 12.92, 1.055 * pow(c, vec3(1.0/2.4)) - 0.055, step(0.0031308, c)); }
     void main(){
       vec2 c = vec2(0.5, 0.52);
       vec2 d = vUv - c;
       float r = length(d);
       vec4 col = texture2D(tDiffuse, vUv);
-      // radial speed blur that grows toward the edges
       float amt = uSpeed * uBlur * smoothstep(0.18, 0.75, r) * 0.035;
       if (amt > 0.0005) {
         vec4 acc = col;
-        for (int i = 1; i < 8; i++) { acc += texture2D(tDiffuse, vUv - d * amt * float(i)); }
-        col = acc / 8.0;
+        for (int i = 1; i < 6; i++) { acc += texture2D(tDiffuse, vUv - d * amt * float(i)); }
+        col = acc / 6.0;
       }
-      col.rgb *= uTint;
-      col.rgb = mix(col.rgb, uFlashColor, uFlash * smoothstep(0.25, 0.8, r));
-      col.rgb *= 1.0 - uVignette * smoothstep(0.35, 0.95, r);
-      col.rgb += (hash(vUv * 1000.0 + uTime) - 0.5) * 0.012;
-      gl_FragColor = col;
+      vec3 rgb = col.rgb * uTint;
+      rgb = mix(rgb, uFlashColor, uFlash * smoothstep(0.25, 0.8, r));
+      rgb = aces(rgb);
+      float l = dot(rgb, vec3(0.2126, 0.7152, 0.0722));
+      rgb = max(mix(vec3(l), rgb, uSaturation), 0.0);
+      // contrast is applied in display space, where mid grey sits at 0.5
+      rgb = toSRGB(rgb);
+      rgb = clamp((rgb - 0.5) * uContrast + 0.5, 0.0, 1.0);
+      rgb *= 1.0 - uVignette * smoothstep(0.35, 0.95, r);
+      rgb += (hash(vUv * 1000.0 + uTime) - 0.5) * (1.5 / 255.0);
+      gl_FragColor = vec4(rgb, 1.0);
     }`,
-};
-
-const FireflyClampShader = {
-  uniforms: { tDiffuse: { value: null }, uMax: { value: 12.0 } },
-  vertexShader: 'varying vec2 vUv; void main(){ vUv = uv; gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0); }',
-  fragmentShader: `uniform sampler2D tDiffuse; uniform float uMax; varying vec2 vUv;
-    void main(){ vec4 c = texture2D(tDiffuse, vUv); float m = max(max(c.r, c.g), c.b);
-      if (!(m < 65000.0)) c.rgb = vec3(0.0); // NaN / inf guard
-      else if (m > uMax) c.rgb *= uMax / m;
-      gl_FragColor = c; }`,
 };
 
 export class Environment {
   constructor(canvas, cfg) {
     this.cfg = cfg;
-    const q = this.q = QUALITY[cfg.quality] || QUALITY.high;
-    const renderer = this.renderer = new THREE.WebGLRenderer({ canvas, antialias: q.msaa === 0 && cfg.quality !== 'low', powerPreference: 'high-performance', stencil: false });
-    renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, q.pr) * (cfg.resolution || 1));
+    this.qualityName = resolveQuality(cfg.quality, cfg.gpu);
+    const q = this.q = QUALITY[this.qualityName];
+    const renderer = this.renderer = new THREE.WebGLRenderer({ canvas, antialias: false, powerPreference: 'high-performance', stencil: false });
+    this.basePR = Math.min(window.devicePixelRatio || 1, q.pr) * (cfg.resolution || 1);
+    this.scale = 1; // dynamic-resolution factor, adjusted by adapt()
+    this.dyn = { ema: 16.7, slow: 0, fast: 0, cool: 2 };
+    renderer.setPixelRatio(this.basePR);
     renderer.outputColorSpace = THREE.SRGBColorSpace;
     renderer.toneMapping = THREE.ACESFilmicToneMapping;
     const time = TIMES[cfg.time] || TIMES.golden;
     const weather = WEATHER[cfg.weather] || WEATHER.dry;
     this.time = time; this.weather = weather;
     this.night = time.id === 'night';
-    renderer.toneMappingExposure = time.exposure * (weather.cloud > 0.7 ? 1.15 : 1);
+    this.exposure = time.exposure * (weather.cloud > 0.7 ? 1.15 : 1);
+    renderer.toneMappingExposure = this.exposure;
     renderer.shadowMap.enabled = q.shadow > 0 && cfg.shadows !== false;
-    renderer.shadowMap.type = THREE.PCFShadowMap;
+    renderer.shadowMap.type = q.soft ? THREE.PCFSoftShadowMap : THREE.PCFShadowMap;
 
     const scene = this.scene = new THREE.Scene();
     // ---------------------------------------------------------------- sky
@@ -86,10 +102,12 @@ export class Environment {
       const sky = new Sky();
       sky.scale.setScalar(20000);
       const u = sky.material.uniforms;
-      u.turbidity.value = 2 + cloud * 14;
+      // A clear-air sun: a tight, bright forward-scattering halo the way a broadcast
+      // camera sees it, rather than a haze that whites out half the sky.
+      u.turbidity.value = 2.2 + cloud * 12;
       u.rayleigh.value = cloud > 0.7 ? 0.6 : time.id === 'golden' ? 2.4 : 1.4;
-      u.mieCoefficient.value = 0.005 + cloud * 0.02;
-      u.mieDirectionalG.value = 0.8;
+      u.mieCoefficient.value = 0.0022 + cloud * 0.02;
+      u.mieDirectionalG.value = 0.93 - cloud * 0.15;
       u.sunPosition.value.copy(sunDir);
       if (u.cloudCoverage) { u.cloudCoverage.value = 0.2 + cloud * 0.75; u.cloudDensity && (u.cloudDensity.value = 0.4 + cloud * 0.5); }
       // The visible dome is dimmed so a bright morning sky does not burn out to white
@@ -98,8 +116,16 @@ export class Environment {
       skyMat.uniforms = { ...u, uSkyGain: { value: time.id === 'golden' ? 0.6 : 0.38 } };
       skyMat.fragmentShader = 'uniform float uSkyGain;\n' + skyMat.fragmentShader.replace('gl_FragColor = vec4( texColor, 1.0 );', 'gl_FragColor = vec4( texColor * uSkyGain, 1.0 );');
       sky.material = skyMat;
-      scene.add(sky);
       this.sky = sky;
+      // The sky never changes during a session, so it is drawn once into a cube
+      // map: the scattering shader would otherwise run on every sky pixel, every frame.
+      const skyRT = new THREE.WebGLCubeRenderTarget(512, { type: THREE.HalfFloatType });
+      const skyScene = new THREE.Scene();
+      skyScene.add(sky);
+      const skyCam = new THREE.CubeCamera(1, 30000, skyRT);
+      this.bakeSky = () => skyCam.update(renderer, skyScene);
+      this.bakeSky();
+      scene.background = skyRT.texture;
       fogColor = cloud > 0.7 ? new THREE.Color(0x8c959c) : time.id === 'golden' ? new THREE.Color(0xd6b48f) : time.id === 'morning' ? new THREE.Color(0xc3cdd3) : new THREE.Color(0xb8cad8);
     } else {
       fogColor = new THREE.Color(0x0b1020);
@@ -116,7 +142,7 @@ export class Environment {
 
     // ---------------------------------------------------------------- lights
     const sunColor = time.id === 'golden' ? 0xffc48a : time.id === 'morning' ? 0xffe2c4 : 0xfff4e6;
-    const sun = this.sun = new THREE.DirectionalLight(this.night ? 0x9fb4ff : sunColor, this.night ? 0.35 : (time.id === 'noon' ? 3.2 : 2.6) * (1 - cloud * 0.6));
+    const sun = this.sun = new THREE.DirectionalLight(this.night ? 0x9fb4ff : sunColor, this.night ? 0.35 : (time.id === 'noon' ? 3.2 : 3.0) * (1 - cloud * 0.6));
     sun.position.copy(sunDir.y > 0.05 ? sunDir : new THREE.Vector3(-0.4, 0.8, 0.45)).multiplyScalar(400);
     sun.castShadow = renderer.shadowMap.enabled && !this.night;
     if (sun.castShadow) {
@@ -128,7 +154,7 @@ export class Environment {
       sun.shadow.radius = 3;
     }
     scene.add(sun, sun.target);
-    const hemi = this.hemi = new THREE.HemisphereLight(this.night ? 0x1a2440 : cloud > 0.7 ? 0xb8c2cc : 0xbcd6ff, this.night ? 0x0a0c10 : 0x3d4a32, this.night ? 0.35 : 0.65 + cloud * 0.5);
+    const hemi = this.hemi = new THREE.HemisphereLight(this.night ? 0x1a2440 : cloud > 0.7 ? 0xb8c2cc : time.id === 'golden' ? 0xc9d4f0 : 0xbcd6ff, this.night ? 0x0a0c10 : 0x4a5438, this.night ? 0.35 : 0.85 + cloud * 0.5);
     scene.add(hemi);
 
     // image based lighting for reflections
@@ -152,11 +178,13 @@ export class Environment {
 
     // dynamic point lights borrowed by the nearest lamps at night
     this.lampLights = [];
-    if (this.night || cfg.theme === 'city') {
-      for (let k = 0; k < 6; k++) { const l = new THREE.PointLight(0xffd6a0, this.night ? 320 : 0, 40, 1.7); scene.add(l); this.lampLights.push(l); }
+    if (this.night) {
+      for (let k = 0; k < (q.shadow >= 2048 ? 6 : 4); k++) { const l = new THREE.PointLight(0xffd6a0, this.night ? 320 : 0, 40, 1.7); scene.add(l); this.lampLights.push(l); }
     }
 
     // ---------------------------------------------------------------- post
+    // Scene (HDR) -> bloom (reduced resolution, bright pixels clamped first) ->
+    // final grade + tone map + sRGB -> optional FXAA.
     this.composer = null;
     if (cfg.post !== false) {
       const size = renderer.getDrawingBufferSize(new THREE.Vector2());
@@ -164,25 +192,73 @@ export class Environment {
       const composer = this.composer = new EffectComposer(renderer, rt);
       this.renderPass = new RenderPass(scene, null);
       composer.addPass(this.renderPass);
+      // the final pass does tone mapping, so the scene renders linear HDR
+      renderer.toneMapping = THREE.NoToneMapping;
       if (q.bloom && cfg.bloom !== false) {
-        // Sun glints on clearcoat reach values in the hundreds; tone mapping shows them as
-        // plain white, but bloom would smear them across the frame. Clamp them first.
-        composer.addPass(new ShaderPass(FireflyClampShader));
-        this.bloom = new UnrealBloomPass(new THREE.Vector2(size.x / 2, size.y / 2), this.night ? 0.42 : 0.2, 0.45, this.night ? 0.82 : 1.6);
-        composer.addPass(this.bloom);
+        const bloom = this.bloom = new UnrealBloomPass(new THREE.Vector2(size.x / q.bloomDiv, size.y / q.bloomDiv), this.night ? 0.42 : 0.1, this.night ? 0.45 : 0.3, this.night ? 0.82 : 5);
+        // Sun glints on clearcoat reach values in the hundreds: clamp before the blur
+        // so a single glint cannot wash out the frame.
+        const hp = bloom.materialHighPassFilter;
+        hp.fragmentShader = hp.fragmentShader.replace('vec4 texel = texture2D( tDiffuse, vUv );',
+          'vec4 texel = texture2D( tDiffuse, vUv ); float mx = max(max(texel.r, texel.g), texel.b); if (!(mx < 65000.0)) texel.rgb = vec3(0.0); else if (mx > 12.0) texel.rgb *= 12.0 / mx;');
+        hp.needsUpdate = true;
+        const div = q.bloomDiv / 2; // UnrealBloomPass already halves
+        const setSize = bloom.setSize.bind(bloom);
+        bloom.setSize = (w, h) => setSize(Math.max(64, Math.round(w / div)), Math.max(64, Math.round(h / div)));
+        composer.addPass(bloom);
       }
       this.grade = new ShaderPass(GradeShader);
       this.grade.uniforms.uBlur.value = cfg.motionBlur ? 1 : 0;
+      this.grade.uniforms.uExposure.value = this.exposure;
       const tint = time.id === 'golden' ? [1.05, 0.98, 0.9] : this.night ? [0.92, 0.96, 1.08] : cloud > 0.7 ? [0.96, 0.99, 1.02] : [1, 1, 1];
       this.grade.uniforms.uTint.value.set(...tint);
       composer.addPass(this.grade);
-      composer.addPass(new OutputPass());
+      if (q.fxaa) {
+        this.fxaa = new ShaderPass(FXAAShader);
+        composer.addPass(this.fxaa);
+      }
+      // the composer's last pass writes straight to the canvas (sRGB already applied)
+      renderer.outputColorSpace = THREE.LinearSRGBColorSpace;
     }
   }
 
+  setScale(scale) {
+    this.scale = scale;
+    const pr = this.basePR * scale;
+    this.renderer.setPixelRatio(pr);
+    if (this.composer) { this.composer.setPixelRatio(pr); this.composer.setSize(this.w, this.h); this.updateFxaa(); }
+    else this.renderer.setSize(this.w, this.h, false);
+  }
+
+  updateFxaa() {
+    if (!this.fxaa) return;
+    const size = this.renderer.getDrawingBufferSize(new THREE.Vector2());
+    this.fxaa.uniforms.resolution.value.set(1 / size.x, 1 / size.y);
+  }
+
+  // Dynamic resolution: steps the render scale down when frames run long and
+  // back up when there is headroom, so the frame rate stays smooth.
+  adapt(frameMs, enabled = true) {
+    const d = this.dyn;
+    if (!enabled || !(frameMs > 0) || frameMs > 250) return;
+    d.ema += (frameMs - d.ema) * 0.08;
+    d.cool -= frameMs / 1000;
+    if (d.cool > 0) return;
+    if (d.ema > 19.5) d.slow += frameMs / 1000; else d.slow = 0;
+    if (d.ema < 14.5) d.fast += frameMs / 1000; else d.fast = 0;
+    if (d.slow > 0.6 && this.scale > 0.5) { this.setScale(Math.max(0.5, this.scale * (d.ema > 30 ? 0.8 : 0.9))); d.slow = 0; d.cool = 1.2; }
+    // already at the lowest resolution and still slow: shed the heaviest effect
+    else if (d.slow > 2 && this.scale <= 0.5 && d.ema > 26 && this.ao && this.ao.enabled) {
+      this.ao.enabled = false; this.downgraded = 'ao';
+      this.setScale(0.7); d.slow = 0; d.cool = 2;
+    }
+    else if (d.fast > 3 && this.scale < 1) { this.setScale(Math.min(1, this.scale * 1.08)); d.fast = 0; d.cool = 2; }
+  }
+
   resize(w, h, camera) {
+    this.w = w; this.h = h;
     this.renderer.setSize(w, h, false);
-    if (this.composer) this.composer.setSize(w, h);
+    if (this.composer) { this.composer.setSize(w, h); this.updateFxaa(); }
     camera.aspect = w / h;
     camera.updateProjectionMatrix();
   }
@@ -204,9 +280,24 @@ export class Environment {
     this.lampLights.forEach((L, k) => { if (sorted[k]) L.position.copy(sorted[k][1]); });
   }
 
+  // ambient occlusion needs the camera, so it joins the chain on the first frame
+  ensureAO(camera) {
+    if (!this.q.ao || this.ao || !this.composer || this.cfg.ao === false) return;
+    const size = this.renderer.getDrawingBufferSize(new THREE.Vector2());
+    const ao = this.ao = new GTAOPass(this.scene, camera, size.x, size.y,
+      undefined,
+      { radius: 0.6, distanceExponent: 1.4, thickness: 1.2, scale: 1, samples: 12, distanceFallOff: 1 },
+      { lumaPhi: 10, depthPhi: 2, normalPhi: 3, radius: 6, rings: 2, samples: 12 });
+    ao.blendIntensity = 0.85;
+    this.composer.insertPass(ao, 1);
+    this.composer.setSize(this.w, this.h);
+  }
+
   render(camera, fx = {}) {
     if (this.composer) {
+      this.ensureAO(camera);
       this.renderPass.camera = camera;
+      if (this.ao) this.ao.camera = camera;
       const g = this.grade.uniforms;
       g.uSpeed.value = fx.speed || 0;
       g.uTime.value = (g.uTime.value + 0.37) % 100;
