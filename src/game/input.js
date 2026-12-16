@@ -88,13 +88,21 @@ export function driverAssist(vehicle, raw, dt, settings, state) {
     const k = 0.5 * 1.225;
     const latMax = p.compound.mu * p.gripScale * G * (1 + k * vehicle.clA * v * v / (vehicle.mass * G));
     const ideal = Math.atan((p.wb * latMax * 1.05) / Math.max(v * v, 1));
-    const lim = clamp((ideal + 0.04) / p.steerLock, 0.1, 1);
+    // braking uses up grip the tyres would otherwise spend on cornering
+    const brakeShare = 1 - 0.4 * clamp(raw.brake, 0, 1) * clamp((v - 15) / 25, 0, 1);
+    const lim = clamp((ideal * brakeShare + 0.04) / p.steerLock, 0.1, 1);
     steer *= v > 8 ? lim : 1;
-    // counter-steer assistance when the rear steps out
+    // Counter-steer help only for a real slide. Normal cornering always carries a
+    // few degrees of body slip; correcting that would fight the driver and make
+    // the car weave, so there is a dead band and the correction is smoothed.
+    let cs = 0;
     if (v > 6) {
       const beta = Math.atan2(vehicle.v, Math.abs(vehicle.u));
-      steer += clamp(beta * 0.9 / p.steerLock, -0.6, 0.6) * (1 - Math.min(1, Math.abs(raw.steer)) * 0.4);
+      const over = Math.max(0, Math.abs(beta) - 0.045) * Math.sign(beta); // ~2.6° dead band
+      cs = clamp(over * 1.0 / p.steerLock, -0.5, 0.5) * (1 - Math.min(1, Math.abs(raw.steer)) * 0.4);
     }
+    state.cs = (state.cs || 0) + (cs - (state.cs || 0)) * Math.min(1, dt * 15);
+    steer += state.cs;
   }
   c.steer = clamp(steer, -1, 1);
   // reverse: hold brake when stopped to engage, throttle to go forwards again

@@ -138,7 +138,7 @@ export function buildWorld(scene, track, opts) {
   const asp = T.asphalt();
   const roadMat = new THREE.MeshStandardMaterial({
     map: asp.map, normalMap: asp.normalMap, roughnessMap: asp.roughnessMap, vertexColors: true,
-    roughness: wet ? 0.32 : 1, metalness: 0, envMapIntensity: wet ? 1.6 : 0.6, normalScale: new THREE.Vector2(0.9, 0.9),
+    roughness: wet ? 0.32 : 1, metalness: 0, envMapIntensity: wet ? 1.6 : 0.6, normalScale: new THREE.Vector2(0.45, 0.45),
     polygonOffset: true, polygonOffsetFactor: -1,
   });
   // braking zones are darker (rubber), the racing line is rubbered in
@@ -235,7 +235,7 @@ export function buildWorld(scene, track, opts) {
   const wi0 = track.wrap(Math.round(track.wrapS(pit.wallFrom) / ds));
   const wlen = Math.round((pit.wallTo - pit.wallFrom) / ds);
   const pitWall = strip(track, wi0, wlen, 3, (i, f) => {
-    const pts = [[-(hw + 4.0), -0.1], [-(hw + 4.0), 1.05], [-(hw + 4.45), 1.05], [-(hw + 4.45), -0.1]];
+    const pts = [[pit.wallLat, -0.1], [pit.wallLat, 1.05], [pit.wallLat - 0.45, 1.05], [pit.wallLat - 0.45, -0.1]];
     const q = pts[Math.round(f * 3)];
     return { lat: q[0], dy: q[1], u: f };
   });
@@ -311,24 +311,29 @@ function buildPitBuilding(root, track, night) {
 function buildBarriers(root, track, theme, hi) {
   const N = track.N, hw = track.halfW;
   const conc = T.concrete();
-  const armco = new THREE.MeshStandardMaterial({ color: 0xc4c9cf, metalness: 0.85, roughness: 0.35 });
+  // galvanised steel: dull and weathered, it should not mirror the low sun
+  const armco = new THREE.MeshStandardMaterial({ color: 0xb4b9bf, metalness: 0.6, roughness: 0.55 });
   const wallMat = new THREE.MeshStandardMaterial({ map: conc.map, normalMap: conc.normalMap, color: theme === 'city' ? 0xe3e3e0 : 0xcfd2d4, roughness: 0.9 });
   const fenceTex = T.fenceTexture();
   fenceTex.repeat.set(1, 1);
   const fenceMat = new THREE.MeshStandardMaterial({ map: fenceTex, alphaTest: 0.4, transparent: false, side: THREE.DoubleSide, metalness: 0.6, roughness: 0.5 });
   for (const side of [1, -1]) {
     const bar = side > 0 ? track.barL : track.barR;
-    const latAt = (i) => side * bar[i] + side * 0.25;
+    const runArr = side > 0 ? track.runL : track.runR;
+    // the face of every wall sits exactly on the line the physics collides with;
+    // in gravel traps the tyre wall is the face and the armco stands behind it
+    const face = (i) => track.barrierFace(i, side, true); // the pit wall is drawn on its own
+    const latAt = (i) => face(i) + side * (theme !== 'city' && runArr[i] === SURF.GRAVEL ? 0.72 : 0.06);
     if (theme === 'city') {
       // concrete wall with a cap + catch fence
       const g = strip(track, 0, N, 3, (i, f) => {
-        const L = latAt(i);
-        const pts = [[L - side * 0.0, -0.2], [L, 1.1], [L + side * 0.45, 1.1], [L + side * 0.45, -0.2]];
+        const L = face(i);
+        const pts = [[L, -0.2], [L, 1.1], [L + side * 0.45, 1.1], [L + side * 0.45, -0.2]];
         const q = pts[Math.round(f * 3)];
         return { lat: q[0], dy: q[1], u: f };
       }, { vScale: 6 });
       const m = new THREE.Mesh(g, wallMat); m.castShadow = true; m.receiveShadow = true; root.add(m);
-      const fg = strip(track, 0, N, 1, (i, f) => ({ lat: latAt(i) + side * 0.2, dy: 1.1 + f * 3.2, u: f * 3.2 / 1.2 }), { vScale: 1.2 });
+      const fg = strip(track, 0, N, 1, (i, f) => ({ lat: face(i) + side * 0.2, dy: 1.1 + f * 3.2, u: f * 3.2 / 1.2 }), { vScale: 1.2 });
       root.add(new THREE.Mesh(fg, fenceMat));
     } else {
       // armco: two steel rails + posts
@@ -347,7 +352,6 @@ function buildBarriers(root, track, theme, hi) {
       }
       posts.count = n; posts.castShadow = hi; root.add(posts);
       // tyre walls ahead of the armco in gravel traps
-      const runArr = side > 0 ? track.runL : track.runR;
       const tyreGeo = new THREE.CylinderGeometry(0.33, 0.33, 0.26, 12);
       const tyreMat = new THREE.MeshStandardMaterial({ color: 0x18191b, roughness: 0.9 });
       const bandMat = new THREE.MeshStandardMaterial({ color: 0xf2f2f0, roughness: 0.6 });
@@ -357,14 +361,14 @@ function buildBarriers(root, track, theme, hi) {
       for (let i = 0; i < N; i++) {
         if (runArr[i] !== SURF.GRAVEL || i % 1) continue;
         for (let row = 0; row < 3 && t < cnt; row++) {
-          const L = latAt(i) - side * 0.45;
+          const L = face(i) + side * 0.34;
           M.makeTranslation(track.px[i] + track.nx[i] * L, track.py[i] + 0.13 + row * 0.26, track.pz[i] + track.nz[i] * L);
           tyres.setMatrixAt(t++, M);
         }
       }
       tyres.count = t; tyres.castShadow = hi; tyres.receiveShadow = true; root.add(tyres);
       // white band (conveyor belt facing) on top
-      const belt = strip(track, 0, N, 1, (i, f) => ({ lat: latAt(i) - side * 0.12, dy: runArr[i] === SURF.GRAVEL ? 0.05 + f * 0.75 : 0.0 + f * 0.001, u: f }), { vScale: 4 });
+      const belt = strip(track, 0, N, 1, (i, f) => ({ lat: face(i) + side * 0.015, dy: runArr[i] === SURF.GRAVEL ? 0.05 + f * 0.75 : 0.0 + f * 0.001, u: f }), { vScale: 4 });
       const bm = new THREE.Mesh(belt, bandMat); bm.material.side = THREE.DoubleSide; root.add(bm);
     }
     // advertising boards along the straights
@@ -375,7 +379,7 @@ function buildBarriers(root, track, theme, hi) {
         if (side < 0 && track.pitWall[i]) continue;
         const k = Math.floor(s / 9) % T.BRANDS.length;
         const m = new THREE.Mesh(adGeo, new THREE.MeshStandardMaterial({ map: T.adBoard(k), roughness: 0.55, emissive: 0xffffff, emissiveMap: T.adBoard(k), emissiveIntensity: 0.06 }));
-        const L = side * (side > 0 ? track.barL[i] : track.barR[i]) - side * 0.05;
+        const L = face(i) + side * 0.03;
         place(m, track, s, L, theme === 'city' ? 0.55 : 0.6, side > 0 ? -Math.PI / 2 : Math.PI / 2);
         root.add(m);
       }
@@ -513,7 +517,7 @@ function buildTrees(root, track, heightFn, forest, quality) {
     if (forest) { P.set(x, y + h * 0.2, z); S.set(r, h * 0.85, r); }
     else { P.set(x, y + h * 0.45 + r * 0.5, z); S.set(r, r * 0.85, r); }
     M.compose(P, Q, S); crowns.setMatrixAt(n, M);
-    C.setHSL(forest ? 0.3 + rnd() * 0.05 : 0.22 + rnd() * 0.08, forest ? 0.35 + rnd() * 0.2 : 0.35 + rnd() * 0.25, forest ? 0.14 + rnd() * 0.07 : 0.22 + rnd() * 0.1);
+    C.setHSL(forest ? 0.3 + rnd() * 0.05 : 0.25 + rnd() * 0.07, forest ? 0.35 + rnd() * 0.2 : 0.38 + rnd() * 0.2, forest ? 0.12 + rnd() * 0.06 : 0.13 + rnd() * 0.07);
     crowns.setColorAt(n, C);
     n++;
   }

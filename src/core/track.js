@@ -6,6 +6,7 @@ export const SURF = { ASPHALT: 0, KERB: 1, GRASS: 2, GRAVEL: 3, RUNOFF: 4 };
 export const SURF_NAMES = ['asphalt', 'kerb', 'grass', 'gravel', 'runoff'];
 
 const STEP = 2; // metres between samples
+export const PIT_WALL_FACE = 4.0; // pit wall face, metres beyond the track edge
 
 function catmull(p0, p1, p2, p3, t, out) {
   // Centripetal parameterisation (alpha = 0.5) avoids cusps and loops.
@@ -102,6 +103,15 @@ export class Track {
       curv[i] = dh / (4 * this.ds);
     }
     smoothArray(curv, 4, 3);
+    // Vertical curvature d2y/ds2 (positive = dip/compression, negative = crest).
+    // A car following the road at speed u feels u^2 * vcurv of extra vertical
+    // acceleration: crests unload the tyres, compressions load them up.
+    const vcurv = this.vcurv = new Float32Array(N);
+    for (let i = 0; i < N; i++) {
+      const a = (i - 3 + N) % N, b = (i + 3) % N;
+      vcurv[i] = (py[b] - 2 * py[i] + py[a]) / (9 * this.ds * this.ds);
+    }
+    smoothArray(vcurv, 4, 3);
 
     this.buildHash();
     this.buildSides();
@@ -200,6 +210,23 @@ export class Track {
     }
     smoothArray(this.barL, 3, 2, Math.min);
     smoothArray(this.barR, 3, 2, Math.min);
+    // On the inside of a hairpin a wall set further out than the corner radius
+    // would loop back on itself. Pull it in until it always runs forwards.
+    for (let pass = 0; pass < 40; pass++) {
+      let changed = false;
+      for (const side of [1, -1]) {
+        const arr = side > 0 ? this.barL : this.barR;
+        for (let i = 0; i < N; i++) {
+          const j = (i + 1) % N, la = arr[i] * side, lb = arr[j] * side;
+          const dx = (this.px[j] + this.nx[j] * lb) - (this.px[i] + this.nx[i] * la);
+          const dz = (this.pz[j] + this.nz[j] * lb) - (this.pz[i] + this.nz[i] * la);
+          if (dx * this.tx[i] + dz * this.tz[i] < 0.4 * this.ds) {
+            for (const k of [i, j, (i - 1 + N) % N, (j + 1) % N]) if (arr[k] > hw + 1.6) { arr[k] = Math.max(hw + 1.6, arr[k] - 0.25); changed = true; }
+          }
+        }
+      }
+      if (!changed) break;
+    }
   }
 
   buildSectorsAndZones() {
@@ -297,7 +324,7 @@ export class Track {
 
   buildPit() {
     const hw = this.halfW;
-    const pit = this.pit = { entry: -170, exit: 230, offset: -(hw + 10), boxStart: 10, boxGap: 9, limit: 80 / 3.6, wallFrom: -100, wallTo: 160, wallLat: -(hw + 4.5) };
+    const pit = this.pit = { entry: -170, exit: 230, offset: -(hw + 10), boxStart: 10, boxGap: 9, limit: 80 / 3.6, wallFrom: -100, wallTo: 160, wallLat: -(hw + PIT_WALL_FACE) };
     this.pitWall = new Uint8Array(this.N);
     for (let s = pit.entry - 20; s <= pit.exit + 20; s += this.ds) {
       const i = this.wrap(Math.round(this.wrapS(s) / this.ds));
@@ -369,8 +396,50 @@ export class Track {
 
   barrierAt(i, lat, inPit = false) {
     if (lat > 0) return this.barL[i];
-    if (this.pitWall[i] && !inPit) return Math.min(this.barR[i], this.halfW + 4.2);
+    if (this.pitWall[i] && !inPit) return Math.min(this.barR[i], this.halfW + PIT_WALL_FACE);
     return this.barR[i];
+  }
+
+  // Signed lateral offset of the barrier face on one side (+1 left, -1 right).
+  // The renderer draws every wall, rail and tyre stack against this same line.
+  barrierFace(i, side, inPit = false) {
+    return side > 0 ? this.barL[i] : -this.barrierAt(i, -1, inPit);
+  }
+
+  // What the car hits at sample i on one side: restitution and friction come
+  // from it (concrete, steel armco, or a tyre wall in front of a gravel trap).
+  barrierKind(i, side) {
+    if (side < 0 && this.pitWall[i]) return 'concrete';
+    if (this.street) return 'concrete';
+    return (side > 0 ? this.runL[i] : this.runR[i]) === SURF.GRAVEL ? 'tyres' : 'armco';
+  }
+
+  // Vertical curvature of the road at distance s (linear interpolation).
+  vcurvAt(s) {
+    const f = this.wrapS(s) / this.ds, i = Math.floor(f) % this.N, j = (i + 1) % this.N, t = f - Math.floor(f);
+    return this.vcurv[i] + (this.vcurv[j] - this.vcurv[i]) * t;
+  }
+
+  // Height of the surface under a tyre relative to the smooth road, in metres:
+  // the raised kerb profile (same shape the renderer draws), gentle ripples in
+  // the asphalt, uneven grass, and gravel the wheels sink into.
+  surfaceHeight(surface, s, lat) {
+    const a = Math.abs(lat);
+    switch (surface) {
+      case SURF.KERB: {
+        const f = Math.min(1, Math.max(0, (a - this.halfW) / 1.3));
+        return 0.004 + Math.sin(f * Math.PI * 0.9) * 0.05 + 0.005 * Math.sin(s * 3.2);
+      }
+      case SURF.ASPHALT:
+        // racing asphalt: long, gentle undulations of a millimetre or two
+        return 0.0007 * Math.sin(s * 0.83 + lat * 0.61) + 0.0002 * Math.sin(s * 2.1 + 1.3) + 0.0014 * Math.sin(s * 0.21 - lat * 0.5);
+      case SURF.GRASS:
+        return -0.01 + 0.012 * Math.sin(s * 1.31 + lat * 2.1) + 0.008 * Math.sin(s * 3.7 - lat * 1.13);
+      case SURF.GRAVEL:
+        return -0.035 + 0.012 * Math.sin(s * 2.9 + lat * 3.3) + 0.009 * Math.sin(s * 6.1 - lat * 2.2);
+      default:
+        return 0;
+    }
   }
 
   // Terrain height for world rendering: matches the circuit near the track and

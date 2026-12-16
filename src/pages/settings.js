@@ -1,13 +1,14 @@
 // Settings: graphics, camera, driving assists, controls, audio and data.
 import { load, save, resetAll } from '../core/store.js';
 import { mountNav, $, h, segmented, toggle, slider, field, toast } from '../ui/ui.js';
+import { detectGPU, resolveQuality } from '../render/gpu.js';
 
 mountNav('settings');
 const d = load();
 const S = d.settings;
 const app = $('#app');
 app.innerHTML = `
-  <div class="page-head"><div><p class="eyebrow">Options</p><h1>Settings</h1><p class="lead">Saved automatically and applied the next time a session loads. Lower the quality preset if the frame rate drops below 60.</p></div></div>
+  <div class="page-head"><div><p class="eyebrow">Options</p><h1>Settings</h1><p class="lead">Saved automatically and applied the next time a session loads. Auto picks a preset to suit your graphics card; dynamic resolution keeps the frame rate up.</p></div></div>
   <div class="grid cols-2">
     <section class="card" id="gfx"><div class="card-title"><h2>Graphics</h2></div></section>
     <section class="card" id="assists"><div class="card-title"><h2>Driving assists</h2></div></section>
@@ -22,10 +23,26 @@ const commit = () => { clearTimeout(t); t = setTimeout(() => { save(d); toast('S
 const set = (k) => (v) => { S[k] = v; commit(); };
 
 const gfx = $('#gfx');
-gfx.append(field('Quality preset', segmented([{ value: 'low', label: 'Low' }, { value: 'medium', label: 'Medium' }, { value: 'high', label: 'High' }, { value: 'ultra', label: 'Ultra' }], S.quality, set('quality'))));
-gfx.append(h('<div class="hint" style="margin:-8px 0 16px">Low: no shadows or MSAA. Medium: 1K shadows, 2× MSAA. High: 2K shadows, 4× MSAA. Ultra: 4K shadows, full pixel density.</div>'));
+const gpu = detectGPU();
+const PRESET_NAME = { low: 'Low', medium: 'Medium', high: 'High', ultra: 'Ultra' };
+const gpuHint = h('<div class="hint" style="margin:-8px 0 16px"></div>');
+const showGpu = () => {
+  const used = resolveQuality(S.quality, S.gpu);
+  let msg = `In use: <b>${gpu.name.replace(/[<>&"]/g, "")}</b> (${gpu.kind === 'integrated' ? 'integrated' : gpu.kind === 'software' ? 'software' : 'dedicated'}). Races run at <b>${PRESET_NAME[used]}</b>.`;
+  if (S.gpu === 'dedicated' && gpu.kind !== 'dedicated') {
+    msg += ' <span style="color:var(--warn,#ffd23f)">Your browser is drawing with the integrated chip, so the RTX settings will run slowly. In Windows Settings → System → Display → Graphics, set your browser to <b>High performance</b>, then restart it.</span>';
+  }
+  gpuHint.innerHTML = msg;
+};
+gfx.append(field('Graphics card', segmented([{ value: 'auto', label: 'Auto-detect' }, { value: 'integrated', label: 'Intel / integrated' }, { value: 'dedicated', label: 'NVIDIA RTX / dedicated' }], S.gpu || 'auto', (v) => { S.gpu = v; showGpu(); commit(); })));
+gfx.append(gpuHint);
+gfx.append(field('Quality preset', segmented([{ value: 'auto', label: 'Auto' }, { value: 'low', label: 'Low' }, { value: 'medium', label: 'Medium' }, { value: 'high', label: 'High' }, { value: 'ultra', label: 'Ultra' }], S.quality, (v) => { S.quality = v; showGpu(); commit(); })));
+gfx.append(h('<div class="hint" style="margin:-8px 0 16px">Auto: follows the graphics card above (Intel → Medium, RTX → Ultra). Low: no shadows. Medium: 1K shadows, FXAA, light bloom. High: 2K shadows, 4× MSAA. Ultra: soft 4K shadows, ambient occlusion, sharper pixels.</div>'));
+showGpu();
+gfx.append(toggle('Dynamic resolution', 'Lowers the render resolution for a moment when the frame rate drops, so driving stays smooth.', S.dynamicRes !== false, set('dynamicRes')));
 gfx.append(slider({ label: 'Resolution scale', min: 0.5, max: 1, step: 0.05, value: S.resolution, format: (v) => `${Math.round(v * 100)}%`, onInput: set('resolution') }).el);
 gfx.append(toggle('Shadows', 'Sun shadows from cars, barriers and buildings.', S.shadows, set('shadows')));
+gfx.append(toggle('Ambient occlusion', 'Ultra only: darkens creases, wheel arches and where objects meet the ground.', S.ao !== false, set('ao')));
 gfx.append(toggle('Bloom', 'Glow on lights, brake discs and the sun.', S.bloom, set('bloom')));
 gfx.append(toggle('Speed blur', 'Radial blur at the screen edges at high speed.', S.motionBlur, set('motionBlur')));
 gfx.append(toggle('Particles', 'Tyre smoke, dust, spray and sparks.', S.particles, set('particles')));
@@ -33,6 +50,7 @@ gfx.append(toggle('Particles', 'Tyre smoke, dust, spray and sparks.', S.particle
 const as = $('#assists');
 as.append(toggle('ABS', 'Releases brake pressure before the tyres lock.', S.abs, set('abs')));
 as.append(toggle('Traction control', 'Trims engine torque when the driven wheels spin.', S.tc, set('tc')));
+as.append(toggle('Stability control', 'Brakes individual wheels and trims power when the car starts to spin.', S.stability !== false, set('stability')));
 as.append(toggle('Steering assist', 'Limits lock to the peak-grip slip angle and helps catch slides.', S.steeringAid, set('steeringAid')));
 as.append(toggle('Automatic gearbox', 'Shifts at the redline and on braking. Off: E / Q to shift.', S.autoGears, set('autoGears')));
 as.append(toggle('Automatic DRS', 'Opens the rear-wing flap when DRS is available and you are flat out.', S.autoDrs, set('autoDrs')));
