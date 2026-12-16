@@ -48,6 +48,8 @@ gfx.append(toggle('Speed blur', 'Radial blur at the screen edges at high speed.'
 gfx.append(toggle('Particles', 'Tyre smoke, dust, spray and sparks.', S.particles, set('particles')));
 
 const as = $('#assists');
+as.append(field('Handling', segmented([{ value: 'simulation', label: 'Simulation' }, { value: 'sport', label: 'Sport' }, { value: 'arcade', label: 'Arcade' }], S.handling || 'sport', set('handling'))));
+as.append(h('<div class="hint" style="margin:-8px 0 16px">Simulation uses the plain tyre model. Sport adds 12% grip and Arcade 26%, so the car turns tighter and slides less.</div>'));
 as.append(toggle('ABS', 'Releases brake pressure before the tyres lock.', S.abs, set('abs')));
 as.append(toggle('Traction control', 'Trims engine torque when the driven wheels spin.', S.tc, set('tc')));
 as.append(toggle('Stability control', 'Brakes individual wheels and trims power when the car starts to spin.', S.stability !== false, set('stability')));
@@ -66,10 +68,13 @@ vw.append(toggle('Show FPS', 'Frame-rate counter at the bottom of the screen.', 
 const ct = $('#ctrl');
 ct.append(slider({ label: 'Steering sensitivity', min: 0.5, max: 1.6, step: 0.05, value: S.sensitivity, format: (v) => `${v.toFixed(2)}×`, onInput: set('sensitivity') }).el);
 ct.append(slider({ label: 'Gamepad dead zone', min: 0, max: 0.3, step: 0.01, value: S.deadzone, format: (v) => `${Math.round(v * 100)}%`, onInput: set('deadzone') }).el);
+ct.append(slider({ label: 'Analog steering curve', min: 1, max: 2.5, step: 0.1, value: S.steerCurve ?? 1.5, format: (v) => (v <= 1.05 ? 'Linear (wheel)' : `${v.toFixed(1)} (finer near centre)`), onInput: set('steerCurve') }).el);
+ct.append(toggle('Controller vibration', 'Rumble on kerbs, grass, gravel, wheelspin and impacts.', S.rumble !== false, set('rumble')));
+ct.append(padPanel());
 ct.append(h(`<div class="keys">
   <div><span>Throttle</span><span><kbd>W</kbd> <kbd>↑</kbd> · RT</span></div>
   <div><span>Brake / reverse</span><span><kbd>S</kbd> <kbd>↓</kbd> · LT</span></div>
-  <div><span>Steer</span><span><kbd>A</kbd><kbd>D</kbd> · stick</span></div>
+  <div><span>Steer</span><span><kbd>A</kbd><kbd>D</kbd> · stick / wheel</span></div>
   <div><span>Handbrake</span><span><kbd>Space</kbd> · B</span></div>
   <div><span>Shift up / down</span><span><kbd>E</kbd><kbd>Q</kbd> · RB/LB</span></div>
   <div><span>DRS</span><span><kbd>F</kbd> · X</span></div>
@@ -80,6 +85,96 @@ ct.append(h(`<div class="keys">
   <div><span>Standings tower</span><kbd>Tab</kbd></div>
   <div><span>Mute</span><kbd>M</kbd></div>
 </div>`));
+
+// ---- controller: live readout and axis binding for wheels, pedals and pads
+function padPanel() {
+  if (!S.bindings || typeof S.bindings !== 'object') S.bindings = {};
+  const B = S.bindings;
+  const el = h(`<div class="field pad-panel">
+    <div class="field-label"><span>Controller</span><b class="pad-name">None detected</b></div>
+    <div class="hint pad-hint">Connect a gamepad or wheel and press any button. Xbox and PlayStation pads work straight away; for a wheel and pedals, bind each control below.</div>
+    <div class="pad-bars"></div>
+    <div class="row pad-binds" style="flex-wrap:wrap;gap:8px;margin-top:10px"></div>
+    <div class="hint pad-status" style="min-height:1.2em"></div>
+  </div>`);
+  const name = $('.pad-name', el), bars = $('.pad-bars', el), status = $('.pad-status', el), binds = $('.pad-binds', el);
+  const describe = (k) => {
+    const b = B[k];
+    if (!b) return k === 'steer' ? 'left stick' : k === 'throttle' ? 'right trigger' : 'left trigger';
+    return b.kind === 'button' ? `button ${b.index}` : `axis ${b.index}${b.invert ? ' (inverted)' : ''}`;
+  };
+  const labels = { steer: 'Steering', throttle: 'Throttle', brake: 'Brake' };
+  const btns = {};
+  for (const k of ['steer', 'throttle', 'brake']) {
+    const b = h(`<button class="btn small ghost" type="button"></button>`);
+    btns[k] = b;
+    b.addEventListener('click', () => bind(k));
+    binds.append(b);
+  }
+  const reset = h('<button class="btn small ghost" type="button">Reset to pad layout</button>');
+  reset.addEventListener('click', () => { for (const k of Object.keys(B)) delete B[k]; commit(); paintBinds(); status.textContent = 'Using the standard gamepad layout.'; });
+  binds.append(reset);
+  const paintBinds = () => { for (const k in btns) btns[k].textContent = `${labels[k]}: ${describe(k)}`; };
+  paintBinds();
+
+  const getPad = () => Array.from(navigator.getGamepads ? navigator.getGamepads() : []).find((p) => p && p.connected);
+  let busy = false;
+  function bind(k) {
+    const pad = getPad();
+    if (!pad) { status.textContent = 'No controller found: connect it and press any button first.'; return; }
+    if (busy) return;
+    busy = true;
+    const base = pad.axes.slice(), baseBtn = pad.buttons.map((b) => b.value);
+    status.textContent = k === 'steer' ? 'Turn the wheel or stick fully to the RIGHT…' : `Press the ${labels[k].toLowerCase()} fully, then release it…`;
+    const t0 = performance.now();
+    let found = null, extreme = 0, extremeAt = 0;
+    const step = () => {
+      const p = getPad();
+      if (!p || performance.now() - t0 > 8000) { busy = false; status.textContent = 'Nothing moved: binding cancelled.'; return; }
+      if (!found) {
+        let best = -1, bestD = 0.5;
+        p.axes.forEach((a, i) => { const d = Math.abs(a - base[i]); if (d > bestD) { bestD = d; best = i; } });
+        if (best >= 0) { found = { kind: 'axis', index: best }; extreme = p.axes[best]; extremeAt = performance.now(); }
+        else if (k !== 'steer') {
+          const bi = p.buttons.findIndex((b, i) => b.value - (baseBtn[i] || 0) > 0.5);
+          if (bi >= 0) { B[k] = { kind: 'button', index: bi }; done(`${labels[k]} bound to button ${bi}.`); return; }
+        }
+      } else {
+        const a = p.axes[found.index], start = base[found.index];
+        if (Math.abs(a - start) > Math.abs(extreme - start)) { extreme = a; extremeAt = performance.now(); }
+        if (k === 'steer') {
+          if (performance.now() - extremeAt > 400) { B.steer = { index: found.index, invert: extreme < start }; done(`Steering bound to axis ${found.index}${extreme < start ? ' (inverted)' : ''}.`); return; }
+        } else {
+          // released: the axis moved back towards where it started
+          const released = Math.abs(a - extreme) > Math.abs(extreme - start) * 0.6;
+          if (released || performance.now() - extremeAt > 3000) {
+            const rest = released ? a : (start === 0 && Math.abs(extreme) > 0.5 ? -Math.sign(extreme) : start);
+            B[k] = { kind: 'axis', index: found.index, rest, full: extreme };
+            done(`${labels[k]} bound to axis ${found.index}.`);
+            return;
+          }
+        }
+      }
+      requestAnimationFrame(step);
+    };
+    requestAnimationFrame(step);
+  }
+  function done(msg) { busy = false; status.textContent = msg; commit(); paintBinds(); }
+
+  // live axis readout
+  const tick = () => {
+    if (!el.isConnected) return;
+    const pad = getPad();
+    if (pad) {
+      name.textContent = pad.id.replace(/\s*\(.*?\)\s*/g, ' ').trim().slice(0, 42) || 'Controller';
+      if (bars.childElementCount !== pad.axes.length) bars.innerHTML = pad.axes.map((_, i) => `<div class="kv"><span>Axis ${i}</span><b class="ax" data-i="${i}"></b></div>`).join('');
+      bars.querySelectorAll('.ax').forEach((b) => { b.textContent = (pad.axes[+b.dataset.i] || 0).toFixed(2); });
+    } else { name.textContent = 'None detected'; bars.innerHTML = ''; }
+    requestAnimationFrame(tick);
+  };
+  requestAnimationFrame(tick);
+  return el;
+}
 
 const au = $('#audio');
 au.append(slider({ label: 'Master volume', min: 0, max: 1, step: 0.05, value: S.volume, format: (v) => `${Math.round(v * 100)}%`, onInput: set('volume') }).el);

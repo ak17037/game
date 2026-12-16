@@ -29,13 +29,13 @@ function defaults() {
     profile: { name: 'Driver', code: 'YOU', number: 17, created: Date.now(), races: 0, wins: 0, podiums: 0, poles: 0, fastestLaps: 0, distance: 0, penalties: 0, records: {}, history: [] },
     garage: { carId: 'apex', colors },
     setups,
-    event: { mode: 'grandprix', trackId: 'suncoast', laps: 5, opponents: 7, difficulty: 'club', weather: 'dry', time: 'golden', startPos: 'back', rules: { damage: true, tyreWear: true, fuel: true, penalties: true, flags: true, drs: true, ghost: true } },
+    event: { mode: 'grandprix', trackId: 'suncoast', laps: 5, opponents: 7, difficulty: 'club', aiPace: 0, catchup: 'light', weather: 'dry', time: 'golden', startPos: 'back', rules: { damage: true, tyreWear: true, fuel: true, penalties: true, flags: true, drs: true, ghost: true } },
     championship: null,
     settings: {
       quality: 'auto', gpu: 'auto', ao: true, gfxRev: 2, dynamicRes: true, resolution: 1, shadows: true, bloom: true, motionBlur: false, particles: true,
       camera: 'chase', fov: 62, shake: 0.6, units: 'kmh',
-      abs: true, tc: true, stability: true, steeringAid: true, autoGears: true, racingLine: 'braking', autoDrs: false,
-      volume: 0.8, engineVolume: 0.9, sfxVolume: 0.8, showFps: false, sensitivity: 1, deadzone: 0.08,
+      handling: 'sport', abs: true, tc: true, stability: true, steeringAid: true, autoGears: true, racingLine: 'braking', autoDrs: false,
+      volume: 0.8, engineVolume: 0.9, sfxVolume: 0.8, showFps: false, sensitivity: 1, deadzone: 0.08, steerCurve: 1.5, rumble: true, bindings: {},
     },
     lastResult: null,
     ghosts: {},
@@ -62,6 +62,8 @@ function sanitize(d) {
   if (ev.time !== 'auto' && !ok(ev.time, TIMES)) ev.time = base.event.time;
   if (!ok(ev.difficulty, DIFFICULTY)) ev.difficulty = base.event.difficulty;
   if (!['pole', 'middle', 'back', 'random'].includes(ev.startPos)) ev.startPos = base.event.startPos;
+  if (!['off', 'light', 'strong'].includes(ev.catchup)) ev.catchup = base.event.catchup;
+  ev.aiPace = Math.min(10, Math.max(-10, Math.round(+ev.aiPace) || 0));
   ev.laps = Math.min(30, Math.max(1, Math.round(+ev.laps) || base.event.laps));
   ev.opponents = Math.min(9, Math.max(1, Math.round(+ev.opponents) || base.event.opponents));
   if (!CARS.some((c) => c.id === d.garage.carId)) d.garage.carId = base.garage.carId;
@@ -75,6 +77,7 @@ function sanitize(d) {
   if (!(st.gfxRev >= 2)) { st.quality = 'auto'; st.gfxRev = 2; }
   if (!['auto', 'low', 'medium', 'high', 'ultra'].includes(st.quality)) st.quality = 'auto';
   if (!['auto', 'integrated', 'dedicated'].includes(st.gpu)) st.gpu = 'auto';
+  if (!['simulation', 'sport', 'arcade'].includes(st.handling)) st.handling = 'sport';
   const ch = d.championship;
   if (ch && (!Array.isArray(ch.tracks) || !ch.tracks.every((id) => TRACKS.some((t) => t.id === id)) || typeof ch.standings !== 'object')) d.championship = null;
   return d;

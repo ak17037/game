@@ -2,7 +2,7 @@
 // limits, penalties, DRS, slipstream, pit stops and final classification.
 import { Vehicle } from './vehicle.js';
 import { AIDriver, speedProfile } from './ai.js';
-import { DRIVERS, LIVERY_COLORS, CARS, WEATHER, DIFFICULTY, COMPOUNDS } from './data.js';
+import { DRIVERS, LIVERY_COLORS, CARS, WEATHER, DIFFICULTY, COMPOUNDS, HANDLING } from './data.js';
 
 const clamp = (v, a, b) => (v < a ? a : v > b ? b : v);
 export const PHYS_DT = 1 / 240;
@@ -64,7 +64,7 @@ export class Race {
 
     const hist = Math.ceil(((this.laps + 2) * tr.length + 600) / HIST_STEP);
     order.forEach((d, k) => {
-      const v = new Vehicle(d.car, d.setup, { ...opts, abs: d.isPlayer ? opts.abs : true, tc: d.isPlayer ? opts.tc : true, esc: d.isPlayer ? opts.esc : false });
+      const v = new Vehicle(d.car, d.setup, { ...opts, abs: d.isPlayer ? opts.abs : true, tc: d.isPlayer ? opts.tc : true, esc: d.isPlayer ? opts.esc : true });
       const entry = {
         ...d, vehicle: v, grid: k, dist: 0, lastS: 0, lap: 0, nextLine: this.timeTrial ? 0 : tr.length,
         lapStart: 0, sectorStart: 0, sector: 0, sectorTimes: [null, null, null], lastLap: null, bestLap: null, laps: [],
@@ -75,7 +75,8 @@ export class Race {
         position: k + 1, startPos: k + 1, topSpeed: 0, maxG: 0, ghostTimer: 0, blueTime: 0, yellowCheck: null,
         telemetry: [], bestTelemetry: null, currentTrace: [],
       };
-      if (!d.isPlayer) entry.ai = new AIDriver(v, tr, d.driver, (DIFFICULTY[cfg.difficulty] || DIFFICULTY.club).pace);
+      if (d.isPlayer) v.p.gripScale *= (HANDLING[cfg.handling] || HANDLING.simulation).grip;
+      if (!d.isPlayer) entry.ai = new AIDriver(v, tr, d.driver, (DIFFICULTY[cfg.difficulty] || DIFFICULTY.club).pace, { paceBias: (cfg.aiPace || 0) / 100, catchup: cfg.catchup || 'off' });
       // grid slot: staggered two-by-two behind the line, pole on the racing-line side
       let s, lat;
       if (this.timeTrial) { s = -260; lat = tr.lineOff[tr.wrap(Math.round(tr.wrapS(-260) / tr.ds))]; }

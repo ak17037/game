@@ -122,13 +122,15 @@ export const COMPOUNDS = {
   wet:    { id: 'wet',    name: 'Wet',    color: '#3aa0ff', mu: 1.42, wetMu: 1.36, tOpt: 62,  window: 16, wear: 2.4, heat: 1.25 },
 };
 
-// Surface grip multiplier, rolling resistance coefficient and visual noise.
+// Surface grip multiplier, rolling resistance coefficient, speed-dependent
+// drag (per m/s: grass and gravel get pushed aside, so they slow a fast car
+// harder than a slow one, steadily rather than in jolts) and visual noise.
 export const SURFACES = {
-  asphalt: { mu: 1.0,  crr: 0.013, bump: 0 },
-  kerb:    { mu: 0.9,  crr: 0.018, bump: 1 },
-  runoff:  { mu: 0.94, crr: 0.016, bump: 0 },
-  grass:   { mu: 0.52, crr: 0.07,  bump: 0.35 },
-  gravel:  { mu: 0.42, crr: 0.30,  bump: 0.7 },
+  asphalt: { mu: 1.0,  crr: 0.013, drag: 0,      bump: 0 },
+  kerb:    { mu: 0.9,  crr: 0.018, drag: 0,      bump: 1 },
+  runoff:  { mu: 0.94, crr: 0.016, drag: 0,      bump: 0 },
+  grass:   { mu: 0.58, crr: 0.045, drag: 0.0034, bump: 0.35 },
+  gravel:  { mu: 0.48, crr: 0.16,  drag: 0.016,  bump: 0.7 },
 };
 
 // ---------------------------------------------------------------------------
@@ -230,9 +232,17 @@ export const DRIVERS = [
 
 export const LIVERY_COLORS = ['#e8ecef', '#121417', '#ff3b2f', '#ff6a1a', '#ffd23f', '#38e07b', '#1fb7c7', '#2f6bff', '#6a2bd6', '#ff4fa3', '#8a96a3', '#c9fb61'];
 
+// Handling model for the player's car. Simulation is the plain tyre model;
+// Sport and Arcade add tyre grip so the car turns tighter and slides less.
+export const HANDLING = {
+  simulation: { id: 'simulation', name: 'Simulation', grip: 1.0 },
+  sport:      { id: 'sport', name: 'Sport', grip: 1.12 },
+  arcade:     { id: 'arcade', name: 'Arcade', grip: 1.26 },
+};
+
 export const DIFFICULTY = {
   rookie: { id: 'rookie', name: 'Rookie', pace: 0.90 },
-  club:   { id: 'club', name: 'Club', pace: 0.95 },
-  pro:    { id: 'pro', name: 'Pro', pace: 0.985 },
-  alien:  { id: 'alien', name: 'Alien', pace: 1.0 },
+  club:   { id: 'club', name: 'Club', pace: 0.96 },
+  pro:    { id: 'pro', name: 'Pro', pace: 1.0 },
+  alien:  { id: 'alien', name: 'Alien', pace: 1.035 },
 };

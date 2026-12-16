@@ -433,10 +433,12 @@ export class Track {
       case SURF.ASPHALT:
         // racing asphalt: long, gentle undulations of a millimetre or two
         return 0.0007 * Math.sin(s * 0.83 + lat * 0.61) + 0.0002 * Math.sin(s * 2.1 + 1.3) + 0.0014 * Math.sin(s * 0.21 - lat * 0.5);
+      // long, shallow waves: short sharp ones made the wheels hop off the
+      // ground, so grip and speed came and went in jolts
       case SURF.GRASS:
-        return -0.01 + 0.012 * Math.sin(s * 1.31 + lat * 2.1) + 0.008 * Math.sin(s * 3.7 - lat * 1.13);
+        return -0.008 + 0.003 * Math.sin(s * 0.52 + lat * 0.9) + 0.0015 * Math.sin(s * 1.13 - lat * 0.6);
       case SURF.GRAVEL:
-        return -0.035 + 0.012 * Math.sin(s * 2.9 + lat * 3.3) + 0.009 * Math.sin(s * 6.1 - lat * 2.2);
+        return -0.03 + 0.004 * Math.sin(s * 0.71 + lat * 1.3) + 0.0025 * Math.sin(s * 1.6 - lat * 0.9);
       default:
         return 0;
     }

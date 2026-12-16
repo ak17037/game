@@ -14,6 +14,9 @@ export class Input {
     this.handlers = {};
     this.padPrev = [];
     this.lookBack = false;
+    this.pad = null;
+    this.axisMoved = new Set(); // pedal axes report 0 until first touched
+    this.rumbleUntil = 0;
     window.addEventListener('keydown', (e) => {
       const k = e.code;
       if (['ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight', 'Space'].includes(k)) e.preventDefault();
@@ -38,19 +41,49 @@ export class Input {
 
   has(...codes) { return codes.some((c) => this.keys.has(c)); }
 
+  // Pedal value 0..1 from a bound axis ({ kind:'axis', index, rest, full }) or a
+  // button / trigger (default: the standard-layout trigger).
+  pedal(pad, bind, defButton) {
+    if (bind && bind.kind === 'axis') {
+      const a = pad.axes[bind.index];
+      if (a == null) return 0;
+      if (a !== 0) this.axisMoved.add(bind.index);
+      if (!this.axisMoved.has(bind.index)) return 0;
+      const t = (a - bind.rest) / ((bind.full - bind.rest) || 1);
+      return clamp((t - 0.03) / 0.95, 0, 1);
+    }
+    const i = bind && bind.kind === 'button' ? bind.index : defButton;
+    return pad.buttons[i] ? pad.buttons[i].value : 0;
+  }
+
+  // Controller vibration: strong = low-frequency motor, weak = high-frequency.
+  rumble(strong, weak, ms) {
+    const act = this.pad && this.pad.vibrationActuator;
+    if (!act || !act.playEffect || this.settings.rumble === false) return;
+    const now = performance.now();
+    if (now < this.rumbleUntil && strong < 0.6) return;
+    this.rumbleUntil = now + ms * 0.8;
+    act.playEffect('dual-rumble', { duration: ms, strongMagnitude: clamp(strong, 0, 1), weakMagnitude: clamp(weak, 0, 1) }).catch(() => {});
+  }
+
   update(dt, speed) {
     const s = this.settings;
     const pads = navigator.getGamepads ? navigator.getGamepads() : [];
     const pad = pads && Array.from(pads).find((p) => p && p.connected);
     let thr = 0, brk = 0, str = 0, hb = 0;
+    this.pad = pad || null;
     if (pad) {
+      const b = s.bindings || {};
       const dz = s.deadzone ?? 0.08;
-      let x = pad.axes[0] || 0;
+      const st = b.steer || { index: 0, invert: false };
+      let x = pad.axes[st.index] || 0;
+      if (st.invert) x = -x;
       x = Math.abs(x) < dz ? 0 : Math.sign(x) * (Math.abs(x) - dz) / (1 - dz);
-      const rt = pad.buttons[7] ? pad.buttons[7].value : 0, lt = pad.buttons[6] ? pad.buttons[6].value : 0;
+      const rt = this.pedal(pad, b.throttle, 7), lt = this.pedal(pad, b.brake, 6);
       if (Math.abs(x) > 0 || rt > 0.02 || lt > 0.02) this.analog = true;
       if (this.analog) {
-        str = -Math.sign(x) * Math.pow(Math.abs(x), 1.6) * (s.sensitivity || 1);
+        // steering curve: 1 = linear (wheels), higher = finer control near centre (sticks)
+        str = -Math.sign(x) * Math.pow(Math.abs(x), s.steerCurve ?? 1.5) * (s.sensitivity || 1);
         thr = rt; brk = lt; hb = pad.buttons[1]?.pressed ? 1 : 0;
       }
       const btn = (i, name) => { const p = !!pad.buttons[i]?.pressed; if (p && !this.padPrev[i]) this.emit(name); this.padPrev[i] = p; };
@@ -86,13 +119,19 @@ export function driverAssist(vehicle, raw, dt, settings, state) {
   const v = vehicle.speed;
   let steer = raw.steer;
   if (settings.steeringAid) {
-    // limit lock to roughly the peak-grip slip angle at this speed
+    // Limit lock to roughly the peak-grip angle at this speed: the geometric
+    // angle for the tightest turn the grip allows, plus most of the front tyres'
+    // peak slip angle. Going right up to the peak let a lift or a flick swing
+    // the rear out, so this stops a couple of degrees short of it.
     const k = 0.5 * 1.225;
     const latMax = p.compound.mu * p.gripScale * G * (1 + k * vehicle.clA * v * v / (vehicle.mass * G));
     const ideal = Math.atan((p.wb * latMax * 1.05) / Math.max(v * v, 1));
     // braking uses up grip the tyres would otherwise spend on cornering
     const brakeShare = 1 - 0.4 * clamp(raw.brake, 0, 1) * clamp((v - 15) / 25, 0, 1);
-    const lim = clamp((ideal * brakeShare + 0.04) / p.steerLock, 0.1, 1);
+    // lifting off at speed moves weight off the rear: a little less lock then,
+    // so a lift mid-corner tightens the line instead of swinging the tail out
+    const liftShare = 1 - 0.3 * clamp(1 - raw.throttle * 2, 0, 1) * clamp((v - 25) / 20, 0, 1);
+    const lim = clamp((ideal * brakeShare + 0.058 * brakeShare * liftShare + 0.004) / p.steerLock, 0.12, 1);
     steer *= v > 8 ? lim : 1;
     // Counter-steer help only for a real slide. Normal cornering always carries a
     // few degrees of body slip; correcting that would fight the driver and make

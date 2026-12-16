@@ -74,6 +74,9 @@ function renderField() {
   else left.append(h(`<div class="field"><div class="field-label"><span>Race distance</span><b>Per circuit</b></div><div class="hint">Championship rounds use each circuit's standard distance.</div></div>`));
   if (!solo) left.append(slider({ label: 'Opponents', min: 1, max: 9, value: ev.opponents, format: (v) => `${v} cars`, onInput: (v) => { ev.opponents = v; persist(); } }).el);
   if (!solo) right.append(field('AI difficulty', segmented(Object.values(DIFFICULTY).map((x) => ({ value: x.id, label: x.name })), ev.difficulty, (v) => { ev.difficulty = v; persist(); })));
+  if (!solo) left.append(slider({ label: 'Opponent pace', min: -10, max: 10, value: ev.aiPace || 0, format: (v) => (v === 0 ? 'Standard' : `${v > 0 ? '+' : ''}${v}%`), onInput: (v) => { ev.aiPace = v; persist(); } }).el);
+  if (!solo) right.append(field('Catch-up', segmented([{ value: 'off', label: 'Off' }, { value: 'light', label: 'Light' }, { value: 'strong', label: 'Strong' }], ev.catchup || 'off', (v) => { ev.catchup = v; persist(); })));
+  if (!solo) right.append(h('<div class="hint">Catch-up gives opponents who fall behind you extra power and corner speed, and eases off the ones far ahead, so the pack stays close.</div>'));
   if (!solo && !champ) right.append(field('Grid position', segmented([{ value: 'pole', label: 'Pole' }, { value: 'middle', label: 'Middle' }, { value: 'back', label: 'Back' }, { value: 'random', label: 'Random' }], ev.startPos, (v) => { ev.startPos = v; persist(); })));
   if (solo) right.append(h(`<div class="hint" style="margin-top:8px">Time trial runs a rolling start. Your fastest valid lap is saved as a ghost car to chase next time.</div>`));
   f.append(left, right);

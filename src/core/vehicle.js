@@ -140,6 +140,7 @@ export class Vehicle {
     this.steerAngle = 0;
     this.gear = 1; this.targetGear = 1; this.shiftTimer = 0; this.rpm = p.ev ? 0 : p.engine.idle; this.limiter = 0;
     this.engineTorque = 0; this.power = 0;
+    this.powerBoost = 1; // AI catch-up: scales engine output
     this.fuel = this.opts.fuel ? p.fuel0 : p.fuel0;
     this.damage = { front: 0, rear: 0, engine: 0, susp: 0 };
     this.damagePull = 0; // bent steering pulls toward the side that was hit
@@ -359,7 +360,7 @@ export class Vehicle {
       const wm = Math.abs(wDriven * ratio);
       this.rpm = wm * 60 / (2 * Math.PI);
       const maxT = Math.min(eng.maxTorque, p.powerW / Math.max(wm, 1));
-      let T = throttle * maxT * (1 - this.damage.engine * 0.4);
+      let T = throttle * maxT * (1 - this.damage.engine * 0.4) * this.powerBoost;
       if (throttle < 0.05 && this.u > 3 && this.gear > 0) T = -Math.min(eng.maxTorque * 0.22, p.powerW * 0.18 / Math.max(wm, 1)); // regen
       if (this.rpm > eng.limiter) T = Math.min(T, 0);
       this.engineTorque = T;
@@ -384,7 +385,7 @@ export class Vehicle {
       if (rpm >= eng.limiter) this.limiter = 0.07;
       if (this.limiter > 0) this.limiter -= dt;
       this.rpm = clamp(rpm, eng.idle * 0.8, eng.limiter + 150);
-      let T = interpTorque(eng.torque, this.rpm) * throttle * (1 - this.damage.engine * 0.45);
+      let T = interpTorque(eng.torque, this.rpm) * throttle * (1 - this.damage.engine * 0.45) * this.powerBoost;
       T -= (1 - throttle) * eng.brake * (this.rpm / eng.redline);
       if (this.limiter > 0) T = -eng.brake * 0.6;
       if (this.gear === 0 || this.shiftTimer > 0) T = 0;
@@ -481,7 +482,7 @@ export class Vehicle {
       if (Math.abs(Fy) > maxFy) Fy = Math.sign(Fy) * maxFy;
       // rolling resistance along wheel heading (acts on the body, not the wheel spin)
       let rr = 0;
-      if (Math.abs(vxw) > 0.05) rr = Math.sign(vxw) * Math.min(surf.crr * wh.fz, (mass / 4) * Math.abs(vxw) / dt * 0.5);
+      if (Math.abs(vxw) > 0.05) rr = Math.sign(vxw) * Math.min((surf.crr + surf.drag * Math.abs(vxw)) * Math.max(wh.fz, fzNom * 0.6), (mass / 4) * Math.abs(vxw) / dt * 0.5);
       wh.kappa = kappa; wh.alpha = Math.atan(tanA); wh.fx = Fx; wh.fy = Fy; wh.slip = s;
 
       // ----- wheel spin (semi-implicit so it stays stable at any slip)

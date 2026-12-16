@@ -55,6 +55,7 @@ const cfg = {
   profile: save0.profile, car, setup, colors,
   opponents: mode === 'timetrial' ? 0 : ev.opponents,
   difficulty: ev.difficulty, startPos: mode === 'championship' ? 'back' : ev.startPos,
+  aiPace: ev.aiPace || 0, catchup: ev.catchup || 'off', handling: settings.handling || 'simulation',
   pitCompound: null,
 };
 
@@ -313,7 +314,7 @@ function syncModels(dt) {
     let flame = 0;
     for (const ev of v.events) {
       if (ev.type === 'shift' && ev.dir > 0 && !v.p.ev) { flame = 1; if (e.isPlayer) audio.oneShot('pop', 0.6); }
-      if (ev.type === 'wall' && ev.speed > 2.5) onImpact(e, ev.speed, ev.x, ev.z);
+      if (ev.type === 'wall' && ev.speed > 2.5) { onImpact(e, ev.speed, ev.x, ev.z); if (e.isPlayer) input.rumble(Math.min(1, ev.speed / 12), 0.6, 120 + Math.min(300, ev.speed * 25)); }
       else if (ev.type === 'wall' && ev.scrape > 5 && ev.kind !== 'tyres' && Math.random() < 0.6) {
         // bodywork grinding along steel or concrete
         const n = Math.min(6, 1 + Math.round(ev.scrape / 8));
@@ -507,6 +508,15 @@ function frame(now) {
 function simulate(dt) {
   const pv = race.player.vehicle;
   input.update(dt, pv.speed);
+  // controller rumble: kerbs, grass and gravel, and locking or spinning tyres
+  if (input.analog && input.pad) {
+    let kerb = 0, rough = 0, slip = 0;
+    for (const w of pv.wheels) { if (w.surface === 1) kerb++; else if (w.surface >= 2 && w.surface <= 3) rough++; slip = Math.max(slip, w.slip || 0); }
+    const sp = Math.min(1, pv.speed / 30);
+    if (kerb) input.rumble(0.25 * sp, 0.55 * sp, 90);
+    else if (rough) input.rumble(0.35 * sp, 0.2 * sp, 90);
+    else if (slip > 1.25 && pv.speed > 4) input.rumble(0, Math.min(0.5, (slip - 1.25) * 0.8), 70);
+  }
   const raw = input.raw;
   race.update(dt, (v, sdt, r) => {
     driverAssist(v, raw, sdt, settings, assistState);
