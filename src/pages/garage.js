@@ -5,6 +5,7 @@ import { CARS, LIVERY_COLORS, G, AIR_DENSITY } from '../core/data.js';
 import { buildParams, Vehicle } from '../core/vehicle.js';
 import { mountNav, $, $$, h, esc, kv, toast } from '../ui/ui.js';
 import { Showroom } from '../ui/showroom.js';
+import { page } from '../core/pages.js';
 
 mountNav('garage');
 const d = load();
@@ -12,7 +13,7 @@ const app = $('#app');
 app.innerHTML = `
   <div class="page-head">
     <div><p class="eyebrow">Garage</p><h1>Choose your car</h1><p class="lead">Every number below comes from the same vehicle model the race uses: mass and weight distribution, engine torque curve, gearing, drag and downforce.</p></div>
-    <div class="row"><a class="btn" href="tuning.html">Tune setup</a><a class="btn primary" href="events.html">Continue <span class="arrow">→</span></a></div>
+    <div class="row"><a class="btn" href="${page('tuning')}">Tune setup</a><a class="btn primary" href="${page('events')}">Continue <span class="arrow">→</span></a></div>
   </div>
   <div class="split-3">
     <aside class="car-list" id="cars"></aside>
@@ -43,6 +44,7 @@ function perf(car) {
   const tr = {
     project: (x, z, i, out) => Object.assign(out, { i: 0, t: 0, s: z, lat: x, y: 0, grade: 0 }),
     nx: [1], nz: [0], tx: [0], tz: [1], halfW: 100, surfaceAt: () => 0, barrierAt: () => 1e9,
+    vcurvAt: () => 0, surfaceHeight: () => 0, // level, smooth road; no walls
   };
   v.place(0, 0, 0);
   let t = 0, t100 = null, t200 = null, vmax = 0;

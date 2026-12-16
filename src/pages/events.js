@@ -3,6 +3,7 @@ import { load, save, currentCar, formatTime, recordKey } from '../core/store.js'
 import { TRACKS, MODES, WEATHER, TIMES, DIFFICULTY, POINTS } from '../core/data.js';
 import { mountNav, $, $$, h, esc, segmented, toggle, slider, field, kv, hiDPI, toast } from '../ui/ui.js';
 import { getTrack, drawTrackMap } from '../ui/trackmap.js';
+import { page } from '../core/pages.js';
 
 mountNav('events');
 const d = load();
@@ -13,7 +14,7 @@ const app = $('#app');
 app.innerHTML = `
   <div class="page-head">
     <div><p class="eyebrow">Race weekend</p><h1>Event setup</h1><p class="lead">Pick a format and circuit, set the field and conditions, and choose which parts of the sporting regulations race control enforces.</p></div>
-    <div class="row"><a class="btn" href="garage.html">Garage</a><button class="btn primary big" id="go">Start event <span class="arrow">→</span></button></div>
+    <div class="row"><a class="btn" href="${page('garage')}">Garage</a><button class="btn primary big" id="go">Start event <span class="arrow">→</span></button></div>
   </div>
   <div class="split">
     <div class="grid">
@@ -24,7 +25,7 @@ app.innerHTML = `
     </div>
     <div class="grid">
       <section class="card accent" id="summary"></section>
-      <section class="card"><div class="card-title"><h2>Regulations</h2><a class="mute" href="rules.html">Read the rulebook →</a></div><div id="rules"></div></section>
+      <section class="card"><div class="card-title"><h2>Regulations</h2><a class="mute" href="${page('rules')}">Read the rulebook →</a></div><div id="rules"></div></section>
       <section class="card hidden" id="champ"></section>
     </div>
   </div>`;
@@ -142,5 +143,5 @@ $('#go').addEventListener('click', () => {
     d.championship = { round: 0, tracks: TRACKS.map((t) => t.id), standings: {}, results: [], started: Date.now() };
   }
   save(d);
-  location.href = 'race.html';
+  location.href = page('race');
 });

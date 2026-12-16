@@ -1,16 +1,17 @@
 // Shared UI for the menu pages: navigation bar, form controls, formatting.
 import { load } from '../core/store.js';
+import { page } from '../core/pages.js';
 
 export const PAGES = [
-  { id: 'home', href: 'index.html', label: 'Home' },
-  { id: 'events', href: 'events.html', label: 'Race' },
-  { id: 'garage', href: 'garage.html', label: 'Garage' },
-  { id: 'tuning', href: 'tuning.html', label: 'Tuning' },
-  { id: 'tracks', href: 'tracks.html', label: 'Circuits' },
-  { id: 'results', href: 'results.html', label: 'Results' },
-  { id: 'profile', href: 'profile.html', label: 'Career' },
-  { id: 'rules', href: 'rules.html', label: 'Rulebook' },
-  { id: 'settings', href: 'settings.html', label: 'Settings' },
+  { id: 'home', href: page('index'), label: 'Home' },
+  { id: 'events', href: page('events'), label: 'Race' },
+  { id: 'garage', href: page('garage'), label: 'Garage' },
+  { id: 'tuning', href: page('tuning'), label: 'Tuning' },
+  { id: 'tracks', href: page('tracks'), label: 'Circuits' },
+  { id: 'results', href: page('results'), label: 'Results' },
+  { id: 'profile', href: page('profile'), label: 'Career' },
+  { id: 'rules', href: page('rules'), label: 'Rulebook' },
+  { id: 'settings', href: page('settings'), label: 'Settings' },
 ];
 
 export const $ = (sel, root = document) => root.querySelector(sel);
@@ -21,9 +22,9 @@ export const esc = (s) => String(s).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', 
 export function mountNav(active) {
   const d = load();
   const nav = h(`<header class="nav">
-      <a class="brand" href="index.html"><span class="brand-mark"></span>Horizon<b>Run</b></a>
+      <a class="brand" href="${page('index')}"><span class="brand-mark"></span>Horizon<b>Run</b></a>
       <nav class="nav-links">${PAGES.map((p) => `<a href="${p.href}" class="${p.id === active ? 'active' : ''}">${p.label}</a>`).join('')}</nav>
-      <a class="btn primary small nav-cta" href="race.html" title="Start the configured event">Race now <span class="arrow">→</span></a>
+      <a class="btn primary small nav-cta" href="${page('race')}" title="Start the configured event">Race now <span class="arrow">→</span></a>
     </header>`);
   document.body.prepend(nav);
   const foot = h(`<footer class="footer"><span>Horizon Run · ${esc(d.profile.name)} #${d.profile.number}</span><span>Physics 240 Hz · Magic-formula tyres · Ground-effect aero</span></footer>`);

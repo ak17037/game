@@ -6,6 +6,7 @@ import { Vehicle } from '../core/vehicle.js';
 import { estimateLap } from '../core/ai.js';
 import { mountNav, $, esc, kv, hiDPI, segmented } from '../ui/ui.js';
 import { getTrack, drawTrackMap, drawElevation } from '../ui/trackmap.js';
+import { page } from '../core/pages.js';
 
 mountNav('tracks');
 const d = load();
@@ -70,5 +71,5 @@ function render() {
   }).join('');
 }
 
-$('#raceHere').addEventListener('click', () => { d.event.trackId = sel; if (d.event.mode === 'championship') d.event.mode = 'grandprix'; save(d); location.href = 'events.html'; });
+$('#raceHere').addEventListener('click', () => { d.event.trackId = sel; if (d.event.mode === 'championship') d.event.mode = 'grandprix'; save(d); location.href = page('events'); });
 render();

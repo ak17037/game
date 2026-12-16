@@ -2,6 +2,7 @@
 import { load, save, formatTime } from '../core/store.js';
 import { TRACKS, CARS, trackById, carById, MODES } from '../core/data.js';
 import { mountNav, $, h, esc, dateStr, ordinal, toast } from '../ui/ui.js';
+import { page } from '../core/pages.js';
 
 mountNav('profile');
 const d = load();
@@ -27,12 +28,12 @@ app.innerHTML = `
     <div class="grid">
       <section class="card"><div class="card-title"><h2>Personal records</h2></div>
         <table class="data"><thead><tr><th>Circuit</th>${CARS.map((c) => `<th class="num">${esc(c.name)}</th>`).join('')}</tr></thead><tbody>
-        ${TRACKS.map((t) => `<tr><td><a href="tracks.html?id=${t.id}">${esc(t.name)}</a></td>${CARS.map((c) => { const r = P.records[`${t.id}|${c.id}`]; return `<td class="num mono">${r ? formatTime(r.time) : '<span class="mute">—</span>'}</td>`; }).join('')}</tr>`).join('')}
+        ${TRACKS.map((t) => `<tr><td><a href="${page('tracks')}?id=${t.id}">${esc(t.name)}</a></td>${CARS.map((c) => { const r = P.records[`${t.id}|${c.id}`]; return `<td class="num mono">${r ? formatTime(r.time) : '<span class="mute">—</span>'}</td>`; }).join('')}</tr>`).join('')}
         </tbody></table></section>
       <section class="card"><div class="card-title"><h2>Recent sessions</h2></div>
         ${P.history.length ? `<table class="data"><thead><tr><th>Date</th><th>Event</th><th>Circuit</th><th>Car</th><th class="num">Result</th><th class="num">Best lap</th></tr></thead><tbody>
         ${P.history.map((r) => `<tr><td>${dateStr(r.date)}</td><td>${esc(MODES[r.mode] ? MODES[r.mode].name : r.mode)}</td><td>${esc(trackById(r.trackId).name)}</td><td>${esc(carById(r.carId).name)}</td><td class="num">${r.retired ? '<span class="red">DNF</span>' : r.mode === 'timetrial' ? 'Solo' : `${ordinal(r.pos)} / ${r.field}`}</td><td class="num mono">${formatTime(r.bestLap)}</td></tr>`).join('')}
-        </tbody></table>` : '<p class="mute" style="margin:0">No sessions yet — <a class="red" href="race.html">go racing</a>.</p>'}</section>
+        </tbody></table>` : `<p class="mute" style="margin:0">No sessions yet — <a class="red" href="${page('race')}">go racing</a>.</p>`}</section>
     </div>
     <div class="grid">
       <section class="card accent"><div class="card-title"><h2>Driver</h2></div><div id="driver"></div></section>

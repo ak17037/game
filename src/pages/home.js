@@ -4,6 +4,7 @@ import { load, currentCar, currentSetup, formatTime, recordKey } from '../core/s
 import { trackById, MODES, WEATHER, TIMES, DIFFICULTY } from '../core/data.js';
 import { mountNav, $, esc, ordinal } from '../ui/ui.js';
 import { Showroom } from '../ui/showroom.js';
+import { page } from '../core/pages.js';
 
 mountNav('home');
 const d = load();
@@ -25,8 +26,8 @@ app.innerHTML = `
       <h1>Horizon<br><em>Run</em></h1>
       <p class="lead">Simulation racing in the browser: four-wheel tyre physics at 240 Hz, real aerodynamic downforce and drag, slipstream and DRS, and full race control — flags, track limits and penalties.</p>
       <div class="row">
-        <a class="btn primary big" href="race.html">Race now <span class="arrow">→</span></a>
-        <a class="btn big ghost" href="events.html">Set up event</a>
+        <a class="btn primary big" href="${page('race')}">Race now <span class="arrow">→</span></a>
+        <a class="btn big ghost" href="${page('events')}">Set up event</a>
       </div>
       <div class="hero-meta">
         <div class="stat"><b>${esc(MODES[ev.mode].name)}</b><span>${esc(track.name)}</span></div>
@@ -38,14 +39,14 @@ app.innerHTML = `
   <section class="page" style="padding-top:12px">
     <div class="page-head"><div><p class="eyebrow">Paddock</p><h2 style="font-size:30px;margin:0">Every panel, its own page</h2></div></div>
     <div class="panel-grid">
-      ${card('01', 'events.html', 'Race', `${MODES[ev.mode].name} at ${track.name}. Choose mode, circuit, field, weather, time of day and the rules that apply.`)}
-      ${card('02', 'garage.html', 'Garage', `${car.name} — ${car.class}, ${car.powerKw} kW, ${car.mass} kg. Compare cars and paint your livery.`)}
-      ${card('03', 'tuning.html', 'Tuning', `Wings, ride height, springs, bars, brake bias, differential, gearing, tyre pressures and camber — with live aero numbers.`)}
-      ${card('04', 'tracks.html', 'Circuits', `Maps with sectors, DRS zones and corner numbers, elevation profiles and your best laps.`)}
-      ${card('05', 'results.html', 'Results', last ? `Last: ${last.player.retired ? 'DNF' : ordinal(last.player.pos)} at ${trackById(last.trackId).name}. Classification, lap chart and telemetry.` : 'Classification, lap chart, sector times and telemetry from your latest session.')}
-      ${card('06', 'profile.html', 'Career', `${prof.races} races · ${prof.wins} wins · ${prof.podiums} podiums · ${prof.distance.toFixed(0)} km driven.`)}
-      ${card('07', 'rules.html', 'Rulebook', 'Start procedure, flags, track limits, penalties, DRS, pit lane — and how the physics and aerodynamics work.')}
-      ${card('08', 'settings.html', 'Settings', `Graphics quality (${d.settings.quality}), camera, assists, controls, audio and units.`)}
+      ${card('01', page('events'), 'Race', `${MODES[ev.mode].name} at ${track.name}. Choose mode, circuit, field, weather, time of day and the rules that apply.`)}
+      ${card('02', page('garage'), 'Garage', `${car.name} — ${car.class}, ${car.powerKw} kW, ${car.mass} kg. Compare cars and paint your livery.`)}
+      ${card('03', page('tuning'), 'Tuning', `Wings, ride height, springs, bars, brake bias, differential, gearing, tyre pressures and camber — with live aero numbers.`)}
+      ${card('04', page('tracks'), 'Circuits', `Maps with sectors, DRS zones and corner numbers, elevation profiles and your best laps.`)}
+      ${card('05', page('results'), 'Results', last ? `Last: ${last.player.retired ? 'DNF' : ordinal(last.player.pos)} at ${trackById(last.trackId).name}. Classification, lap chart and telemetry.` : 'Classification, lap chart, sector times and telemetry from your latest session.')}
+      ${card('06', page('profile'), 'Career', `${prof.races} races · ${prof.wins} wins · ${prof.podiums} podiums · ${prof.distance.toFixed(0)} km driven.`)}
+      ${card('07', page('rules'), 'Rulebook', 'Start procedure, flags, track limits, penalties, DRS, pit lane — and how the physics and aerodynamics work.')}
+      ${card('08', page('settings'), 'Settings', `Graphics quality (${d.settings.quality}), camera, assists, controls, audio and units.`)}
     </div>
   </section>`;
 

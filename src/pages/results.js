@@ -3,6 +3,7 @@
 import { load, formatTime } from '../core/store.js';
 import { trackById, carById, MODES, WEATHER, TIMES, TRACKS } from '../core/data.js';
 import { mountNav, $, esc, kv, hiDPI, dateStr } from '../ui/ui.js';
+import { page } from '../core/pages.js';
 
 mountNav('results');
 const d = load();
@@ -10,7 +11,7 @@ const r = d.lastResult;
 const app = $('#app');
 
 if (!r) {
-  app.innerHTML = `<div class="card empty"><b>No results yet</b>Finish a session and the classification, lap chart and telemetry will appear here.<div class="row" style="justify-content:center;margin-top:20px"><a class="btn primary" href="race.html">Race now <span class="arrow">→</span></a></div></div>`;
+  app.innerHTML = `<div class="card empty"><b>No results yet</b>Finish a session and the classification, lap chart and telemetry will appear here.<div class="row" style="justify-content:center;margin-top:20px"><a class="btn primary" href="${page('race')}">Race now <span class="arrow">→</span></a></div></div>`;
 } else render();
 
 function render() {
@@ -26,8 +27,8 @@ function render() {
           <p class="lead" style="margin-top:6px">${esc(car.name)} · ${r.laps} lap${r.laps > 1 ? "s" : ""} · ${WEATHER[r.weather].name} · ${TIMES[r.time].name}${r.newRecord ? ' · <span class="purple">New personal record</span>' : ''}</p></div>
       </div>
       <div class="row">
-        ${champ && d.championship.round < d.championship.tracks.length ? `<a class="btn primary" href="race.html">Next round: ${esc(trackById(d.championship.tracks[d.championship.round]).name)} <span class="arrow">→</span></a>` : `<a class="btn primary" href="race.html">Race again <span class="arrow">→</span></a>`}
-        <a class="btn" href="tuning.html">Adjust setup</a>
+        ${champ && d.championship.round < d.championship.tracks.length ? `<a class="btn primary" href="${page('race')}">Next round: ${esc(trackById(d.championship.tracks[d.championship.round]).name)} <span class="arrow">→</span></a>` : `<a class="btn primary" href="${page('race')}">Race again <span class="arrow">→</span></a>`}
+        <a class="btn" href="${page('tuning')}">Adjust setup</a>
       </div>
     </div>
     <div class="stats card" style="margin-bottom:18px">

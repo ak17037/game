@@ -14,6 +14,9 @@ import { Input, driverAssist } from '../game/input.js';
 import { CameraRig } from '../game/camera.js';
 import { AudioEngine } from '../game/audio.js';
 import { HUD } from '../game/hud.js';
+import { page } from '../core/pages.js';
+
+for (const a of document.querySelectorAll('a[data-page]')) a.setAttribute('href', page(a.dataset.page));
 
 const nextFrame = () => new Promise((r) => requestAnimationFrame(() => setTimeout(r, 0)));
 const clamp = (v, a, b) => (v < a ? a : v > b ? b : v);
@@ -29,7 +32,7 @@ let mode = ev.mode;
 let trackId = ev.trackId;
 const champ = mode === 'championship' ? save0.championship : null;
 if (mode === 'championship') {
-  if (!champ || champ.round >= champ.tracks.length) { location.href = 'events.html'; throw new Error('no championship'); }
+  if (!champ || champ.round >= champ.tracks.length) { location.href = page('events'); throw new Error('no championship'); }
   trackId = champ.tracks[champ.round];
 }
 const trackDef = trackById(trackId);
@@ -242,8 +245,8 @@ function bindInput() {
   document.getElementById('btnResume').addEventListener('click', () => togglePause(false));
   document.getElementById('btnRestart').addEventListener('click', () => location.reload());
   document.getElementById('btnRetire').addEventListener('click', () => { togglePause(false); retire(); });
-  document.getElementById('btnQuit').addEventListener('click', () => { location.href = 'index.html'; });
-  document.getElementById('btnResults').addEventListener('click', () => { location.href = 'results.html'; });
+  document.getElementById('btnQuit').addEventListener('click', () => { location.href = page('index'); });
+  document.getElementById('btnResults').addEventListener('click', () => { location.href = page('results'); });
   const pitSel = document.getElementById('pitCompound');
   pitSel.innerHTML = Object.values(COMPOUNDS).map((c) => `<option value="${c.id}">${c.name}</option>`).join('');
   pitSel.value = weatherId === 'rain' ? 'wet' : setup.compound === 'soft' ? 'medium' : setup.compound;
