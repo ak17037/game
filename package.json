@@ -1,0 +1,17 @@
+{
+  "name": "horizon-run",
+  "version": "2.0.0",
+  "description": "Horizon Run — a browser motorsport simulator with tyre, aero and race-control models.",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "build": "node build.mjs",
+    "watch": "node build.mjs --watch",
+    "serve": "node build.mjs --serve"
+  },
+  "license": "ISC",
+  "devDependencies": {
+    "esbuild": "^0.28.2",
+    "three": "^0.187.0"
+  }
+}
