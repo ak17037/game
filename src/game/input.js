@@ -64,10 +64,12 @@ export class Input {
       // pedal ramps emulate a progressive foot
       thr = approach(r.throttle, up ? 1 : 0, 4.5, 9, dt);
       brk = approach(r.brake, down ? 1 : 0, 6, 10, dt);
-      // steering ramps slower at speed, re-centres quickly
+      // steering ramps in quickly and re-centres quickly. The steering assist
+      // already scales the lock down with speed, so the key ramp only eases a
+      // little at speed; slowing it a lot as well made the car feel unwilling to turn.
       const target = (left ? 1 : 0) - (right ? 1 : 0);
-      const rate = clamp(3.4 - speed * 0.035, 1.3, 3.4) * (s.sensitivity || 1);
-      const centre = 4.2;
+      const rate = clamp(6 - speed * 0.03, 4, 6) * (s.sensitivity || 1);
+      const centre = 6;
       str = target === 0 ? approach(r.steer, 0, centre, centre, dt) : Math.sign(target) !== Math.sign(r.steer) && r.steer !== 0 ? approach(r.steer, target, centre + rate, centre + rate, dt) : approach(r.steer, target, rate, rate, dt);
       hb = this.has('Space') ? 1 : 0;
       this.lookBack = this.has('KeyB');
