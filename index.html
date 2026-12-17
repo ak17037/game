@@ -1,40 +1,117 @@
-<!DOCTYPE html>
+<!doctype html>
 <html lang="en">
 <head>
-  <meta charset="utf-8">
-  <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>Horizon Run — Free 3D Racing Game in Your Browser</title>
-  <!-- seo -->
-  <meta name="description" content="Play Horizon Run free in your browser: a 3D racing game with real tyre physics, aerodynamics and AI opponents. Six cars, three circuits, rain and night racing. No download needed.">
-  <link rel="canonical" href="https://racinggame-hazel.vercel.app/">
-  <meta name="robots" content="index, follow, max-image-preview:large">
-  <meta name="theme-color" content="#08090c">
-  <link rel="icon" href="/assets/favicon.svg" type="image/svg+xml">
-  <link rel="icon" href="/assets/favicon-48.png" sizes="48x48" type="image/png">
-  <link rel="apple-touch-icon" href="/assets/apple-touch-icon.png">
-  <link rel="manifest" href="/site.webmanifest">
-  <meta property="og:type" content="website">
-  <meta property="og:site_name" content="Horizon Run">
-  <meta property="og:locale" content="en_US">
-  <meta property="og:title" content="Horizon Run — Free 3D Racing Game in Your Browser">
-  <meta property="og:description" content="Play Horizon Run free in your browser: a 3D racing game with real tyre physics, aerodynamics and AI opponents. Six cars, three circuits, rain and night racing. No download needed.">
-  <meta property="og:url" content="https://racinggame-hazel.vercel.app/">
-  <meta property="og:image" content="https://racinggame-hazel.vercel.app/assets/og-image.jpg">
-  <meta property="og:image:type" content="image/jpeg">
-  <meta property="og:image:width" content="1200">
-  <meta property="og:image:height" content="630">
-  <meta property="og:image:alt" content="Horizon Run: GT race cars battling wheel to wheel into a corner at golden hour">
-  <meta name="twitter:card" content="summary_large_image">
-  <meta name="twitter:title" content="Horizon Run — Free 3D Racing Game in Your Browser">
-  <meta name="twitter:description" content="Play Horizon Run free in your browser: a 3D racing game with real tyre physics, aerodynamics and AI opponents. Six cars, three circuits, rain and night racing. No download needed.">
-  <meta name="twitter:image" content="https://racinggame-hazel.vercel.app/assets/og-image.jpg">
-  <meta name="twitter:image:alt" content="Horizon Run: GT race cars battling wheel to wheel into a corner at golden hour">
-  <script type="application/ld+json">[{"@context":"https://schema.org","@type":"VideoGame","name":"Horizon Run","url":"https://racinggame-hazel.vercel.app/","image":"https://racinggame-hazel.vercel.app/assets/og-image.jpg","description":"Play Horizon Run free in your browser: a 3D racing game with real tyre physics, aerodynamics and AI opponents. Six cars, three circuits, rain and night racing. No download needed.","genre":["Racing","Simulation"],"gamePlatform":"Web browser","applicationCategory":"Game","operatingSystem":"Any (runs in a web browser)","playMode":"SinglePlayer","inLanguage":"en","offers":{"@type":"Offer","price":"0","priceCurrency":"USD"}},{"@context":"https://schema.org","@type":"WebSite","name":"Horizon Run","url":"https://racinggame-hazel.vercel.app/"}]</script>
-  <!-- /seo -->
-  <link rel="stylesheet" href="css/style.css">
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no" />
+  <meta name="theme-color" content="#0a1013" />
+  <title>Horizon Run — Open Road</title>
+  <link rel="stylesheet" href="/src/ui/ui.css" />
 </head>
-<body>
-  <main id="app"></main>
-  <script src="dist/home.js"></script>
+<body class="is-loading is-intro">
+  <canvas id="view" aria-label="Horizon Run 3D racing game"></canvas>
+  <div class="grade-scrim"></div>
+
+  <!-- Loading gate: textures are generated and shaders pre-compiled before reveal -->
+  <div id="loader">
+    <div class="loader-inner">
+      <div class="brand big">HR<em>/</em>06</div>
+      <div class="loader-bar"><i id="loadBar"></i></div>
+      <div class="loader-status" id="loadStatus">PREPARING THE COAST</div>
+    </div>
+  </div>
+
+  <!-- Title screen over the live 3D showcase -->
+  <section id="intro">
+    <div class="intro-col">
+      <div class="eyebrow">HORIZON RUN · SUNCOAST</div>
+      <h1>CHASE<br />THE <span>HORIZON.</span></h1>
+      <p>Take the wheel, find your racing line and carve the Suncoast. Every hit has a cost. Every clean pass earns style.</p>
+      <div class="intro-actions">
+        <button class="btn cta" id="startDrive">START FREE DRIVE <b>↗</b></button>
+        <button class="btn" data-open="events">EVENTS</button>
+        <button class="btn" data-open="garage">GARAGE</button>
+        <button class="btn" data-open="setup">SETUP</button>
+      </div>
+      <div class="fine">WASD / ARROWS DRIVE · SHIFT BOOST · SPACE HANDBRAKE · C CAMERA · ESC PAUSE · DRAG / SCROLL TO ORBIT</div>
+    </div>
+  </section>
+
+  <!-- In-race HUD -->
+  <div id="hud">
+    <header class="hud-top">
+      <div class="brand">HR<em>/</em>06<small>HORIZON RUN · SUNCOAST</small></div>
+      <nav class="hud-nav">
+        <button data-open="garage">GARAGE</button>
+        <button data-open="events">EVENTS</button>
+        <button data-open="map">MAP</button>
+        <button data-open="setup">SETUP</button>
+        <button data-open="pause" aria-label="Pause">II</button>
+      </nav>
+      <div class="hud-event">
+        <b id="eventName">FREE DRIVE</b>
+        <span id="eventInfo">SUNCOAST · CLEAR</span>
+        <strong id="eventTimer"></strong>
+      </div>
+    </header>
+
+    <div class="cluster">
+      <div class="tach">
+        <svg viewBox="0 0 200 200" id="tachSvg" aria-hidden="true"></svg>
+        <div class="needle" id="needle"><i></i></div>
+        <div class="tach-read">
+          <div class="speed" id="speed">0</div>
+          <div class="unit">KM/H</div>
+          <div class="gear"><span id="gear">1</span><small id="gearMode">AUTO</small></div>
+        </div>
+      </div>
+      <div class="meters">
+        <div class="meter"><label>NITRO</label><div class="bar nitro"><i id="nitro"></i></div></div>
+        <div class="meter"><label>BODY</label><div class="bar body"><i id="damage"></i></div><span id="damageText">CLEAN</span></div>
+      </div>
+    </div>
+
+    <div class="side">
+      <canvas id="minimap" width="200" height="200"></canvas>
+      <div class="stats">
+        <div><label>DIST</label><b id="distance">0.00</b><small>KM</small></div>
+        <div><label>STYLE</label><b id="score">0</b></div>
+        <div class="combo" id="comboBox"><label>COMBO</label><b id="combo">x1</b></div>
+      </div>
+    </div>
+
+    <div class="toast" id="toast"></div>
+    <div class="countdown" id="countdown"></div>
+    <div class="keys" id="keysHint"><kbd>W</kbd><kbd>A</kbd><kbd>S</kbd><kbd>D</kbd> DRIVE <kbd>SHIFT</kbd> BOOST <kbd>SPACE</kbd> DRIFT <kbd>C</kbd> CAMERA <kbd>ESC</kbd> PAUSE</div>
+  </div>
+
+  <!-- Menu: single column over the live world; the camera swings into a showcase orbit -->
+  <div id="menu" aria-hidden="true">
+    <aside class="menu-col">
+      <nav class="tabs" id="tabs">
+        <button data-tab="garage">GARAGE</button>
+        <button data-tab="events">EVENTS</button>
+        <button data-tab="map">MAP</button>
+        <button data-tab="setup">SETUP</button>
+        <button data-tab="pause">SESSION</button>
+      </nav>
+      <header class="menu-head">
+        <div>
+          <div class="eyebrow" id="menuEyebrow"></div>
+          <h2 id="menuTitle"></h2>
+        </div>
+        <button class="x" id="menuClose" aria-label="Close">✕</button>
+      </header>
+      <div class="menu-body" id="menuBody"></div>
+      <footer class="menu-foot" id="menuFoot"></footer>
+    </aside>
+  </div>
+
+  <div class="mobile">
+    <button data-key="a">◀</button><button data-key="d">▶</button>
+    <span></span>
+    <button data-key="s">▼</button><button data-key="shift" class="boost">BOOST</button><button data-key="w">▲</button>
+  </div>
+
+  <script type="module" src="/src/main.js"></script>
 </body>
 </html>

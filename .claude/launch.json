@@ -1,11 +1,6 @@
 {
   "version": "0.0.1",
   "configurations": [
-    {
-      "name": "horizon-run",
-      "runtimeExecutable": "node",
-      "runtimeArgs": ["build.mjs", "--serve", "--dev"],
-      "port": 5173
-    }
+    { "name": "horizon-run", "runtimeExecutable": "npm", "runtimeArgs": ["run", "dev"], "port": 5183 }
   ]
 }

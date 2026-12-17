@@ -1,3 +1,2 @@
-node_modules/
-public/
-assets/draco/
+node_modules
+dist
