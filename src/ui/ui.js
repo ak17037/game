@@ -8,6 +8,7 @@ export const PAGES = [
   { id: 'garage', href: page('garage'), label: 'Garage' },
   { id: 'tuning', href: page('tuning'), label: 'Tuning' },
   { id: 'tracks', href: page('tracks'), label: 'Circuits' },
+  { id: 'coast', href: page('coast'), label: 'Coast Run' },
   { id: 'results', href: page('results'), label: 'Results' },
   { id: 'profile', href: page('profile'), label: 'Career' },
   { id: 'rules', href: page('rules'), label: 'Rulebook' },

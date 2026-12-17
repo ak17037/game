@@ -1,7 +1,7 @@
 {
   "name": "horizon-run",
   "version": "2.0.0",
-  "description": "Horizon Run — a browser motorsport simulator with tyre, aero and race-control models.",
+  "description": "Horizon Run \u2014 a browser motorsport simulator with tyre, aero and race-control models.",
   "private": true,
   "type": "module",
   "scripts": {
@@ -12,6 +12,7 @@
   "license": "ISC",
   "devDependencies": {
     "esbuild": "^0.28.2",
+    "gsap": "^3.15.1",
     "three": "^0.187.0"
   }
 }

@@ -47,6 +47,7 @@ app.innerHTML = `
       ${card('06', page('profile'), 'Career', `${prof.races} races · ${prof.wins} wins · ${prof.podiums} podiums · ${prof.distance.toFixed(0)} km driven.`)}
       ${card('07', page('rules'), 'Rulebook', 'Start procedure, flags, track limits, penalties, DRS, pit lane — and how the physics and aerodynamics work.')}
       ${card('08', page('settings'), 'Settings', `Graphics quality (${d.settings.quality}), camera, assists, controls, audio and units.`)}
+      ${card('09', page('coast'), 'Coast Run', 'Open-road mode on a streaming seaside highway: golden hour to night, rain, traffic, rivals and checkpoint sprints.')}
     </div>
   </section>`;
 
