@@ -8,7 +8,7 @@ import { Race } from '../core/race.js';
 import { speedProfile } from '../core/ai.js';
 import { Environment } from '../render/env.js';
 import { buildWorld } from '../render/world.js';
-import { buildCar } from '../render/carModel.js';
+import { buildCar, loadCarModels } from '../render/carModel.js';
 import { SkidMarks, Particles, Rain } from '../render/effects.js';
 import { Input, driverAssist } from '../game/input.js';
 import { CameraRig } from '../game/camera.js';
@@ -18,11 +18,14 @@ import { page } from '../core/pages.js';
 
 for (const a of document.querySelectorAll('a[data-page]')) a.setAttribute('href', page(a.dataset.page));
 
+let ready = false, needsRender = false; // loading finished / redraw the pre-start scene
 const nextFrame = () => new Promise((r) => requestAnimationFrame(() => setTimeout(r, 0)));
+// hand the main thread back between loading chunks (input, paint) without waiting a frame
+const yieldTask = (label) => { if (label) performance.mark(`world: ${label}`); return globalThis.scheduler?.yield ? scheduler.yield() : new Promise((r) => setTimeout(r, 0)); };
 const clamp = (v, a, b) => (v < a ? a : v > b ? b : v);
 const loadingBar = document.getElementById('loadBar');
 const loadingText = document.getElementById('loadText');
-async function step(text, frac) { loadingText.textContent = text; loadingBar.style.transform = `scaleX(${frac})`; await nextFrame(); }
+async function step(text, frac) { performance.mark(`load: ${text}`); loadingText.textContent = text; loadingBar.style.transform = `scaleX(${frac})`; await nextFrame(); }
 
 // ------------------------------------------------------------------ config
 const save0 = load();
@@ -81,8 +84,9 @@ async function init() {
   const night = env.night, wet = WEATHER[weatherId].wet > 0;
   await step('Building terrain, barriers and grandstands…', 0.5);
   const quality = env.qualityName;
-  world = buildWorld(env.scene, track, { theme: trackDef.theme, night, wet, quality });
+  world = await buildWorld(env.scene, track, { theme: trackDef.theme, night, wet, quality, pause: yieldTask });
   await step('Preparing cars…', 0.7);
+  await loadCarModels(race.entries.map((e) => e.car.id));
   for (const e of race.entries) {
     const m = buildCar(e.car, { body: e.color, accent: e.accent }, e.number, { rearWing: e.setup.rearWing, headlight: e.isPlayer && (night || wet) });
     m.root.rotation.order = 'YXZ';
@@ -110,34 +114,87 @@ async function init() {
   // pre-compile shaders on a first render so the opening frames are smooth
   rig.update(0.016, race.player.vehicle, pose(race.player), models.get(race.player), {});
   syncModels(0);
-  precompile();
+  env.applyEnv();
+  await yieldTask('controls');
+  await precompile();
   window.__hr = {
-    race, track, env, world, rig, models, hud, audio, input, settings, fx: { skids, smoke, sparks, spray },
+    race, track, env, world, rig, models, hud, audio, input, settings, fx: { skids, smoke, sparks, spray }, buildCar, loadCarModels,
     tick: (sec, h = 1 / 60) => { for (let t = 0; t < sec; t += h) tick(h); },
     // simulation only (no rendering), for automated driving checks
     sim: (sec, h = 1 / 60, each) => { for (let t = 0; t < sec; t += h) { simulate(h); if (each) each(t); } },
   };
   await step('Ready', 1);
   document.getElementById('loading').classList.add('done');
-  document.getElementById('startCard').classList.add('show');
+  const btn = document.getElementById('btnStart');
+  btn.disabled = false;
+  btn.innerHTML = 'Go to the grid <span class="arrow">→</span>';
+  ready = true; needsRender = true;
 }
 
 // ------------------------------------------------------------------ helpers
 // Every shader variant the race can need is built behind the loading screen:
 // hidden objects (exhaust flames, far LODs, brake glow) and the faded paint of
 // a recovering car would otherwise compile mid-race and freeze a frame.
-function precompile() {
+async function precompile() {
   const hidden = [];
   env.scene.traverse((o) => { if (!o.visible) { hidden.push(o); o.visible = true; } });
   const other = [...models.values()].find((m) => m !== models.get(race.player));
   if (other) { other.mats.paint.transparent = true; other.mats.paint.opacity = 0.55; }
-  env.renderer.compile(env.scene, rig.camera);
+  // compileAsync lets the GPU driver build the programs in parallel
+  // (KHR_parallel_shader_compile) instead of blocking the page while it links them
+  // three keys programs on the target they draw into: with post-processing the scene
+  // renders into the composer's HDR buffer, so compile against that, not the canvas
+  const r = env.renderer, prevTarget = r.getRenderTarget();
+  if (env.composer) r.setRenderTarget(env.composer.readBuffer);
+  let compiling;
+  try { compiling = r.compileAsync(env.scene, rig.camera); } catch { r.compile(env.scene, rig.camera); }
+  r.setRenderTarget(prevTarget);
+  try { await compiling; } catch { /* the first render compiles whatever is left */ }
+  await yieldTask('shaders');
+  // upload the generated textures one at a time rather than all inside the first frame
+  const texs = new Set();
+  env.scene.traverse((o) => {
+    for (const m of [].concat(o.material || [])) for (const k of ['map', 'normalMap', 'roughnessMap', 'emissiveMap', 'alphaMap', 'metalnessMap']) if (m[k]?.isTexture) texs.add(m[k]);
+  });
+  let n = 0;
+  for (const t of texs) { env.renderer.initTexture(t); if (++n % 3 === 0) await yieldTask(); }
+  await yieldTask('textures');
+  if (env.composer) {
+    // draw the bare scene into the composer's buffer in a few slices (each uploads its
+    // own geometry and compiles any shadow variants), letting the page breathe between
+    // them, before the post-processing passes run for the first time
+    r.setRenderTarget(env.composer.readBuffer);
+    const all = [];
+    env.scene.traverse((o) => { if ((o.isMesh || o.isPoints || o.isLine) && o.visible) all.push(o); });
+    const cost = (o) => o.geometry?.attributes?.position?.count || 1;
+    const total = all.reduce((a, o) => a + cost(o), 0), slices = 4;
+    // an empty pass first: buffer allocation, shadow map and sky set-up are a fixed
+    // cost of their own, separate from uploading the geometry below
+    for (const o of all) o.visible = false;
+    r.render(env.scene, rig.camera);
+    r.setRenderTarget(prevTarget);
+    await yieldTask('render set-up');
+    r.setRenderTarget(env.composer.readBuffer);
+    for (let k = 0, start = 0; k < slices && start < all.length; k++) {
+      let acc = 0, end = start;
+      while (end < all.length && (acc < total / slices || k === slices - 1)) acc += cost(all[end++]);
+      for (let i = 0; i < all.length; i++) all[i].visible = i >= start && i < end;
+      r.render(env.scene, rig.camera);
+      start = end;
+      r.setRenderTarget(prevTarget);
+      await yieldTask(`scene slice ${k}`);
+      r.setRenderTarget(env.composer.readBuffer);
+    }
+    for (const o of all) o.visible = true;
+    r.setRenderTarget(prevTarget);
+  }
   env.render(rig.camera, {}); // also builds shadow-depth and post-processing programs
   if (other) { other.mats.paint.transparent = false; other.mats.paint.opacity = 1; }
   for (const o of hidden) o.visible = false;
 }
 
 function resize() {
+  needsRender = true;
   const w = window.innerWidth, h = window.innerHeight;
   env.resize(w, h, rig.camera);
 }
@@ -242,7 +299,7 @@ function bindInput() {
   input.on('mute', () => { const m = audio.toggleMute(); race.message(m ? 'Audio muted' : 'Audio on', 'info'); });
   input.on('tower', () => document.getElementById('hud').classList.toggle('compact'));
   document.getElementById('btnStart').addEventListener('click', begin);
-  document.addEventListener('keydown', (e) => { if (!started && (e.code === 'Enter' || e.code === 'Space') && document.getElementById('startCard').classList.contains('show')) begin(); });
+  document.addEventListener('keydown', (e) => { if (!started && ready && (e.code === 'Enter' || e.code === 'Space') && document.getElementById('startCard').classList.contains('show')) begin(); });
   document.getElementById('btnResume').addEventListener('click', () => togglePause(false));
   document.getElementById('btnRestart').addEventListener('click', () => location.reload());
   document.getElementById('btnRetire').addEventListener('click', () => { togglePause(false); retire(); });
@@ -271,7 +328,7 @@ function bindInput() {
 function persistSettings() { const d = load(); d.settings = settings; save(d); }
 
 function begin() {
-  if (started) return;
+  if (started || !ready) return;
   started = true;
   document.getElementById('hud').classList.add('live');
   document.getElementById('startCard').classList.remove('show');
@@ -498,6 +555,9 @@ function frame(now) {
   requestAnimationFrame(frame);
   if (!race) return;
   let dt = (now - last) / 1000; last = now;
+  // before the start the scene sits still behind the blurred briefing card:
+  // draw it only when something changes instead of 60 times a second
+  if (!started) { if (!needsRender) return; needsRender = false; dt = 0; }
   if (started && !paused && document.visibilityState === 'visible') {
     env.adapt(dt * 1000, settings.dynamicRes !== false);
     if (env.downgraded && !env._told) { env._told = true; race.message('Graphics too heavy for this card — ambient occlusion switched off. Choose Auto in Settings for a smooth frame rate.', 'warn'); }
@@ -577,5 +637,5 @@ function tick(dt, now = performance.now()) {
 init().then(() => requestAnimationFrame(frame)).catch((err) => {
   console.error(err);
   loadingText.textContent = 'Could not start the race: ' + err.message;
-  document.getElementById('loading').classList.add('error');
+  document.getElementById('startCard').classList.add('error');
 });

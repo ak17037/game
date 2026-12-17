@@ -37,17 +37,14 @@
   <canvas id="scene"></canvas>
   <div id="hud"></div>
 
-  <section id="loading" class="loading">
-    <p class="eyebrow">Horizon Run · Race weekend</p>
-    <h1 id="evTitle">Loading</h1>
-    <div class="sub" id="evSub"></div>
-    <div class="load-track"><i id="loadBar"></i></div>
-    <div id="loadText">Starting…</div>
-  </section>
+  <div id="loading" class="loading" aria-hidden="true"></div>
 
-  <section id="startCard" class="overlay">
+  <!-- shown from the first paint: the briefing is read while the circuit builds,
+       and the start button doubles as the progress bar -->
+  <section id="startCard" class="overlay show">
     <div class="ov-card startcard">
-      <p class="eyebrow">Ready on the grid</p>
+      <p class="eyebrow" id="evTitle">Horizon Run · Race weekend</p>
+      <div class="ev-sub" id="evSub"></div>
       <h1>Driver briefing</h1>
       <p class="lead">Hold the brake and build revs while the five lights come on. Release the brake when they go out — moving early is a jump start (+5 s). Four wheels past the white line is a track-limits strike: three warnings, then penalties.</p>
       <div class="keys">
@@ -62,7 +59,7 @@
         <div><span>Recover car (stopped)</span><kbd>R</kbd></div>
         <div><span>Pause</span><kbd>Esc</kbd></div>
       </div>
-      <button class="btn primary big" id="btnStart">Go to the grid <span class="arrow">→</span></button>
+      <button class="btn primary big" id="btnStart" disabled aria-live="polite"><i id="loadBar"></i><span id="loadText">Loading…</span></button>
     </div>
   </section>
 

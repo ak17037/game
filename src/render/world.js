@@ -74,8 +74,11 @@ function strip(track, i0, count, cols, fn, { vScale = 4, closed = false } = {}) 
 
 function flatStrip(track, i0, count, cols, fn, opts) { fn.flat = true; return strip(track, i0, count, cols, fn, opts); }
 
-export function buildWorld(scene, track, opts) {
+// Async so the page can paint and respond between the heavy sections
+// (procedural textures, terrain, stands): no single long main-thread task.
+export async function buildWorld(scene, track, opts) {
   const { theme, night, wet, quality } = opts;
+  const pause = opts.pause || (() => Promise.resolve());
   const hi = quality === 'high' || quality === 'ultra';
   const ultra = quality === 'ultra';
   const N = track.N, hw = track.halfW, ds = track.ds;
@@ -109,9 +112,11 @@ export function buildWorld(scene, track, opts) {
     if (coast && h < 0.6 && x < b.minX) { const s = sm(0.6, -1.2, h); r = v + s * 0.9; g = v + s * 0.55; bb = v + s * 0.2; }
     if (forest) { r *= 0.85; bb *= 0.9; }
     tcol[i * 3] = r; tcol[i * 3 + 1] = g; tcol[i * 3 + 2] = bb;
+    if ((i & 1023) === 1023) await pause(); // the height lookup is the slow part
   }
   tg.setAttribute('color', new THREE.BufferAttribute(tcol, 3));
   tg.computeVertexNormals();
+  await pause('terrain mesh');
   const grassTex = city ? T.concrete() : T.grass();
   const rep = size / (city ? 10 : 7);
   const tmat = new THREE.MeshStandardMaterial({
@@ -134,13 +139,17 @@ export function buildWorld(scene, track, opts) {
     out.water = wn;
   }
 
+  await pause('terrain');
   // ------------------------------------------------------------ road surface
   const asp = T.asphalt();
   const roadMat = new THREE.MeshStandardMaterial({
     map: asp.map, normalMap: asp.normalMap, roughnessMap: asp.roughnessMap, vertexColors: true,
-    roughness: wet ? 0.32 : 1, metalness: 0, envMapIntensity: wet ? 1.6 : 0.6, normalScale: new THREE.Vector2(0.45, 0.45),
+    // dry asphalt: little sky reflection, or the whole road turns pale blue at grazing angles
+    roughness: wet ? 0.32 : 1, metalness: 0, envMapIntensity: wet ? 1.6 : 0.28, normalScale: new THREE.Vector2(0.45, 0.45),
     polygonOffset: true, polygonOffsetFactor: -1,
   });
+  // the texture is darker than real asphalt (~4 % vs 8-12 % reflectance)
+  roadMat.color.setScalar(wet ? 1.25 : 1.8);
   // braking zones are darker (rubber), the racing line is rubbered in
   const decel = new Float32Array(N);
   if (track.corners) for (const c of track.corners) for (let k = 0; k < 60; k++) decel[track.wrap(c.entry - k)] = Math.max(decel[track.wrap(c.entry - k)], 1 - k / 60);
@@ -162,6 +171,7 @@ export function buildWorld(scene, track, opts) {
     const m = new THREE.Mesh(g, lineMat); m.receiveShadow = true; root.add(m);
   }
 
+  await pause('road');
   // kerbs
   const kerbTex = T.kerb();
   const kerbMat = new THREE.MeshStandardMaterial({ map: kerbTex, roughness: wet ? 0.3 : 0.55, polygonOffset: true, polygonOffsetFactor: -2 });
@@ -176,7 +186,7 @@ export function buildWorld(scene, track, opts) {
     }
   }
   // painted apron (asphalt) beyond the line where there is no kerb, plus street run-off
-  const apronMat = new THREE.MeshStandardMaterial({ map: asp.map, normalMap: asp.normalMap, color: 0xb9b9b4, roughness: wet ? 0.4 : 0.95, polygonOffset: true, polygonOffsetFactor: -1 });
+  const apronMat = new THREE.MeshStandardMaterial({ map: asp.map, normalMap: asp.normalMap, color: 0xb9b9b4, roughness: wet ? 0.4 : 0.95, envMapIntensity: wet ? 1 : 0.4, polygonOffset: true, polygonOffsetFactor: -1 });
   for (const side of [1, -1]) {
     const kerb = side > 0 ? track.kerbL : track.kerbR;
     const runArr = side > 0 ? track.runL : track.runR;
@@ -188,6 +198,7 @@ export function buildWorld(scene, track, opts) {
     });
     const m = new THREE.Mesh(g, apronMat); m.receiveShadow = true; root.add(m);
   }
+  await pause('kerbs');
   // gravel traps
   const grav = T.gravel();
   const gravelMat = new THREE.MeshStandardMaterial({ map: grav.map, normalMap: grav.normalMap, roughness: 1, color: 0xd9cdb6, polygonOffset: true, polygonOffsetFactor: -1 });
@@ -203,6 +214,7 @@ export function buildWorld(scene, track, opts) {
     }
   }
 
+  await pause('gravel');
   // ------------------------------------------------------------ start line, grid, pit lane
   const chk = T.checker();
   const lineGeo = new THREE.PlaneGeometry(track.width, 1.2);
@@ -247,26 +259,33 @@ export function buildWorld(scene, track, opts) {
     const g = flatStrip(track, track.wrap(Math.round(track.wrapS(s - 2.5) / ds)), 3, 1, (i, f) => ({ lat: pit.offset - 1.4 + f * 0.15, dy: 0.004 }));
     root.add(new THREE.Mesh(g, boxMat));
   }
+  await pause('pit lane');
   // garages
   buildPitBuilding(root, track, night);
+  await pause('pit building');
 
   // ------------------------------------------------------------ barriers
   buildBarriers(root, track, theme, hi);
+  await pause('barriers');
   // start gantry with lights
   out.startLights = buildGantry(root, track);
   // grandstands opposite the pits
   buildGrandstands(root, track);
+  await pause('grandstands');
   // marshal posts
   out.marshals = buildMarshals(root, track);
   // braking boards
   buildBoards(root, track);
+  await pause('boards');
   // vegetation / buildings
   if (city) buildCity(root, track, heightFn, hi, night);
   else buildTrees(root, track, heightFn, forest, quality);
+  await pause('scenery');
   // floodlights or street lamps
   if (night || city) out.lamps = buildLamps(root, track, night);
   // distant ridge for depth
   if (!city) buildRidges(root, track, forest);
+  await pause('ridges');
 
   out.update = (t) => { if (out.water) { out.water.offset.x = t * 0.004; out.water.offset.y = t * 0.0025; } };
   out.heightFn = heightFn;
@@ -290,7 +309,7 @@ function buildPitBuilding(root, track, night) {
   const hw = track.halfW, pit = track.pit;
   const len = 300, depth = 16, h = 9;
   const g = new THREE.Group();
-  const shell = new THREE.MeshStandardMaterial({ color: 0xe9ebee, roughness: 0.6, metalness: 0.1 });
+  const shell = new THREE.MeshStandardMaterial({ color: 0xcfd2d6, roughness: 0.6, metalness: 0.1 });
   const glass = new THREE.MeshPhysicalMaterial({ color: 0x0f1a24, roughness: 0.05, metalness: 0.3, envMapIntensity: 1.5 });
   const door = new THREE.MeshStandardMaterial({ color: 0x1b1f24, emissive: 0xfff2dc, emissiveIntensity: night ? 0.9 : 0.25, roughness: 0.8 });
   const main = new THREE.Mesh(new THREE.BoxGeometry(depth, h, len), shell);
@@ -420,7 +439,7 @@ function buildGrandstands(root, track) {
   const crowd = T.crowdTexture();
   const seat = new THREE.MeshStandardMaterial({ map: crowd, roughness: 0.9 });
   const struct = new THREE.MeshStandardMaterial({ color: 0x9aa3ad, metalness: 0.4, roughness: 0.6 });
-  const roofMat = new THREE.MeshStandardMaterial({ color: 0xf2f3f5, roughness: 0.5, metalness: 0.2 });
+  const roofMat = new THREE.MeshStandardMaterial({ color: 0xd3d5d8, roughness: 0.5, metalness: 0.2 });
   for (const s of [-130, -45, 40, 125]) {
     const i = track.wrap(Math.round(track.wrapS(s) / track.ds));
     const lat = track.barL[i] + 5;
@@ -444,7 +463,7 @@ function buildGrandstands(root, track) {
 
 function buildMarshals(root, track) {
   const posts = [];
-  const hut = new THREE.MeshStandardMaterial({ color: 0xf0f0ec, roughness: 0.8 });
+  const hut = new THREE.MeshStandardMaterial({ color: 0xd2d2ce, roughness: 0.8 });
   const L = track.length;
   for (let s = 140; s < L - 60; s += 260) {
     const i = track.wrap(Math.round(s / track.ds));

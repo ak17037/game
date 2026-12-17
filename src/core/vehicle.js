@@ -696,7 +696,7 @@ export class Vehicle {
   // the impact speed, and the full yaw inertia is used so a corner hit turns
   // the car the way it would in reality.
   collideBarriers(track, q) {
-    if (q.i < 0) return;
+    if (q.i < 0 || !track.barrierFace) return; // test tracks without walls
     const p = this.p, car = this.car;
     const hl = car.dims.length / 2, hw = car.dims.width / 2;
     const sinY = Math.sin(this.yaw), cosY = Math.cos(this.yaw);

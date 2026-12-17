@@ -24,14 +24,14 @@ export const QUALITY = {
 // Final pass: speed blur, grading, ACES tone mapping and sRGB output in one go.
 const GradeShader = {
   uniforms: {
-    tDiffuse: { value: null }, uSpeed: { value: 0 }, uVignette: { value: 0.3 }, uTime: { value: 0 },
+    tDiffuse: { value: null }, uSpeed: { value: 0 }, uVignette: { value: 0.22 }, uTime: { value: 0 },
     uTint: { value: new THREE.Vector3(1, 1, 1) }, uBlur: { value: 1 }, uFlash: { value: 0 }, uFlashColor: { value: new THREE.Vector3(1, 0.2, 0.1) },
-    uExposure: { value: 1 }, uContrast: { value: 1.06 }, uSaturation: { value: 1.08 },
+    uExposure: { value: 1 }, uContrast: { value: 1.1 }, uSaturation: { value: 1.17 }, uSharpen: { value: 0.25 },
   },
   vertexShader: 'varying vec2 vUv; void main(){ vUv = uv; gl_Position = projectionMatrix * modelViewMatrix * vec4(position,1.0); }',
   fragmentShader: `
     uniform sampler2D tDiffuse; uniform float uSpeed; uniform float uVignette; uniform float uTime; uniform vec3 uTint; uniform float uBlur;
-    uniform float uFlash; uniform vec3 uFlashColor; uniform float uExposure; uniform float uContrast; uniform float uSaturation;
+    uniform float uFlash; uniform vec3 uFlashColor; uniform float uExposure; uniform float uContrast; uniform float uSaturation; uniform float uSharpen;
     varying vec2 vUv;
     float hash(vec2 p){ return fract(sin(dot(p, vec2(12.9898,78.233))) * 43758.5453); }
     // ACES fitted (Stephen Hill), as used by three.js
@@ -54,6 +54,14 @@ const GradeShader = {
         vec4 acc = col;
         for (int i = 1; i < 6; i++) { acc += texture2D(tDiffuse, vUv - d * amt * float(i)); }
         col = acc / 6.0;
+      } else if (uSharpen > 0.0) {
+        // light sharpening (contrast-adaptive) to win back detail lost to FXAA / lower render scale
+        vec2 px = 1.0 / vec2(textureSize(tDiffuse, 0));
+        vec3 n = texture2D(tDiffuse, vUv + vec2(0.0, px.y)).rgb, s = texture2D(tDiffuse, vUv - vec2(0.0, px.y)).rgb;
+        vec3 e = texture2D(tDiffuse, vUv + vec2(px.x, 0.0)).rgb, w = texture2D(tDiffuse, vUv - vec2(px.x, 0.0)).rgb;
+        vec3 mn = min(min(min(n, s), min(e, w)), col.rgb), mx = max(max(max(n, s), max(e, w)), col.rgb);
+        float k = uSharpen * clamp(1.0 - max(max(mx.r, mx.g), mx.b) / 4.0, 0.0, 1.0); // leave HDR highlights alone
+        col.rgb = clamp(col.rgb + (col.rgb * 4.0 - n - s - e - w) * k * 0.25, mn, mx);
       }
       vec3 rgb = col.rgb * uTint;
       rgb = mix(rgb, uFlashColor, uFlash * smoothstep(0.25, 0.8, r));
@@ -63,7 +71,7 @@ const GradeShader = {
       // contrast is applied in display space, where mid grey sits at 0.5
       rgb = toSRGB(rgb);
       rgb = clamp((rgb - 0.5) * uContrast + 0.5, 0.0, 1.0);
-      rgb *= 1.0 - uVignette * smoothstep(0.35, 0.95, r);
+      rgb *= 1.0 - uVignette * smoothstep(0.45, 1.0, r);
       rgb += (hash(vUv * 1000.0 + uTime) - 0.5) * (1.5 / 255.0);
       gl_FragColor = vec4(rgb, 1.0);
     }`,
@@ -77,7 +85,7 @@ export class Environment {
     const renderer = this.renderer = new THREE.WebGLRenderer({ canvas, antialias: false, powerPreference: 'high-performance', stencil: false });
     this.basePR = Math.min(window.devicePixelRatio || 1, q.pr) * (cfg.resolution || 1);
     this.scale = 1; // dynamic-resolution factor, adjusted by adapt()
-    this.dyn = { ema: 16.7, slow: 0, fast: 0, cool: 2 };
+    this.dyn = { ema: 16.7, slow: 0, fast: 0, cool: 2, floor: q.pr >= 1 ? 0.72 : 0.6, before: 0, check: 0 };
     renderer.setPixelRatio(this.basePR);
     renderer.outputColorSpace = THREE.SRGBColorSpace;
     renderer.toneMapping = THREE.ACESFilmicToneMapping;
@@ -142,7 +150,15 @@ export class Environment {
 
     // ---------------------------------------------------------------- lights
     const sunColor = time.id === 'golden' ? 0xffc48a : time.id === 'morning' ? 0xffe2c4 : 0xfff4e6;
-    const sun = this.sun = new THREE.DirectionalLight(this.night ? 0x9fb4ff : sunColor, this.night ? 0.35 : (time.id === 'noon' ? 3.2 : 3.0) * (1 - cloud * 0.6));
+    // The sky's image-based light is scaled down on rough surfaces (see applyEnv), so
+    // the sun carries more of the light: real daylight is mostly direct sun, which is
+    // what gives shapes their light and shade instead of a flat, blue-grey wash.
+    // Low sun leaves most of the scene in shade, which is lit by the sky: more sky
+    // fill at golden hour and in the morning, more direct sun at midday.
+    const mix = { noon: { ibl: 0.45, hemi: 0.45, sun: 1.85 }, morning: { ibl: 1.0, hemi: 1.0, sun: 1.15 }, golden: { ibl: 1.0, hemi: 1.0, sun: 1.4 } }[time.id] || { ibl: 0.35, hemi: 0.35, sun: 1 };
+    const overcast = cloud > 0.7;
+    const sunBoost = overcast ? 1.25 : mix.sun;
+    const sun = this.sun = new THREE.DirectionalLight(this.night ? 0x9fb4ff : sunColor, this.night ? 0.35 : (time.id === 'noon' ? 3.2 : 3.0) * (1 - cloud * 0.6) * sunBoost);
     sun.position.copy(sunDir.y > 0.05 ? sunDir : new THREE.Vector3(-0.4, 0.8, 0.45)).multiplyScalar(400);
     sun.castShadow = renderer.shadowMap.enabled && !this.night;
     if (sun.castShadow) {
@@ -154,7 +170,7 @@ export class Environment {
       sun.shadow.radius = 3;
     }
     scene.add(sun, sun.target);
-    const hemi = this.hemi = new THREE.HemisphereLight(this.night ? 0x1a2440 : cloud > 0.7 ? 0xb8c2cc : time.id === 'golden' ? 0xc9d4f0 : 0xbcd6ff, this.night ? 0x0a0c10 : 0x4a5438, this.night ? 0.35 : 0.85 + cloud * 0.5);
+    const hemi = this.hemi = new THREE.HemisphereLight(this.night ? 0x1a2440 : cloud > 0.7 ? 0xb8c2cc : time.id === 'golden' ? 0xc9d4f0 : 0xbcd6ff, this.night ? 0x0a0c10 : 0x4a5438, this.night ? 0.35 : mix.hemi + cloud * 0.6);
     scene.add(hemi);
 
     // image based lighting for reflections
@@ -172,9 +188,14 @@ export class Environment {
       }
     }
     this.envMap = pmrem.fromScene(envScene, 0.02).texture;
-    scene.environment = this.envMap;
-    scene.environmentIntensity = this.night ? 0.35 : 1;
     pmrem.dispose();
+    // Not scene.environment: with it three.js ignores every material's own
+    // envMapIntensity. applyEnv() hands the map to each material instead, with
+    // less sky light on rough surfaces (asphalt, grass) than on gloss (paint, glass).
+    this.iblRough = this.night ? 0.35 : overcast ? Math.max(0.85, mix.ibl) : mix.ibl;
+    this.iblGloss = this.night ? 0.35 : 1;
+    this.envSeen = new WeakSet();
+    this.envSweep = 0;
 
     // dynamic point lights borrowed by the nearest lamps at night
     this.lampLights = [];
@@ -246,11 +267,21 @@ export class Environment {
     if (d.cool > 0) return;
     if (d.ema > 19.5) d.slow += frameMs / 1000; else d.slow = 0;
     if (d.ema < 14.5) d.fast += frameMs / 1000; else d.fast = 0;
-    if (d.slow > 0.6 && this.scale > 0.5) { this.setScale(Math.max(0.5, this.scale * (d.ema > 30 ? 0.8 : 0.9))); d.slow = 0; d.cool = 1.2; }
+    // a step down that did not make frames faster means the CPU is the limit
+    // (draw calls, physics): put the resolution back and stop dropping it
+    if (d.check) {
+      const prev = d.check; d.check = 0;
+      if (d.ema > d.before * 0.93) { d.floor = Math.max(d.floor, prev); this.setScale(prev); d.cool = 1.5; return; }
+    }
+    if (d.slow > 0.6 && this.scale > d.floor + 0.01) {
+      const prev = this.scale;
+      this.setScale(Math.max(d.floor, this.scale * (d.ema > 30 ? 0.85 : 0.92)));
+      d.before = d.ema; d.check = prev; d.slow = 0; d.cool = 1.5;
+    }
     // already at the lowest resolution and still slow: shed the heaviest effect
-    else if (d.slow > 2 && this.scale <= 0.5 && d.ema > 26 && this.ao && this.ao.enabled) {
+    else if (d.slow > 2 && this.scale <= d.floor + 0.01 && d.ema > 26 && this.ao && this.ao.enabled) {
       this.ao.enabled = false; this.downgraded = 'ao';
-      this.setScale(0.7); d.slow = 0; d.cool = 2;
+      this.setScale(Math.max(d.floor, 0.85)); d.slow = 0; d.cool = 2;
     }
     else if (d.fast > 3 && this.scale < 1) { this.setScale(Math.min(1, this.scale * 1.08)); d.fast = 0; d.cool = 2; }
   }
@@ -293,7 +324,27 @@ export class Environment {
     this.composer.setSize(this.w, this.h);
   }
 
+  // Give every lit material the sky reflection map, weighted by how glossy it is.
+  // Runs on new materials only, so it is cheap to call again as things are added.
+  applyEnv(root = this.scene) {
+    root.traverse((o) => {
+      if (!o.isMesh && !o.isInstancedMesh) return;
+      for (const m of Array.isArray(o.material) ? o.material : [o.material]) {
+        if (!m || this.envSeen.has(m) || !(m.isMeshStandardMaterial || m.isMeshLambertMaterial || m.isMeshPhongMaterial)) continue;
+        this.envSeen.add(m);
+        if (m.envMap && m.envMap !== this.envMap) continue; // has its own reflections
+        const base = m.userData.envBase ?? (m.userData.envBase = m.envMapIntensity ?? 1);
+        const rough = m.roughness ?? 1;
+        const gloss = Math.max(m.clearcoat > 0.3 ? 1 : 0, Math.min(1, Math.max(0, (0.65 - rough) / 0.4)));
+        m.envMap = this.envMap;
+        m.envMapIntensity = base * (this.iblRough + (this.iblGloss - this.iblRough) * gloss);
+        m.needsUpdate = true;
+      }
+    });
+  }
+
   render(camera, fx = {}) {
+    if (--this.envSweep <= 0) { this.applyEnv(); this.envSweep = 90; }
     if (this.composer) {
       this.ensureAO(camera);
       this.renderPass.camera = camera;

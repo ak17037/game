@@ -6,13 +6,16 @@ body { background-image: none; user-select: none; }
 /* ------------------------------------------------------------- loading */
 .loading { position: fixed; inset: 0; z-index: 40; display: flex; flex-direction: column; justify-content: flex-end; padding: 64px; background: radial-gradient(ellipse at 70% 30%, #1a1f27, #07080a 70%); transition: opacity 0.6s, visibility 0.6s; }
 .loading.done { opacity: 0; visibility: hidden; }
-.loading .eyebrow { margin-bottom: 10px; }
-.loading h1 { font-size: clamp(40px, 6vw, 84px); max-width: 900px; }
-.loading .sub { color: var(--mute); margin-top: 10px; font-size: 16px; }
-.load-track { margin-top: 36px; height: 3px; background: rgba(255,255,255,0.08); max-width: 520px; overflow: hidden; }
-.load-track i { display: block; height: 100%; background: var(--red); transform-origin: 0 0; transform: scaleX(0); transition: transform 0.3s; }
-#loadText { margin-top: 12px; font-family: var(--mono); font-size: 12.5px; color: var(--mute); }
-.loading.error #loadText { color: var(--red); }
+/* the briefing card sits above the loading backdrop; its start button is the progress bar */
+#startCard { z-index: 45; }
+.startcard .ev-sub { color: var(--mute); font-size: 14px; margin: -2px 0 12px; }
+#btnStart { position: relative; overflow: hidden; }
+#btnStart > * { position: relative; }
+#btnStart:disabled { opacity: 1; pointer-events: auto; cursor: progress; background: #1d232b; border-color: var(--line2); color: #c9d1d9; box-shadow: none; font-size: 15px; }
+#btnStart #loadBar { position: absolute; inset: 0; background: rgba(255, 59, 47, 0.38); transform-origin: 0 0; transform: scaleX(0); transition: transform 0.3s; }
+#btnStart:not(:disabled) #loadBar { display: none; }
+#startCard.error #loadText { color: #ff9b93; }
+#startCard.error #loadBar { display: none; }
 
 .overlay { position: fixed; inset: 0; z-index: 30; display: flex; align-items: center; justify-content: center; background: rgba(4, 5, 8, 0.6); backdrop-filter: blur(8px); opacity: 0; visibility: hidden; transition: opacity 0.25s, visibility 0.25s; }
 .overlay.show { opacity: 1; visibility: visible; }

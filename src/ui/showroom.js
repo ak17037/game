@@ -2,7 +2,7 @@
 // turntable with soft studio lighting, reflections and a contact shadow.
 import * as THREE from 'three';
 import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
-import { buildCar } from '../render/carModel.js';
+import { buildCar, loadCarModels, hasCarModel } from '../render/carModel.js';
 
 export class Showroom {
   constructor(canvas, { interactive = true, autoRotate = 0.18, mood = 'studio', distance = 7.2 } = {}) {
@@ -20,7 +20,7 @@ export class Showroom {
     scene.environmentIntensity = mood === 'hero' ? 0.75 : 0.9;
     pmrem.dispose();
     this.camera = new THREE.PerspectiveCamera(30, 1, 0.1, 200);
-    this.distance = distance;
+    this.distance = this.baseDistance = distance;
     // floor: dark glossy disc that fades to transparent
     const floorTex = (() => {
       const c = document.createElement('canvas'); c.width = c.height = 512;
@@ -74,10 +74,18 @@ export class Showroom {
   }
 
   setCar(car, colors, number, setup) {
+    // show the car straight away; swap in the detailed model once it has loaded
+    this.pending = [car, colors, number, setup];
+    loadCarModels([car.id]).then(() => {
+      if (this.pending && this.pending[0] === car && hasCarModel(car.id) && !(this.model?.car === car && this.model.detailed)) this.setCar(...this.pending);
+    });
     if (this.model) { this.turntable.remove(this.model.root); this.model.dispose(); }
     const m = buildCar(car, colors, number, { rearWing: setup ? setup.rearWing : 6 });
     m.root.position.z = -(m.bounds.zF + m.bounds.zR) / 2;
+    // frame long cars (the 5.5 m single-seater) as fully as the 4.6 m ones
+    this.distance = Math.min(11, this.baseDistance * Math.max(1, (m.bounds.zF - m.bounds.zR) / 4.7));
     this.turntable.add(m.root);
+    m.car = car;
     this.model = m;
     // static pose for the model update
     this.fake = {

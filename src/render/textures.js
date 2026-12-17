@@ -284,7 +284,7 @@ export function fenceTexture() {
 }
 
 // Car livery: x axis = along the car (rear -> front), y axis = around the body section.
-export function livery(base, accent, number, style) {
+export function livery(base, accent, number, style, { roundels = true } = {}) {
   const W = 1024, H = 512;
   const c = canvas(W, H), ctx = c.getContext('2d');
   ctx.fillStyle = base; ctx.fillRect(0, 0, W, H);
@@ -317,12 +317,28 @@ export function livery(base, accent, number, style) {
     ctx.globalAlpha = 0.9; ctx.fillText('ORBIT FUEL', 0, 0, 180);
     ctx.restore();
   };
-  roundel(H * 0.72, true, false);
-  roundel(H * 0.28, false, true);
+  if (roundels) {
+    roundel(H * 0.72, true, false);
+    roundel(H * 0.28, false, true);
+  }
   // grime toward the rear and bottom
   const g = ctx.createLinearGradient(0, 0, W * 0.25, 0);
   g.addColorStop(0, 'rgba(0,0,0,0.22)'); g.addColorStop(1, 'rgba(0,0,0,0)');
   ctx.fillStyle = g; ctx.fillRect(0, 0, W * 0.25, H);
+  const t = toTexture(c, { repeat: 1 });
+  t.wrapS = t.wrapT = THREE.ClampToEdgeWrapping;
+  return t;
+}
+
+// racing-number plate for decals (white panel, accent border, dark number)
+export function numberPlate(number, accent) {
+  const c = canvas(256, 256), ctx = c.getContext('2d');
+  ctx.fillStyle = '#f6f6f2';
+  ctx.beginPath(); ctx.roundRect(10, 22, 236, 212, 36); ctx.fill();
+  ctx.lineWidth = 10; ctx.strokeStyle = accent; ctx.stroke();
+  ctx.fillStyle = '#111418'; ctx.font = '900 150px Bahnschrift, Arial Narrow, Arial, sans-serif';
+  ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+  ctx.fillText(String(number), 128, 136, 200);
   const t = toTexture(c, { repeat: 1 });
   t.wrapS = t.wrapT = THREE.ClampToEdgeWrapping;
   return t;

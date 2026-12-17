@@ -13,8 +13,14 @@ const options = {
   minify: !process.argv.includes('--dev'),
   sourcemap: process.argv.includes('--dev') ? 'inline' : false,
   legalComments: 'none',
+  // three's DRACOLoader reads import.meta.url at load time; classic scripts have none
+  define: { 'import.meta.url': 'location.href' },
   logLevel: 'info',
 };
+
+// Draco decoder for the compressed car models (assets/cars/*.glb).
+mkdirSync('assets/draco', { recursive: true });
+for (const file of ['draco_decoder.wasm', 'draco_wasm_wrapper.js']) cpSync(`node_modules/three/examples/jsm/libs/draco/gltf/${file}`, `assets/draco/${file}`);
 
 if (process.argv.includes('--watch') || process.argv.includes('--serve')) {
   const ctx = await esbuild.context(options);

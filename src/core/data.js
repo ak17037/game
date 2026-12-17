@@ -108,6 +108,25 @@ export const CARS = [
     dims: { length: 4.95, width: 2.0, height: 1.28 },
     color: '#1fb7c7', accent: '#e8ecef',
   },
+  {
+    id: 'formula', name: 'VORTEX FR', class: 'FORMULA', style: 'formula', number: 4,
+    tagline: 'Open-wheel single-seater. Featherweight, savage downforce, punishes every mistake.',
+    drivetrain: 'RWD', layout: 'Mid-engine V6 hybrid', powerKw: 740,
+    mass: 800, cgHeight: 0.28, wheelbase: 3.6, trackF: 1.6, trackR: 1.55, frontWeight: 0.45, yawRadius: 1.3,
+    wheelRadius: 0.36, wheelInertia: 1.2, gripScale: 1.1,
+    engine: {
+      type: 'ice', cylinders: 6, idle: 4000, redline: 12000, limiter: 12500, inertia: 0.08, brake: 45,
+      torque: [[4000, 430], [6000, 540], [8000, 620], [10000, 630], [11500, 600], [12500, 540]],
+      fuelRate: 0.05,
+    },
+    gears: [3.0, 2.35, 1.95, 1.66, 1.45, 1.29, 1.16, 1.05], finalDrive: 4.55, shiftTime: 0.03, efficiency: 0.93,
+    aero: { cd0: 0.95, clF0: 1.4, clR0: 1.3, kF: 0.15, kR: 0.17, kdF: 0.009, kdR: 0.022, floor: 1.9, hOpt: 0.04, drsDrag: 0.16 },
+    brakeTorque: 10500, brakeBias: 0.56, fuelCapacity: 100, fuelDefault: 40,
+    springs: [200, 190],
+    susp: { unsprung: 30, rcF: 0.04, rcR: 0.06, antiDive: 0.35, antiSquat: 0.4, camberGain: 0.7, bumpTravel: 0.03, droop: 0.05 },
+    dims: { length: 5.5, width: 2.0, height: 0.97 },
+    color: '#0d1b2a', accent: '#ffcf3a',
+  },
 ];
 
 export const carById = (id) => CARS.find((c) => c.id === id) || CARS[0];
@@ -196,9 +215,9 @@ export const TRACKS = [
 export const trackById = (id) => TRACKS.find((t) => t.id === id) || TRACKS[0];
 
 export const TIMES = {
-  morning: { id: 'morning', name: 'Morning', sunElevation: 18, sunAzimuth: 110, exposure: 0.68 },
-  noon:    { id: 'noon',    name: 'Midday',  sunElevation: 58, sunAzimuth: 165, exposure: 0.5 },
-  golden:  { id: 'golden',  name: 'Golden hour', sunElevation: 11, sunAzimuth: 250, exposure: 0.74 },
+  morning: { id: 'morning', name: 'Morning', sunElevation: 18, sunAzimuth: 110, exposure: 0.76 },
+  noon:    { id: 'noon',    name: 'Midday',  sunElevation: 58, sunAzimuth: 165, exposure: 0.56 },
+  golden:  { id: 'golden',  name: 'Golden hour', sunElevation: 11, sunAzimuth: 250, exposure: 0.85 },
   night:   { id: 'night',   name: 'Night',   sunElevation: -12, sunAzimuth: 250, exposure: 0.85 },
 };
 
