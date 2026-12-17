@@ -225,8 +225,11 @@ export class Vehicle {
       const spinning = this.wheels.some((w, i) => (p.frontSplit > 0 || i > 1) && w.kappa > driven * 2.4);
       if (this.rpm > red * 0.975 && this.gear < p.gears.length && !spinning) this.shift(1);
       else if (this.gear > 1) {
-        const lowerRpm = this.rpm * p.gears[this.gear - 2] / p.gears[this.gear - 1];
-        if ((lowerRpm < red * 0.82 && this.rpm < red * 0.5) || (c.brake > 0.2 && lowerRpm < red * 0.9)) this.shift(-1);
+        // Judge downshifts on road speed, not just the driven wheels: a locked
+        // rear (handbrake, brake lock-up) must not drop the box into first.
+        const roadRpm = Math.abs(this.u) / p.R * p.gears[this.gear - 1] * p.final * 60 / (2 * Math.PI);
+        const lowerRpm = Math.max(this.rpm, roadRpm) * p.gears[this.gear - 2] / p.gears[this.gear - 1];
+        if ((lowerRpm < red * 0.82 && Math.max(this.rpm, roadRpm) < red * 0.5) || (c.brake > 0.2 && lowerRpm < red * 0.9)) this.shift(-1);
       }
     }
     if (this.gear === 0) this.shift(1);
@@ -344,11 +347,26 @@ export class Vehicle {
       const satF = (this.wheels[0].slip + this.wheels[1].slip) / 2, satR = (this.wheels[2].slip + this.wheels[3].slip) / 2;
       const rearGoing = satR > 1.02 && satR > satF + 0.06;
       const growing = Math.sign(this._betaRate) === Math.sign(beta) && Math.abs(this._betaRate) > 0.06;
-      const sliding = Math.abs(beta) > 0.07 || Math.abs(this.r) > rMax * 1.25 || (rearGoing && growing && Math.abs(beta) > 0.03);
+      let sliding = Math.abs(beta) > 0.07 || Math.abs(this.r) > rMax * 1.25 || (rearGoing && growing && Math.abs(beta) > 0.03);
+      if (o.escDrift) {
+        // A driver who is counter-steering (front wheels pointing into the
+        // slide) or who just pulled the handbrake means it: let the car hold a
+        // drift and step in only when it is turning into a spin.
+        this._hbRecent = c.handbrake > 0.3 ? 0.8 : Math.max(0, (this._hbRecent || 0) - dt);
+        const counter = !!c.counter;
+        // ...but not past the angle the steering lock can still catch
+        if (counter || this._hbRecent > 0) sliding = Math.abs(beta) > p.steerLock * 0.9 || (Math.abs(beta) > p.steerLock * 0.62 && growing);
+        // ordinary cornering at the limit carries 5-6 degrees of body slip; leave that alone.
+        // A quick key flick spins the nose faster than steady cornering for a
+        // moment without any slide; braking a wheel then felt like the steering
+        // going numb, so yaw rate alone only counts once the slide is growing.
+        else sliding = Math.abs(beta) > 0.11 || (Math.abs(this.r) > rMax * 1.35 && growing && Math.abs(beta) > 0.03) || (rearGoing && growing && Math.abs(beta) > 0.05);
+      }
       if (sliding && Math.abs(err) > 0.04 && Math.sign(err) === Math.sign(this.r)) {
         const k = clamp((Math.abs(err) - 0.04) * 3 + Math.max(0, Math.abs(beta) - 0.04) * 4 + (rearGoing ? (satR - 1) * 1.2 : 0), 0, 1);
         escWheel = err > 0 ? 1 : 0; // rotating left (+) -> brake front right, and vice versa
-        escBrake = k * p.brakeTorque * 0.35;
+        // a slide beyond what counter-steer can hold gets a firmer correction
+        escBrake = k * p.brakeTorque * (o.escDrift && Math.abs(beta) > p.steerLock * 0.62 ? 0.5 : 0.35);
         rearBrakeScale *= 1 - 0.85 * k; // free the rear tyres to grip sideways again
         throttle *= 1 - 0.7 * k;
         this.escActive = k > 0.05;
@@ -402,10 +420,17 @@ export class Vehicle {
       for (let i = 0; i < 4; i++) if (p.frontSplit > 0 || i > 1) maxK = Math.max(maxK, w[i].kappa);
       let maxS = 0;
       for (let i = 0; i < 4; i++) if ((p.frontSplit > 0 || i > 1) && w[i].kappa > 0.03) maxS = Math.max(maxS, w[i].slip);
-      if (maxK > KAPPA_PEAK * 1.15 || maxS > 1.12) { this.tcScale = Math.max(0.15, this.tcScale - dt * 9); this.tcActive = true; }
+      // The player's car reacts to wheelspin only (as road-car traction control
+      // does); cutting power because the rear is sideways made a drift snap
+      // back the moment the rear tyres gripped. The AI keeps the stricter rule.
+      const spinLimit = o.escDrift ? KAPPA_PEAK * (c.counter ? 2.2 : 1.5) : KAPPA_PEAK * 1.15;
+      if (maxK > spinLimit || (!o.escDrift && maxS > 1.12)) { this.tcScale = Math.max(0.15, this.tcScale - dt * 9); this.tcActive = true; }
       else this.tcScale = Math.min(1, this.tcScale + dt * 3);
       driveTorque *= this.tcScale;
     } else this.tcScale = 1;
+    // pulling the handbrake dips the clutch on the driven rear axle, as a
+    // driver does for a handbrake turn, so the engine is not fighting it
+    if (c.handbrake > 0.3) driveTorque *= 1 - clamp(c.handbrake, 0, 1) * (1 - p.frontSplit);
     // engine-braking control: a downshift must not lock the driven wheels
     if (driveTorque < 0 && (o.tc || o.esc)) {
       let minK = 0;
@@ -434,7 +459,9 @@ export class Vehicle {
       brake * p.brakeTorque * p.bias / 2 * fadeF, brake * p.brakeTorque * p.bias / 2 * fadeF,
       brake * p.brakeTorque * (1 - p.bias) / 2 * fadeR * rearBrakeScale, brake * p.brakeTorque * (1 - p.bias) / 2 * fadeR * rearBrakeScale,
     ];
-    if (c.handbrake > 0) { Tb[2] += c.handbrake * 3500; Tb[3] += c.handbrake * 3500; }
+    // Handbrake acts on the rear wheels directly, outside the ABS, so it can
+    // lock them and swing the tail round like a real fly-off handbrake.
+    const hbT = clamp(c.handbrake, 0, 1) * 4200;
     if (escWheel >= 0) Tb[escWheel] += escBrake;
 
     // ---------------------------------------------------------- tyres
@@ -495,6 +522,7 @@ export class Vehicle {
       wh.omega += dt * (Tw[i] - Fx * p.R) / I / denom;
       // ABS modulates brake torque per wheel
       let tb = Tb[i];
+      const tbHand = i > 1 ? hbT : 0;
       if (o.abs && tb > 0 && speed > 3) {
         // releases on longitudinal lock-up or when braking would push the
         // combined (braking + cornering) slip past the tyre's peak
@@ -502,6 +530,7 @@ export class Vehicle {
         else wh.absScale = Math.min(1, wh.absScale + dt * 7);
         tb *= wh.absScale;
       } else wh.absScale = 1;
+      tb += tbHand;
       const bd = tb * dt / (I * denom);
       if (Math.abs(wh.omega) <= bd) wh.omega = 0; else wh.omega -= Math.sign(wh.omega) * bd;
       wh.rot += wh.omega * dt;

@@ -34,4 +34,6 @@ if (process.argv.includes('--watch') || process.argv.includes('--serve')) {
   }
   cpSync('css', 'public/css', { recursive: true });
   cpSync('dist', 'public/dist', { recursive: true });
+  cpSync('assets', 'public/assets', { recursive: true });
+  for (const file of ['robots.txt', 'sitemap.xml', 'site.webmanifest']) cpSync(file, `public/${file}`);
 }

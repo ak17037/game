@@ -119,31 +119,45 @@ export function driverAssist(vehicle, raw, dt, settings, state) {
   const v = vehicle.speed;
   let steer = raw.steer;
   if (settings.steeringAid) {
-    // Limit lock to roughly the peak-grip angle at this speed: the geometric
-    // angle for the tightest turn the grip allows, plus most of the front tyres'
-    // peak slip angle. Going right up to the peak let a lift or a flick swing
-    // the rear out, so this stops a couple of degrees short of it.
+    const lock = p.steerLock;
+    // Direction the front axle is actually travelling, relative to the car's
+    // nose (0 when driving straight, swings toward the outside in a slide).
+    const u = Math.max(Math.abs(vehicle.u), 1);
+    const thF = Math.atan2(vehicle.v + p.a * vehicle.r, u);
+    state.thF = (state.thF ?? thF) + (thF - (state.thF ?? thF)) * Math.min(1, dt * 25);
+    // Steering window. A full key press asks for the most grip the front tyres
+    // have, whatever the pedals are doing: the geometric angle for the tightest
+    // turn the grip allows plus most of the front tyres' peak slip angle. So
+    // lifting or braking never takes lock away, and in a slide (or after a hit)
+    // the window follows the car, so counter-steer is always available.
     const k = 0.5 * 1.225;
     const latMax = p.compound.mu * p.gripScale * G * (1 + k * vehicle.clA * v * v / (vehicle.mass * G));
     const ideal = Math.atan((p.wb * latMax * 1.05) / Math.max(v * v, 1));
-    // braking uses up grip the tyres would otherwise spend on cornering
-    const brakeShare = 1 - 0.4 * clamp(raw.brake, 0, 1) * clamp((v - 15) / 25, 0, 1);
-    // lifting off at speed moves weight off the rear: a little less lock then,
-    // so a lift mid-corner tightens the line instead of swinging the tail out
-    const liftShare = 1 - 0.3 * clamp(1 - raw.throttle * 2, 0, 1) * clamp((v - 25) / 20, 0, 1);
-    const lim = clamp((ideal * brakeShare + 0.058 * brakeShare * liftShare + 0.004) / p.steerLock, 0.12, 1);
-    steer *= v > 8 ? lim : 1;
-    // Counter-steer help only for a real slide. Normal cornering always carries a
-    // few degrees of body slip; correcting that would fight the driver and make
-    // the car weave, so there is a dead band and the correction is smoothed.
-    let cs = 0;
-    if (v > 6) {
-      const beta = Math.atan2(vehicle.v, Math.abs(vehicle.u));
-      const over = Math.max(0, Math.abs(beta) - 0.045) * Math.sign(beta); // ~2.6° dead band
-      cs = clamp(over * 1.0 / p.steerLock, -0.5, 0.5) * (1 - Math.min(1, Math.abs(raw.steer)) * 0.4);
-    }
-    state.cs = (state.cs || 0) + (cs - (state.cs || 0)) * Math.min(1, dt * 15);
-    steer += state.cs;
+    const fixed = clamp(ideal + 0.069, 0.12 * lock, lock);
+    // In a slide the window opens toward the counter-steer side, but only far
+    // enough to point the front wheels just past where the car is going. That
+    // holds and gently catches a drift; letting them go to full grip there
+    // made the car snap back the other way once the rear tyres gripped again.
+    const past = 0.05;
+    const fade = clamp((v - 6) / 4, 0, 1); // full lock at parking speeds
+    const hi = Math.min(lock, Math.max(fixed, state.thF + past)) * fade + lock * (1 - fade);
+    const lo = Math.max(-lock, Math.min(-fixed, state.thF - past)) * fade - lock * (1 - fade);
+    let ang = steer >= 0 ? steer * hi : -steer * lo;
+    // Hands off: the wheels follow the car's travel like a real self-centring
+    // rack, which also catches a small slide. This fades out completely as soon
+    // as the driver steers, so it never fights the player's own input.
+    const beta = Math.atan2(vehicle.v, u);
+    const handsOff = 1 - clamp(Math.abs(raw.steer) / 0.3, 0, 1);
+    const align = v > 6 && Math.abs(beta) > 0.05 ? clamp(state.thF * 0.75, -lock * 0.6, lock * 0.6) : 0;
+    state.cs = (state.cs || 0) + (align * handsOff - (state.cs || 0)) * Math.min(1, dt * 12);
+    ang += state.cs;
+    steer = ang / lock;
+    // tell the stability control when the *driver* is holding a slide with
+    // counter-steer (self-centring alone does not count)
+    c.counter = v > 6 && Math.abs(beta) > 0.05 && Math.abs(raw.steer) > 0.25 && Math.sign(raw.steer) === Math.sign(beta);
+  } else {
+    const beta = Math.atan2(vehicle.v, Math.max(Math.abs(vehicle.u), 1));
+    c.counter = v > 6 && Math.abs(raw.steer) > 0.25 && Math.sign(raw.steer) === Math.sign(beta);
   }
   c.steer = clamp(steer, -1, 1);
   // reverse: hold brake when stopped to engage, throttle to go forwards again
