@@ -21,6 +21,8 @@ const ALPHA_PEAK_R = Math.tan(0.095); // rear tyres: wider and stiffer
 const FUEL_DENSITY = 0.74;
 const clamp = (v, a, b) => (v < a ? a : v > b ? b : v);
 const lerp = (a, b, t) => a + (b - a) * t;
+// Simple mode corners with this much more grip than the tyre model gives
+export const ARCADE_GRIP = 1.2;
 
 export function magic(s) { return Math.sin(MF_C * Math.atan(MF_B * s)); }
 
@@ -328,9 +330,9 @@ export class Vehicle {
     // faster than that *and* the rear is sliding does it brake the outside front
     // wheel and trim the throttle, the way road-car ESC catches a slide; normal
     // cornering at the limit is left alone.
-    let escBrake = 0, escWheel = -1, rearBrakeScale = 1;
+    let escBrake = 0, escWheel = -1, rearBrakeScale = 1, escYaw = 0;
     this.escActive = false;
-    if (o.esc && u > 6) {
+    if (o.esc && u > 6 && !this.arcadeDrift) {
       const gripLat = p.compound.mu * p.gripScale * G * (1 + this.clA * 0.5 * AIR_DENSITY * u * u / (mass * G));
       const rMax = gripLat / u;
       // cornering brake control: the more of the grip a turn is using, the less
@@ -353,14 +355,33 @@ export class Vehicle {
         // slide) or who just pulled the handbrake means it: let the car hold a
         // drift and step in only when it is turning into a spin.
         this._hbRecent = c.handbrake > 0.3 ? 0.8 : Math.max(0, (this._hbRecent || 0) - dt);
-        const counter = !!c.counter;
+        // A drift is something the driver starts on purpose, with a handbrake
+        // pull. It then lasts while the driver holds it, counter-steering or on the
+        // throttle, and ends once the car is straight again. A slide that just
+        // happens (a lift or a brake stab mid-corner, an over-correction) is not
+        // a drift: the stability control catches it, whatever the steering does,
+        // which is what stops the swing from one side to the other.
+        if (this._hbRecent > 0 && u > 8) this._drift = true;
+        if (this._drift) {
+          if (Math.abs(beta) < 0.05) this._driftEnd = (this._driftEnd || 0) + dt; else this._driftEnd = 0;
+          if (this._driftEnd > 0.35 || u < 5 || (!c.counter && c.throttle < 0.2 && this._hbRecent <= 0 && Math.abs(beta) > 0.35)) this._drift = false;
+        }
+        const counter = this._drift;
+        // Drift limiter: in a handbrake drift, once the angle passes ~23 degrees
+        // and is still opening, a yaw moment (as torque-vectoring would give)
+        // checks the rotation, so a drift that counter-steer alone could no
+        // longer hold does not turn into a spin. Stability control off: no limiter.
+        if (this._drift && Math.abs(beta) > 0.4 && (growing || Math.abs(beta) > 0.6)) {
+          escYaw = -Math.sign(this.r) * Iz * 8 * clamp((Math.abs(beta) - 0.4) / 0.25, 0, 1);
+          this.escActive = true;
+        }
         // ...but not past the angle the steering lock can still catch
         if (counter || this._hbRecent > 0) sliding = Math.abs(beta) > p.steerLock * 0.9 || (Math.abs(beta) > p.steerLock * 0.62 && growing);
         // ordinary cornering at the limit carries 5-6 degrees of body slip; leave that alone.
         // A quick key flick spins the nose faster than steady cornering for a
         // moment without any slide; braking a wheel then felt like the steering
         // going numb, so yaw rate alone only counts once the slide is growing.
-        else sliding = Math.abs(beta) > 0.11 || (Math.abs(this.r) > rMax * 1.35 && growing && Math.abs(beta) > 0.03) || (rearGoing && growing && Math.abs(beta) > 0.05);
+        else sliding = Math.abs(beta) > 0.07 || (Math.abs(this.r) > rMax * 1.35 && growing && Math.abs(beta) > 0.03) || (rearGoing && growing && Math.abs(beta) > 0.035);
       }
       if (sliding && Math.abs(err) > 0.04 && Math.sign(err) === Math.sign(this.r)) {
         const k = clamp((Math.abs(err) - 0.04) * 3 + Math.max(0, Math.abs(beta) - 0.04) * 4 + (rearGoing ? (satR - 1) * 1.2 : 0), 0, 1);
@@ -423,8 +444,11 @@ export class Vehicle {
       // The player's car reacts to wheelspin only (as road-car traction control
       // does); cutting power because the rear is sideways made a drift snap
       // back the moment the rear tyres gripped. The AI keeps the stricter rule.
-      const spinLimit = o.escDrift ? KAPPA_PEAK * (c.counter ? 2.2 : 1.5) : KAPPA_PEAK * 1.15;
-      if (maxK > spinLimit || (!o.escDrift && maxS > 1.12)) { this.tcScale = Math.max(0.15, this.tcScale - dt * 9); this.tcActive = true; }
+      // In a drift the player started (handbrake) the rear may spin up to hold
+      // it; otherwise the player's car gets the same traction control as the AI.
+      const drifting = o.escDrift && this._drift;
+      const spinLimit = drifting ? KAPPA_PEAK * (c.counter ? 2.2 : 1.5) : KAPPA_PEAK * 1.15;
+      if (maxK > spinLimit || (!drifting && maxS > 1.12)) { this.tcScale = Math.max(0.15, this.tcScale - dt * 9); this.tcActive = true; }
       else this.tcScale = Math.min(1, this.tcScale + dt * 3);
       driveTorque *= this.tcScale;
     } else this.tcScale = 1;
@@ -569,9 +593,10 @@ export class Vehicle {
     Fwz -= mass * G * q.grade * track.tz[q.i];
     const axw = Fwx / mass, azw = Fwz / mass;
     this.vx += axw * dt; this.vz += azw * dt;
-    this.r += (torque / Iz) * dt;
+    this.r += ((torque + escYaw) / Iz) * dt;
     // standstill: hold the car when braking with no drive
     if (speed < 0.4 && brake > 0.2 && throttle < 0.05) { this.vx *= 0.8; this.vz *= 0.8; this.r *= 0.8; }
+    if (o.arcade) this.arcade(dt, mass);
     this.x += this.vx * dt; this.z += this.vz * dt;
     this.yaw += this.r * dt;
     this.y = lerp(this.y, q.y, clamp(dt * 20, 0, 1));
@@ -590,6 +615,89 @@ export class Vehicle {
     for (let i = 0; i < 4; i++) { w[i].zRel = vs.zw[i]; w[i].travel = vs.xs[i]; }
 
     this.collideBarriers(track, q);
+  }
+
+  // ---------------------------------------------------------- simple physics
+  // "Simple" handling for the player. Engine, gearbox, brakes, aero, tyres and
+  // collisions all still run as above; on top of that the car is steered
+  // kinematically: it turns where the front wheels point (up to a generous grip
+  // limit that still drops on grass and gravel), sideways sliding is soaked up
+  // within a fraction of a second, so it cannot spin or fishtail, and a
+  // handbrake tap starts a held drift that is steered with the arrow keys:
+  // into the corner tightens it, straightening the wheel (or counter-steer) ends it.
+  arcadeGrip(speed) {
+    const p = this.p, w = this.wheels;
+    let surf = 0;
+    for (let i = 0; i < 4; i++) surf += SURFACES[SURF_NAMES[w[i].surface]].mu;
+    surf = Math.min(1, surf / 4);
+    const aero = 1 + 0.5 * AIR_DENSITY * (p.clF + p.clR + p.floor * 0.6) * speed * speed / (this.mass * G);
+    return ARCADE_GRIP * p.compound.mu * p.gripScale * G * aero * surf * (1 - this.opts.wet * 0.25);
+  }
+
+  arcade(dt, mass) {
+    const p = this.p, c = this.controls;
+    const sinY = Math.sin(this.yaw), cosY = Math.cos(this.yaw);
+    const u = this.vx * sinY + this.vz * cosY, v = this.vx * cosY - this.vz * sinY;
+    const sp = Math.hypot(u, v);
+    if (sp < 1.5) { this.arcadeDrift = 0; return; }
+    const latCap = this.arcadeGrip(sp);
+    // the driver's own input (the assisted c.steer is a fraction of full lock,
+    // which at speed is only a small part of it)
+    const steer = clamp(c.steerInput ?? c.steer, -1, 1);
+    // ---- drift: begins with the handbrake at speed, held by steering into the turn
+    if (!this.arcadeDrift && c.handbrake > 0.5 && u > 12 && (Math.abs(steer) > 0.15 || Math.abs(this.r) > 0.15)) {
+      this.arcadeDrift = Math.sign(steer || this.r);
+      this.arcadeHold = 0;
+    }
+    // while the handbrake is held the drift goes whichever way the driver steers
+    // (the key may still be unwinding from the last turn when it is pulled)
+    if (this.arcadeDrift && c.handbrake > 0.5 && Math.abs(steer) > 0.3) this.arcadeDrift = Math.sign(steer);
+    // While drifting the keys steer the slide: no key holds a medium arc, the
+    // key into the corner tightens it and the other key opens it out. Holding
+    // that one for a while (counter-steer), lifting off for about a second,
+    // braking or slowing right down ends the drift.
+    if (this.arcadeDrift) {
+      const dir = this.arcadeDrift;
+      const into = clamp(steer * dir * 1.25, -1, 1); // 1 = steering hard into the corner
+      this.arcadeHold = into < -0.45 && c.handbrake < 0.5 ? this.arcadeHold + dt : 0;
+      this.arcadeLift = c.throttle < 0.15 && c.handbrake < 0.5 ? (this.arcadeLift || 0) + dt : 0;
+      if (this.arcadeHold > 0.6 || this.arcadeLift > 1 || u < 8 || c.brake > 0.6) { this.arcadeDrift = 0; this.arcadeExit = 0.45; }
+    }
+    if (this.arcadeDrift) {
+      const dir = this.arcadeDrift;
+      const into = clamp(steer * dir * 1.25, -1, 1);
+      const omega = dir * latCap / sp * (0.6 + (into > 0 ? 0.4 : 0.45) * into);
+      const course = Math.atan2(this.vx, this.vz) + omega * dt;
+      // throttle holds speed; lifting, the handbrake or the brake scrubs it off
+      const scrub = 1.2 + 2.5 * (1 - c.throttle) + 6 * c.handbrake + 10 * c.brake;
+      const nsp = Math.max(0, sp + (c.throttle * 1.5 - scrub) * dt);
+      this.vx = Math.sin(course) * nsp; this.vz = Math.cos(course) * nsp;
+      // the nose points into the turn by the drift angle
+      const angle = 0.32 + 0.14 * into;
+      let err = course + dir * angle - this.yaw;
+      err = Math.atan2(Math.sin(err), Math.cos(err));
+      this.r += (omega + err * 5 - this.r) * Math.min(1, dt * 12);
+      return;
+    }
+    // ---- grip driving: yaw rate follows the front wheels, capped by the grip
+    const rKin = u * Math.tan(this.steerAngle) / p.wb;
+    const rCap = latCap / Math.max(sp, 3);
+    let rT = clamp(rKin, -rCap, rCap);
+    // coming out of a drift the wheels are still counter-steered: straighten the
+    // nose onto the direction of travel first instead of turning toward the outside
+    if (this.arcadeExit > 0) {
+      this.arcadeExit -= dt;
+      let e = Math.atan2(this.vx, this.vz) - this.yaw;
+      e = Math.atan2(Math.sin(e), Math.cos(e));
+      const w = clamp(this.arcadeExit / 0.45, 0, 1);
+      rT = rT * (1 - w) + clamp(e * 6, -rCap * 1.5, rCap * 1.5) * w;
+    }
+    this.r += (rT - this.r) * Math.min(1, dt * 10);
+    // sideways velocity decays quickly; the speed it carried is mostly kept
+    const vNew = v * Math.exp(-dt * (Math.abs(u) > 3 ? 7 : 3));
+    const uNew = Math.sign(u || 1) * Math.sqrt(u * u + 0.9 * (v * v - vNew * vNew));
+    this.vx = uNew * sinY + vNew * cosY;
+    this.vz = uNew * cosY - vNew * sinY;
   }
 
   // Sprung body on four suspension corners, two sub-steps per physics step.

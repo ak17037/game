@@ -64,7 +64,7 @@ export class Race {
 
     const hist = Math.ceil(((this.laps + 2) * tr.length + 600) / HIST_STEP);
     order.forEach((d, k) => {
-      const v = new Vehicle(d.car, d.setup, { ...opts, abs: d.isPlayer ? opts.abs : true, tc: d.isPlayer ? opts.tc : true, esc: d.isPlayer ? opts.esc : true, escDrift: !!d.isPlayer });
+      const v = new Vehicle(d.car, d.setup, { ...opts, abs: d.isPlayer ? opts.abs : true, tc: d.isPlayer ? opts.tc : true, esc: d.isPlayer ? opts.esc : true, escDrift: !!d.isPlayer, arcade: !!d.isPlayer && cfg.physics === 'simple' });
       const entry = {
         ...d, vehicle: v, grid: k, dist: 0, lastS: 0, lap: 0, nextLine: this.timeTrial ? 0 : tr.length,
         lapStart: 0, sectorStart: 0, sector: 0, sectorTimes: [null, null, null], lastLap: null, bestLap: null, laps: [],

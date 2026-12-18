@@ -34,7 +34,7 @@ function defaults() {
     settings: {
       quality: 'auto', gpu: 'auto', ao: true, gfxRev: 2, dynamicRes: true, resolution: 1, shadows: true, bloom: true, motionBlur: false, particles: true,
       camera: 'chase', fov: 62, shake: 0.6, units: 'kmh',
-      handling: 'sport', abs: true, tc: true, stability: true, steeringAid: true, autoGears: true, racingLine: 'braking', autoDrs: false,
+      physics: 'simple', handling: 'sport', abs: true, tc: true, stability: true, steeringAid: true, autoGears: true, racingLine: 'braking', autoDrs: false,
       volume: 0.8, engineVolume: 0.9, sfxVolume: 0.8, showFps: false, sensitivity: 1, deadzone: 0.08, steerCurve: 1.5, rumble: true, bindings: {},
     },
     lastResult: null,
@@ -78,6 +78,7 @@ function sanitize(d) {
   if (!['auto', 'low', 'medium', 'high', 'ultra'].includes(st.quality)) st.quality = 'auto';
   if (!['auto', 'integrated', 'dedicated'].includes(st.gpu)) st.gpu = 'auto';
   if (!['simulation', 'sport', 'arcade'].includes(st.handling)) st.handling = 'sport';
+  if (!['simple', 'real'].includes(st.physics)) st.physics = 'simple';
   const ch = d.championship;
   if (ch && (!Array.isArray(ch.tracks) || !ch.tracks.every((id) => TRACKS.some((t) => t.id === id)) || typeof ch.standings !== 'object')) d.championship = null;
   return d;

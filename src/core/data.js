@@ -259,9 +259,12 @@ export const HANDLING = {
   arcade:     { id: 'arcade', name: 'Arcade', grip: 1.26 },
 };
 
+// Share of the grip limit the AI drives to (times each driver's skill). Tuned
+// against a scripted keyboard driver: Rookie is beatable while learning, Club
+// races a clean keyboard lap, Pro needs a tidy one and Alien a near-perfect one.
 export const DIFFICULTY = {
-  rookie: { id: 'rookie', name: 'Rookie', pace: 0.90 },
-  club:   { id: 'club', name: 'Club', pace: 0.96 },
-  pro:    { id: 'pro', name: 'Pro', pace: 1.0 },
-  alien:  { id: 'alien', name: 'Alien', pace: 1.035 },
+  rookie: { id: 'rookie', name: 'Rookie', pace: 0.78 },
+  club:   { id: 'club', name: 'Club', pace: 0.85 },
+  pro:    { id: 'pro', name: 'Pro', pace: 0.93 },
+  alien:  { id: 'alien', name: 'Alien', pace: 1.0 },
 };

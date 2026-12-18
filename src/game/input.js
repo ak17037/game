@@ -97,13 +97,25 @@ export class Input {
       // pedal ramps emulate a progressive foot
       thr = approach(r.throttle, up ? 1 : 0, 4.5, 9, dt);
       brk = approach(r.brake, down ? 1 : 0, 6, 10, dt);
-      // steering ramps in quickly and re-centres quickly. The steering assist
-      // already scales the lock down with speed, so the key ramp only eases a
-      // little at speed; slowing it a lot as well made the car feel unwilling to turn.
+      // A key is all-or-nothing, so the "hand" behind it is modelled here.
+      // Holding a key always reaches full lock (the steering assist sizes full
+      // lock to the grip available). At speed it gets there in two stages: a
+      // quick move to about a third of lock (a tap is a small, immediate
+      // correction), then a steady wind-on to full lock over most of a second
+      // while the key is held. Reaching full grip within a typical 0.25 s press
+      // is what made quick corrections at speed weave and then fishtail. When
+      // slow, everything is quick. Letting go re-centres quickly.
       const target = (left ? 1 : 0) - (right ? 1 : 0);
-      const rate = clamp(6 - speed * 0.03, 4, 6) * (s.sensitivity || 1);
-      const centre = 6;
-      str = target === 0 ? approach(r.steer, 0, centre, centre, dt) : Math.sign(target) !== Math.sign(r.steer) && r.steer !== 0 ? approach(r.steer, target, centre + rate, centre + rate, dt) : approach(r.steer, target, rate, rate, dt);
+      const vk = clamp((speed - 8) / 40, 0, 1);
+      const sens = s.sensitivity || 1;
+      const k = this.kbSteer || 0;
+      const knee = 1 - 0.68 * vk; // where the quick stage ends
+      const quick = 7 * sens, slow = (7 - 6.1 * vk) * sens;
+      const centre = 10 - 3 * vk;
+      if (target === 0) this.kbSteer = approach(k, 0, centre, centre, dt);
+      else if (k !== 0 && Math.sign(target) !== Math.sign(k)) this.kbSteer = approach(k, 0, centre + quick, centre + quick, dt);
+      else this.kbSteer = Math.sign(target) * approach(Math.abs(k), 1, Math.abs(k) < knee ? quick : slow, quick, dt);
+      str = this.kbSteer;
       hb = this.has('Space') ? 1 : 0;
       this.lookBack = this.has('KeyB');
     }
@@ -131,8 +143,14 @@ export function driverAssist(vehicle, raw, dt, settings, state) {
     // lifting or braking never takes lock away, and in a slide (or after a hit)
     // the window follows the car, so counter-steer is always available.
     const k = 0.5 * 1.225;
-    const latMax = p.compound.mu * p.gripScale * G * (1 + k * vehicle.clA * v * v / (vehicle.mass * G));
-    const ideal = Math.atan((p.wb * latMax * 1.05) / Math.max(v * v, 1));
+    // Simple physics turns on its own, more generous grip: size the lock to that
+    const latMax = (vehicle.opts.arcade ? vehicle.arcadeGrip(v) : p.compound.mu * p.gripScale * G * (1 + k * vehicle.clA * v * v / (vehicle.mass * G)));
+    // grip already spent braking or accelerating is not there for turning
+    // (friction circle): sizing full lock to all of it made the rear let go
+    // when braking hard with the wheel turned
+    const longUse = clamp(Math.abs(vehicle.gLong) * G / latMax, 0, 0.8);
+    const latLeft = latMax * Math.sqrt(1 - longUse * longUse);
+    const ideal = Math.atan((p.wb * latLeft * 1.05) / Math.max(v * v, 1));
     const fixed = clamp(ideal + 0.069, 0.12 * lock, lock);
     // In a slide the window opens toward the counter-steer side, but only far
     // enough to point the front wheels just past where the car is going. That
@@ -143,6 +161,21 @@ export function driverAssist(vehicle, raw, dt, settings, state) {
     const hi = Math.min(lock, Math.max(fixed, state.thF + past)) * fade + lock * (1 - fade);
     const lo = Math.max(-lock, Math.min(-fixed, state.thF - past)) * fade - lock * (1 - fade);
     let ang = steer >= 0 ? steer * hi : -steer * lo;
+    // Yaw damper. The input asks for a rate of turn (full lock = the fastest the
+    // grip allows); when the car is already rotating faster than that, or still
+    // rotating the other way after a quick correction, the wheels are trimmed by
+    // the difference. That is what stops a quick left-right correction at speed
+    // from growing into a weave and then a fishtail. It stays out of the way in a
+    // deliberate slide (handbrake, or a big drift angle) so drifting still works.
+    const betaNow = Math.atan2(vehicle.v, u);
+    state.hb = raw.handbrake > 0.5 ? 1.2 : Math.max(0, (state.hb || 0) - dt);
+    if (v > 8 && state.hb <= 0 && !vehicle._drift && !vehicle.opts.arcade) {
+      const rMax = latLeft / Math.max(v, 1);
+      const rDes = clamp(steer, -1, 1) * rMax;
+      const gain = 1.0 * clamp(1 - (Math.abs(betaNow) - 0.12) / 0.15, 0, 1) * clamp((v - 8) / 8, 0, 1);
+      ang += clamp(gain * (rDes - vehicle.r) * p.wb / u, -0.35 * lock, 0.35 * lock);
+      ang = clamp(ang, lo, hi);
+    }
     // Hands off: the wheels follow the car's travel like a real self-centring
     // rack, which also catches a small slide. This fades out completely as soon
     // as the driver steers, so it never fights the player's own input.
@@ -160,6 +193,7 @@ export function driverAssist(vehicle, raw, dt, settings, state) {
     c.counter = v > 6 && Math.abs(raw.steer) > 0.25 && Math.sign(raw.steer) === Math.sign(beta);
   }
   c.steer = clamp(steer, -1, 1);
+  c.steerInput = raw.steer;
   // reverse: hold brake when stopped to engage, throttle to go forwards again
   const auto = settings.autoGears;
   if (vehicle.gear === -1) {

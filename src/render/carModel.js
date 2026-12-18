@@ -6,6 +6,10 @@ import { DRACOLoader } from 'three/addons/loaders/DRACOLoader.js';
 import { mergeByMaterial } from './merge.js';
 import { livery, carbon, radial, numberPlate } from './textures.js';
 
+// detail levels: parts hidden on distant cars, and the panels that still cast shadows
+const FINE_PARTS = new Set(['interior', 'suit', 'glove', 'grille', 'chrome', 'caliper']);
+const SHADOW_PARTS = new Set(['paint', 'carbon', 'black', 'dark']);
+
 // [t (0 rear -> 1 front), halfWidth fraction, bottom, beltline, roof, cabin half-width fraction, glass, roof painted]
 const STYLES = {
   gt: [
@@ -675,7 +679,16 @@ function buildFromModel(car, parts, colors, number, opts) {
         wl.tyre.castShadow = level < 2;
       }
       if (steerNode) steerNode.visible = level < 2;
-      shell.traverse((o) => { if (o.isMesh && o.name !== 'glass' && o.name !== 'head' && o.name !== 'tail' && o.name !== 'number') o.castShadow = level < 2; });
+      // Small parts nobody can make out beyond ~35 m are not drawn there, and only
+      // the big panels cast shadows: on a full grid this removes hundreds of draw calls.
+      root.traverse((o) => {
+        if (!o.isMesh) return;
+        if (o.userData.cast0 === undefined) o.userData.cast0 = o.castShadow;
+        if (FINE_PARTS.has(o.name)) o.visible = level === 0;
+        else if (o.name === 'helmet' || o.name === 'visor') o.visible = level < 2;
+        if (o.parent && o.parent.parent === root && wheels.some((wl) => wl.pivot === o.parent)) return; // wheel blur discs
+        o.castShadow = o.userData.cast0 && (level === 0 || (level === 1 && SHADOW_PARTS.has(o.name)) || (level === 1 && wheels.some((wl) => wl.tyre === o)));
+      });
     },
     dispose() {
       root.traverse((o) => { if (o.geometry && !o.geometry.userData.shared) o.geometry.dispose(); });

@@ -48,6 +48,8 @@ gfx.append(toggle('Speed blur', 'Radial blur at the screen edges at high speed.'
 gfx.append(toggle('Particles', 'Tyre smoke, dust, spray and sparks.', S.particles, set('particles')));
 
 const as = $('#assists');
+as.append(field('Physics', segmented([{ value: 'simple', label: 'Simple' }, { value: 'real', label: 'Real' }], S.physics === 'real' ? 'real' : 'simple', set('physics'))));
+as.append(h('<div class="hint" style="margin:-8px 0 16px">Simple: the car goes where you point it, cannot spin, and the handbrake (Space) starts a drift you steer with the arrow keys. Real: the full tyre, weight-transfer and aero model, where too much steering, throttle or brake makes the car slide. Also switchable from the pause menu.</div>'));
 as.append(field('Handling', segmented([{ value: 'simulation', label: 'Simulation' }, { value: 'sport', label: 'Sport' }, { value: 'arcade', label: 'Arcade' }], S.handling || 'sport', set('handling'))));
 as.append(h('<div class="hint" style="margin:-8px 0 16px">Simulation uses the plain tyre model. Sport adds 12% grip and Arcade 26%, so the car turns tighter and slides less.</div>'));
 as.append(toggle('ABS', 'Releases brake pressure before the tyres lock.', S.abs, set('abs')));

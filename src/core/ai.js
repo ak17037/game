@@ -60,8 +60,8 @@ export function speedProfile(track, vehicle, pace = 1) {
 // speed a car far behind the player gets, and how much a car far ahead eases off.
 export const CATCHUP = {
   off:    { power: 0,    corner: 0,     ease: 0,    easeCorner: 0 },
-  light:  { power: 0.14, corner: 0.01,  ease: 0.04, easeCorner: 0.015 },
-  strong: { power: 0.28, corner: 0.018, ease: 0.08, easeCorner: 0.03 },
+  light:  { power: 0.05, corner: 0.004, ease: 0.06, easeCorner: 0.02 },
+  strong: { power: 0.12, corner: 0.01,  ease: 0.1,  easeCorner: 0.035 },
 };
 
 export class AIDriver {

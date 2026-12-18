@@ -58,7 +58,7 @@ const cfg = {
   profile: save0.profile, car, setup, colors,
   opponents: mode === 'timetrial' ? 0 : ev.opponents,
   difficulty: ev.difficulty, startPos: mode === 'championship' ? 'back' : ev.startPos,
-  aiPace: ev.aiPace || 0, catchup: ev.catchup || 'off', handling: settings.handling || 'simulation',
+  aiPace: ev.aiPace || 0, catchup: ev.catchup || 'off', handling: settings.handling || 'simulation', physics: settings.physics || 'simple',
   pitCompound: null,
 };
 
@@ -310,6 +310,15 @@ function bindInput() {
   pitSel.value = weatherId === 'rain' ? 'wet' : setup.compound === 'soft' ? 'medium' : setup.compound;
   cfg.pitCompound = pitSel.value;
   pitSel.addEventListener('change', () => { race.cfg.pitCompound = pitSel.value; });
+  // physics can be switched mid-race; it only changes how the player's car handles
+  const physSel = document.getElementById('pausePhysics');
+  physSel.value = settings.physics === 'real' ? 'real' : 'simple';
+  physSel.addEventListener('change', () => {
+    settings.physics = physSel.value;
+    const pv = race.player.vehicle;
+    pv.opts.arcade = physSel.value === 'simple'; pv.arcadeDrift = 0;
+    persistSettings();
+  });
   const camSel = document.getElementById('pauseCam');
   camSel.value = rig.mode;
   camSel.addEventListener('change', () => { rig.mode = camSel.value; rig.init = false; settings.camera = rig.mode; persistSettings(); });
@@ -383,7 +392,7 @@ function syncModels(dt) {
     if (!v.p.ev && v.limiter > 0.05) flame = Math.max(flame, 0.6);
     if (!v.p.ev && v.controls.throttle < 0.05 && v.rpm > v.p.engine.redline * 0.7 && Math.random() < 0.08) { flame = Math.max(flame, 0.7); if (e.isPlayer) audio.oneShot('pop', 0.35); }
     const cd = camDist(ps.x, ps.z);
-    m.setDetail(e.isPlayer || cd < 45 ? 0 : cd < 160 ? 1 : 2);
+    m.setDetail(e.isPlayer || cd < 35 ? 0 : cd < 140 ? 1 : 2);
     m.update(v, { night, wet, flame });
     // ghosting cars (recovered / pit lane) fade slightly
     if (e.vehicle.ghost !== m._ghost) {
@@ -560,7 +569,11 @@ function frame(now) {
   if (!started) { if (!needsRender) return; needsRender = false; dt = 0; }
   if (started && !paused && document.visibilityState === 'visible') {
     env.adapt(dt * 1000, settings.dynamicRes !== false);
-    if (env.downgraded && !env._told) { env._told = true; race.message('Graphics too heavy for this card — ambient occlusion switched off. Choose Auto in Settings for a smooth frame rate.', 'warn'); }
+    if (env.downgraded && !env._told && race.time > 8 && env.dyn.shed.length >= 2) {
+      // tell the driver once the guard has had to give up more than the first effect
+      env._told = true;
+      race.message(`Holding 60 fps: ${env.dyn.shed.join(', ')} reduced. A lower preset in Settings gives a sharper picture on this graphics card.`, 'info');
+    }
   }
   tick(clamp(dt, 0, 0.05), now);
 }

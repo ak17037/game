@@ -6,14 +6,14 @@ import { EffectComposer } from 'three/addons/postprocessing/EffectComposer.js';
 import { RenderPass } from 'three/addons/postprocessing/RenderPass.js';
 import { UnrealBloomPass } from 'three/addons/postprocessing/UnrealBloomPass.js';
 import { ShaderPass } from 'three/addons/postprocessing/ShaderPass.js';
-import { FXAAShader } from 'three/addons/shaders/FXAAShader.js';
 import { GTAOPass } from 'three/addons/postprocessing/GTAOPass.js';
-import { resolveQuality } from './gpu.js';
+import { resolveQuality, detectGPU } from './gpu.js';
 import { TIMES, WEATHER } from '../core/data.js';
 import { starsTexture } from './textures.js';
 
 // pr: maximum pixel ratio. bloomDiv: bloom works at 1/bloomDiv of the frame size.
 // ao: screen-space ambient occlusion (contact darkening in corners and crevices).
+// fxaa: edge smoothing done inside the final grade pass (used where there is no MSAA).
 export const QUALITY = {
   low:    { shadow: 0,    pr: 0.85, msaa: 0, bloom: false, bloomDiv: 4, fxaa: true,  ao: false, soft: false },
   medium: { shadow: 1024, pr: 1.0,  msaa: 0, bloom: true,  bloomDiv: 4, fxaa: true,  ao: false, soft: false },
@@ -26,12 +26,12 @@ const GradeShader = {
   uniforms: {
     tDiffuse: { value: null }, uSpeed: { value: 0 }, uVignette: { value: 0.22 }, uTime: { value: 0 },
     uTint: { value: new THREE.Vector3(1, 1, 1) }, uBlur: { value: 1 }, uFlash: { value: 0 }, uFlashColor: { value: new THREE.Vector3(1, 0.2, 0.1) },
-    uExposure: { value: 1 }, uContrast: { value: 1.1 }, uSaturation: { value: 1.17 }, uSharpen: { value: 0.25 },
+    uExposure: { value: 1 }, uContrast: { value: 1.1 }, uSaturation: { value: 1.17 }, uSharpen: { value: 0.25 }, uAA: { value: 0 },
   },
   vertexShader: 'varying vec2 vUv; void main(){ vUv = uv; gl_Position = projectionMatrix * modelViewMatrix * vec4(position,1.0); }',
   fragmentShader: `
     uniform sampler2D tDiffuse; uniform float uSpeed; uniform float uVignette; uniform float uTime; uniform vec3 uTint; uniform float uBlur;
-    uniform float uFlash; uniform vec3 uFlashColor; uniform float uExposure; uniform float uContrast; uniform float uSaturation; uniform float uSharpen;
+    uniform float uFlash; uniform vec3 uFlashColor; uniform float uExposure; uniform float uContrast; uniform float uSaturation; uniform float uSharpen; uniform float uAA;
     varying vec2 vUv;
     float hash(vec2 p){ return fract(sin(dot(p, vec2(12.9898,78.233))) * 43758.5453); }
     // ACES fitted (Stephen Hill), as used by three.js
@@ -42,6 +42,29 @@ const GradeShader = {
       color *= uExposure / 0.6;
       color = i * color; color = RRTAndODTFit(color); color = o * color;
       return clamp(color, 0.0, 1.0);
+    }
+    // luma of an HDR colour squeezed into 0..1, so edge tests behave on highlights too
+    float lumaOf(vec3 c){ float l = dot(c, vec3(0.299, 0.587, 0.114)); return l / (1.0 + l); }
+    // FXAA (console variant): 4 diagonal taps find the edge, 4 more blend along it.
+    // Done here rather than in a pass of its own, which saves a full-screen
+    // write and read: on integrated graphics that pass cost as much as bloom.
+    vec3 fxaa(vec3 rgbM, vec2 px){
+      float lM = lumaOf(rgbM);
+      float lNW = lumaOf(texture2D(tDiffuse, vUv + vec2(-0.5, -0.5) * px).rgb);
+      float lNE = lumaOf(texture2D(tDiffuse, vUv + vec2(0.5, -0.5) * px).rgb);
+      float lSW = lumaOf(texture2D(tDiffuse, vUv + vec2(-0.5, 0.5) * px).rgb);
+      float lSE = lumaOf(texture2D(tDiffuse, vUv + vec2(0.5, 0.5) * px).rgb);
+      float lMin = min(lM, min(min(lNW, lNE), min(lSW, lSE)));
+      float lMax = max(lM, max(max(lNW, lNE), max(lSW, lSE)));
+      if (lMax - lMin < max(0.0312, lMax * 0.125)) return rgbM;
+      vec2 dir = vec2(-((lNW + lNE) - (lSW + lSE)), (lNW + lSW) - (lNE + lSE));
+      float reduce = max((lNW + lNE + lSW + lSE) * 0.03125, 1.0 / 128.0);
+      float rcpMin = 1.0 / (min(abs(dir.x), abs(dir.y)) + reduce);
+      dir = clamp(dir * rcpMin, -8.0, 8.0) * px;
+      vec3 a = 0.5 * (texture2D(tDiffuse, vUv - dir * (1.0 / 6.0)).rgb + texture2D(tDiffuse, vUv + dir * (1.0 / 6.0)).rgb);
+      vec3 b = a * 0.5 + 0.25 * (texture2D(tDiffuse, vUv - dir * 0.5).rgb + texture2D(tDiffuse, vUv + dir * 0.5).rgb);
+      float lB = lumaOf(b);
+      return (lB < lMin || lB > lMax) ? a : b;
     }
     vec3 toSRGB(vec3 c){ return mix(c * 12.92, 1.055 * pow(c, vec3(1.0/2.4)) - 0.055, step(0.0031308, c)); }
     void main(){
@@ -54,6 +77,8 @@ const GradeShader = {
         vec4 acc = col;
         for (int i = 1; i < 6; i++) { acc += texture2D(tDiffuse, vUv - d * amt * float(i)); }
         col = acc / 6.0;
+      } else if (uAA > 0.5) {
+        col.rgb = fxaa(col.rgb, 1.0 / vec2(textureSize(tDiffuse, 0)));
       } else if (uSharpen > 0.0) {
         // light sharpening (contrast-adaptive) to win back detail lost to FXAA / lower render scale
         vec2 px = 1.0 / vec2(textureSize(tDiffuse, 0));
@@ -85,8 +110,21 @@ export class Environment {
     const renderer = this.renderer = new THREE.WebGLRenderer({ canvas, antialias: false, powerPreference: 'high-performance', stencil: false });
     this.basePR = Math.min(window.devicePixelRatio || 1, q.pr) * (cfg.resolution || 1);
     this.scale = 1; // dynamic-resolution factor, adjusted by adapt()
-    this.dyn = { ema: 16.7, slow: 0, fast: 0, cool: 2, floor: q.pr >= 1 ? 0.72 : 0.6, before: 0, check: 0 };
-    renderer.setPixelRatio(this.basePR);
+    // Frame-rate guard (see adapt()). The floor is the lowest render scale it may use.
+    this.integrated = cfg.gpu === 'integrated' || (cfg.gpu !== 'dedicated' && detectGPU().kind !== 'dedicated');
+    this.dyn = { ema: 16.7, gpu: 0, slow: 0, fast: 0, cool: 1.5, floor: this.integrated ? 0.6 : 0.7, before: 0, check: 0, shed: [] };
+    this.shadowSkip = 0; this.frameNo = 0;
+    // what the frame-rate guard settled on last time with this preset and card:
+    // starting there avoids a second of slow frames and resolution changes each race
+    this.guardKey = `${this.qualityName}|${detectGPU().name}|${cfg.resolution || 1}`;
+    const memo = Environment.guardMemo()[this.guardKey];
+    if (memo) {
+      this.scale = Math.min(1, Math.max(this.dyn.floor, memo.scale || 1));
+      this.dyn.shed = (memo.shed || []).slice();
+      this.dyn.cool = 2;
+    }
+    const was = (name) => this.dyn.shed.includes(name);
+    renderer.setPixelRatio(this.basePR * this.scale);
     renderer.outputColorSpace = THREE.SRGBColorSpace;
     renderer.toneMapping = THREE.ACESFilmicToneMapping;
     const time = TIMES[cfg.time] || TIMES.golden;
@@ -163,6 +201,7 @@ export class Environment {
     sun.castShadow = renderer.shadowMap.enabled && !this.night;
     if (sun.castShadow) {
       sun.shadow.mapSize.set(q.shadow, q.shadow);
+      if (was('shadow detail')) { this.shadowSkip = 1; renderer.shadowMap.autoUpdate = false; sun.shadow.mapSize.set(Math.min(q.shadow, 1024), Math.min(q.shadow, 1024)); }
       const ext = q.shadow >= 4096 ? 110 : 85;
       Object.assign(sun.shadow.camera, { left: -ext, right: ext, top: ext, bottom: -ext, near: 10, far: 900 });
       sun.shadow.bias = -0.00025;
@@ -205,11 +244,11 @@ export class Environment {
 
     // ---------------------------------------------------------------- post
     // Scene (HDR) -> bloom (reduced resolution, bright pixels clamped first) ->
-    // final grade + tone map + sRGB -> optional FXAA.
+    // final grade (edge smoothing, tone map, sRGB).
     this.composer = null;
     if (cfg.post !== false) {
       const size = renderer.getDrawingBufferSize(new THREE.Vector2());
-      const rt = new THREE.WebGLRenderTarget(size.x, size.y, { type: THREE.HalfFloatType, samples: q.msaa });
+      const rt = new THREE.WebGLRenderTarget(size.x, size.y, { type: THREE.HalfFloatType, samples: was('MSAA') ? 0 : q.msaa });
       const composer = this.composer = new EffectComposer(renderer, rt);
       this.renderPass = new RenderPass(scene, null);
       composer.addPass(this.renderPass);
@@ -227,69 +266,133 @@ export class Environment {
         const setSize = bloom.setSize.bind(bloom);
         bloom.setSize = (w, h) => setSize(Math.max(64, Math.round(w / div)), Math.max(64, Math.round(h / div)));
         composer.addPass(bloom);
+        if (was('bloom')) bloom.enabled = false;
       }
       this.grade = new ShaderPass(GradeShader);
       this.grade.uniforms.uBlur.value = cfg.motionBlur ? 1 : 0;
       this.grade.uniforms.uExposure.value = this.exposure;
       const tint = time.id === 'golden' ? [1.05, 0.98, 0.9] : this.night ? [0.92, 0.96, 1.08] : cloud > 0.7 ? [0.96, 0.99, 1.02] : [1, 1, 1];
       this.grade.uniforms.uTint.value.set(...tint);
+      this.grade.uniforms.uAA.value = q.fxaa || !q.msaa || was('MSAA') ? 1 : 0;
       composer.addPass(this.grade);
-      if (q.fxaa) {
-        this.fxaa = new ShaderPass(FXAAShader);
-        composer.addPass(this.fxaa);
-      }
       // the composer's last pass writes straight to the canvas (sRGB already applied)
       renderer.outputColorSpace = THREE.LinearSRGBColorSpace;
     }
+    // GPU timer: how long the GPU really spends on a frame. Frame times alone
+    // cannot show spare capacity on a 60 Hz screen, where vsync holds them at 16.7 ms.
+    const gl = renderer.getContext();
+    this.timer = gl.getExtension('EXT_disjoint_timer_query_webgl2') ? { gl, ext: gl.getExtension('EXT_disjoint_timer_query_webgl2'), pending: [], free: [] } : null;
+  }
+
+  beginGpuTimer() {
+    const T = this.timer; if (!T || T.active) return;
+    const q = T.free.pop() || T.gl.createQuery();
+    T.gl.beginQuery(T.ext.TIME_ELAPSED_EXT, q); T.active = q;
+  }
+
+  endGpuTimer() {
+    const T = this.timer; if (!T || !T.active) return;
+    const gl = T.gl;
+    gl.endQuery(T.ext.TIME_ELAPSED_EXT); T.pending.push(T.active); T.active = null;
+    // results arrive a frame or two later; never wait for them
+    while (T.pending.length) {
+      const q = T.pending[0];
+      if (!gl.getQueryParameter(q, gl.QUERY_RESULT_AVAILABLE)) break;
+      T.pending.shift();
+      if (!gl.getParameter(T.ext.GPU_DISJOINT_EXT)) {
+        const ms = gl.getQueryParameter(q, gl.QUERY_RESULT) / 1e6;
+        this.dyn.gpu = this.dyn.gpu ? this.dyn.gpu + (ms - this.dyn.gpu) * 0.1 : ms;
+      }
+      T.free.push(q);
+    }
+    if (T.pending.length > 4) T.free.push(T.pending.shift());
   }
 
   setScale(scale) {
     this.scale = scale;
     const pr = this.basePR * scale;
     this.renderer.setPixelRatio(pr);
-    if (this.composer) { this.composer.setPixelRatio(pr); this.composer.setSize(this.w, this.h); this.updateFxaa(); }
+    if (this.composer) { this.composer.setPixelRatio(pr); this.composer.setSize(this.w, this.h); }
     else this.renderer.setSize(this.w, this.h, false);
   }
 
-  updateFxaa() {
-    if (!this.fxaa) return;
-    const size = this.renderer.getDrawingBufferSize(new THREE.Vector2());
-    this.fxaa.uniforms.resolution.value.set(1 / size.x, 1 / size.y);
-  }
-
-  // Dynamic resolution: steps the render scale down when frames run long and
-  // back up when there is headroom, so the frame rate stays smooth.
+  // Frame-rate guard, aiming at 60 fps. When frames run long it sheds cost in
+  // the order that hurts the picture least: ambient occlusion, then MSAA (edge
+  // smoothing moves into the grade pass), then render scale, then shadow work,
+  // then the lowest render scale, then bloom. Render scale comes back up when
+  // the GPU timer shows spare time; shed effects stay off for the session.
   adapt(frameMs, enabled = true) {
     const d = this.dyn;
     if (!enabled || !(frameMs > 0) || frameMs > 250) return;
-    d.ema += (frameMs - d.ema) * 0.08;
+    if (d.fresh) { d.ema = frameMs; d.fresh = false; } else d.ema += (frameMs - d.ema) * 0.08;
+    d.saveT = (d.saveT || 0) + frameMs / 1000;
+    if (d.saveT > 5) { d.saveT = 0; this.saveGuard(); }
     d.cool -= frameMs / 1000;
     if (d.cool > 0) return;
-    if (d.ema > 19.5) d.slow += frameMs / 1000; else d.slow = 0;
-    if (d.ema < 14.5) d.fast += frameMs / 1000; else d.fast = 0;
-    // a step down that did not make frames faster means the CPU is the limit
+    const budget = 1000 / 60;
+    // the GPU timer sees an overload at once; frame times need a while to show it
+    // (GPU time gets less slack: the browser still has to composite the page after it)
+    const load = Math.max(d.ema, (d.gpu || 0) * 1.15);
+    if (load > budget + 1.5) d.slow += frameMs / 1000; else d.slow = 0;
+    // spare time: the GPU timer if there is one, else frames well inside the budget
+    const spare = this.timer && d.gpu ? d.gpu < budget * 0.62 && d.ema < budget + 1 : d.ema < budget * 0.85;
+    if (spare) d.fast += frameMs / 1000; else d.fast = 0;
+    // a scale step that did not make frames faster means the CPU is the limit
     // (draw calls, physics): put the resolution back and stop dropping it
     if (d.check) {
       const prev = d.check; d.check = 0;
-      if (d.ema > d.before * 0.93) { d.floor = Math.max(d.floor, prev); this.setScale(prev); d.cool = 1.5; return; }
+      if (d.ema > d.before * 0.95 && d.ema > budget + 1.5 && !(d.gpu > budget)) { d.floor = Math.max(d.floor, prev); this.setScale(prev); d.cool = 1.5; return; }
     }
-    if (d.slow > 0.6 && this.scale > d.floor + 0.01) {
-      const prev = this.scale;
-      this.setScale(Math.max(d.floor, this.scale * (d.ema > 30 ? 0.85 : 0.92)));
-      d.before = d.ema; d.check = prev; d.slow = 0; d.cool = 1.5;
+    if (d.slow > (load > budget * 1.6 ? 0.25 : 0.5)) {
+      d.slow = 0; d.cool = load > budget * 1.6 ? 0.5 : 1.2;
+      // far over budget (an RTX preset on integrated graphics): take two steps at once
+      const steps = load > budget * 2.2 ? 2 : 1;
+      let did = false;
+      for (let k = 0; k < steps; k++) { const step = this.nextShed(); if (!step) break; step(); did = true; if (d.check) break; }
+      if (did) { d.gpu = 0; d.fresh = true; return; }
     }
-    // already at the lowest resolution and still slow: shed the heaviest effect
-    else if (d.slow > 2 && this.scale <= d.floor + 0.01 && d.ema > 26 && this.ao && this.ao.enabled) {
-      this.ao.enabled = false; this.downgraded = 'ao';
-      this.setScale(Math.max(d.floor, 0.85)); d.slow = 0; d.cool = 2;
-    }
-    else if (d.fast > 3 && this.scale < 1) { this.setScale(Math.min(1, this.scale * 1.08)); d.fast = 0; d.cool = 2; }
+    else if (d.fast > 2.5 && this.scale < 1) { this.setScale(Math.min(1, this.scale * 1.06)); d.fast = 0; d.cool = 1.5; }
+  }
+
+  static guardMemo() {
+    try { return JSON.parse(localStorage.getItem('horizon-run-gfx-guard') || '{}') || {}; } catch (_) { return {}; }
+  }
+
+  saveGuard() {
+    const all = Environment.guardMemo(), key = this.guardKey;
+    const v = { scale: Math.round(this.scale * 100) / 100, shed: this.dyn.shed };
+    if (all[key] && all[key].scale === v.scale && all[key].shed.join() === v.shed.join()) return;
+    all[key] = v;
+    try { localStorage.setItem('horizon-run-gfx-guard', JSON.stringify(all)); } catch (_) { /* storage blocked */ }
+  }
+
+  // the next way to make frames cheaper, or null when there is nothing left
+  nextShed() {
+    const d = this.dyn;
+    const shed = (name, fn) => () => { fn(); d.shed.push(name); this.downgraded = name; };
+    const scaleTo = (lo) => () => { const prev = this.scale; this.setScale(Math.max(lo, this.scale * (Math.max(d.ema, d.gpu || 0) > 28 ? 0.82 : 0.9))); d.before = d.ema; d.check = prev; };
+    if (this.ao && this.ao.enabled) return shed('ambient occlusion', () => { this.ao.enabled = false; });
+    if (this.composer && this.composer.renderTarget1.samples > 0) return shed('MSAA', () => {
+      for (const rt of [this.composer.renderTarget1, this.composer.renderTarget2]) { rt.samples = 0; rt.dispose(); }
+      this.grade.uniforms.uAA.value = 1;
+    });
+    const mid = Math.max(d.floor, 0.8);
+    if (this.scale > mid + 0.01) return scaleTo(mid);
+    if (this.sun.castShadow && !this.shadowSkip) return shed('shadow detail', () => {
+      // redraw the shadow map every other frame, at no more than 1024 px
+      this.shadowSkip = 1;
+      this.renderer.shadowMap.autoUpdate = false;
+      if (this.sun.shadow.mapSize.x > 1024) { this.sun.shadow.mapSize.set(1024, 1024); this.sun.shadow.map?.dispose(); this.sun.shadow.map = null; }
+    });
+    if (this.scale > d.floor + 0.01) return scaleTo(d.floor);
+    if (this.bloom && this.bloom.enabled) return shed('bloom', () => { this.bloom.enabled = false; });
+    return null;
   }
 
   resize(w, h, camera) {
     this.w = w; this.h = h;
     this.renderer.setSize(w, h, false);
-    if (this.composer) { this.composer.setSize(w, h); this.updateFxaa(); }
+    if (this.composer) this.composer.setSize(w, h);
     camera.aspect = w / h;
     camera.updateProjectionMatrix();
   }
@@ -313,7 +416,7 @@ export class Environment {
 
   // ambient occlusion needs the camera, so it joins the chain on the first frame
   ensureAO(camera) {
-    if (!this.q.ao || this.ao || !this.composer || this.cfg.ao === false) return;
+    if (!this.q.ao || this.ao || !this.composer || this.cfg.ao === false || this.dyn.shed.includes('ambient occlusion')) return;
     const size = this.renderer.getDrawingBufferSize(new THREE.Vector2());
     const ao = this.ao = new GTAOPass(this.scene, camera, size.x, size.y,
       undefined,
@@ -345,6 +448,9 @@ export class Environment {
 
   render(camera, fx = {}) {
     if (--this.envSweep <= 0) { this.applyEnv(); this.envSweep = 90; }
+    this.frameNo++;
+    if (this.shadowSkip) this.renderer.shadowMap.needsUpdate = this.frameNo % 2 === 0;
+    this.beginGpuTimer();
     if (this.composer) {
       this.ensureAO(camera);
       this.renderPass.camera = camera;
@@ -355,5 +461,6 @@ export class Environment {
       g.uFlash.value = fx.flash || 0;
       this.composer.render();
     } else this.renderer.render(this.scene, camera);
+    this.endGpuTimer();
   }
 }

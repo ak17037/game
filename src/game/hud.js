@@ -7,6 +7,9 @@ import { formatTime, speedUnit } from '../core/store.js';
 const $ = (root, sel) => root.querySelector(sel);
 function setText(el, t) { if (el._t !== t) { el._t = t; el.textContent = t; } }
 function setCls(el, c) { if (el._c !== c) { el._c = c; el.className = c; } }
+// style and markup writes are cached too: an unchanged write still costs a style recalc
+function setStyle(el, prop, v) { const k = '_s' + prop; if (el[k] !== v) { el[k] = v; el.style[prop] = v; } }
+function setHTML(el, h) { if (el._h !== h) { el._h = h; el.innerHTML = h; } }
 function tempColor(t, opt, win) {
   const d = t - opt;
   if (d < -win * 2) return '#3a7bff';
@@ -209,7 +212,7 @@ export class HUD {
     setText(this.el.gear, gear === -1 ? 'R' : gear === 0 ? 'N' : String(gear));
     const eng = v.p.engine;
     const rpmMax = eng.limiter + 300;
-    this.el.rpmFill.style.transform = `scaleX(${Math.min(1, v.rpm / rpmMax).toFixed(3)})`;
+    setStyle(this.el.rpmFill, 'transform', `scaleX(${Math.min(1, v.rpm / rpmMax).toFixed(2)})`);
     // shift lights: 4 green, 4 red, 4 blue across the last 18% of the rev range
     const start = eng.redline * (v.p.ev ? 0.9 : 0.8);
     const frac = (v.rpm - start) / (eng.redline - start);
@@ -254,8 +257,8 @@ export class HUD {
     setText(this.el.lastLap, e.lastLap != null ? formatTime(e.lastLap) : '--');
     setText(this.el.bestLap, e.bestLap != null ? formatTime(e.bestLap) : '--');
     // position
-    if (!race.timeTrial) this.el.posBig.innerHTML = `<b>P${e.position}</b><span>/${race.entries.length}</span>`;
-    else this.el.posBig.innerHTML = `<b>${e.lapValid ? 'VALID' : 'INVALID'}</b>`;
+    if (!race.timeTrial) setHTML(this.el.posBig, `<b>P${e.position}</b><span>/${race.entries.length}</span>`);
+    else setHTML(this.el.posBig, `<b>${e.lapValid ? 'VALID' : 'INVALID'}</b>`);
     // tower
     if (!race.timeTrial) this.updateTower();
     // flags
@@ -273,23 +276,23 @@ export class HUD {
     // tyres
     const comp = v.p.compound;
     setText(this.el.compound, comp.name[0]);
-    this.el.compound.style.background = comp.color;
+    setStyle(this.el.compound, 'background', comp.color);
     v.wheels.forEach((w, i) => {
-      this.el['tf' + i].style.background = tempColor(w.temp, comp.tOpt, comp.window);
-      this.el['tf' + i].style.transform = `scaleY(${(1 - w.wear * 0.9).toFixed(3)})`;
+      setStyle(this.el['tf' + i], 'background', tempColor(w.temp, comp.tOpt, comp.window));
+      setStyle(this.el['tf' + i], 'transform', `scaleY(${(1 - w.wear * 0.9).toFixed(2)})`);
       setText(this.el['tt' + i], Math.round(w.temp) + '°');
       setText(this.el['tw' + i], Math.round((1 - w.wear) * 100) + '%');
     });
     for (let k = 0; k < 2; k++) {
       const t = v.brakeTemp[k];
       setText(this.el['bt' + k], Math.round(t) + '°');
-      this.el['bt' + k].style.color = t > 780 ? '#ff3b2f' : t > 600 ? '#ffb02e' : t < 150 ? '#38c6ff' : '#e8ecef';
+      setStyle(this.el['bt' + k], 'color', t > 780 ? '#ff3b2f' : t > 600 ? '#ffb02e' : t < 150 ? '#38c6ff' : '#e8ecef');
     }
     // aero
     const df = (v.downforceF + v.downforceR) / 9.81;
     setText(this.el.aDf, `${Math.round(df)} kg`);
     const bal = v.downforceF / Math.max(1, v.downforceF + v.downforceR);
-    this.el.aBal.style.left = (bal * 100).toFixed(1) + '%';
+    setStyle(this.el.aBal, 'left', (bal * 100).toFixed(1) + '%');
     setText(this.el.aBalT, `F ${(bal * 100).toFixed(1)}%`);
     setText(this.el.aRide, `RH ${Math.round(v.rideHF * 1000)}/${Math.round(v.rideHR * 1000)} mm`);
     setText(this.el.aDrag, `${(v.drag / 1000).toFixed(2)} kN`);
@@ -330,7 +333,7 @@ export class HUD {
     order.forEach((e, k) => {
       const r = this.towerRows[k];
       setText(r.p, String(k + 1));
-      r.c.style.background = e.color;
+      setStyle(r.c, 'background', e.color);
       setText(r.code, e.code);
       const comp = COMPOUNDS[e.compound];
       setText(r.tyre, comp ? comp.name[0] : '');
