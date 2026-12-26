@@ -3,7 +3,9 @@
 import { load, save, currentSetup, defaultSetup } from '../core/store.js';
 import { CARS, LIVERY_COLORS, G, AIR_DENSITY } from '../core/data.js';
 import { buildParams, Vehicle } from '../core/vehicle.js';
-import { mountNav, $, $$, h, esc, kv, toast } from '../ui/ui.js';
+import { mountNav, $, $$, h, esc, kv, toast, segmented } from '../ui/ui.js';
+import { PAINT_FINISHES, PAINT_PRESETS } from '../render/carPaint.js';
+import { SUPERCAR_ID } from '../render/supercar.js';
 import { Showroom } from '../ui/showroom.js';
 import { page } from '../core/pages.js';
 
@@ -26,13 +28,15 @@ app.innerHTML = `
       <section class="card"><div class="card-title"><h2>Livery</h2></div>
         <h3>Body</h3><div class="colors" id="cBody"></div>
         <h3 style="margin-top:16px">Accent</h3><div class="colors" id="cAccent"></div>
+        <div id="paintShop" hidden><h3 style="margin-top:16px">Finish</h3><div id="cFinish"></div>
+          <h3 style="margin-top:16px">Factory paints</h3><div class="colors" id="cPresets"></div></div>
         <div class="field" style="margin-top:18px"><div class="field-label"><span>Race number</span></div><input type="number" id="num" min="1" max="99"></div>
         <button class="btn small ghost" id="resetLivery">Factory colours</button>
       </section>
     </div>
   </div>`;
 
-const room = new Showroom($('#stage'), { autoRotate: 0.25 });
+const room = window.__room = new Showroom($('#stage'), { autoRotate: 0.25 });
 
 // quick straight-line simulation for 0-100 / 0-200 / top speed
 const perfCache = new Map();
@@ -122,13 +126,23 @@ function renderColors(car) {
     el.innerHTML = '';
     for (const col of LIVERY_COLORS) {
       const b = h(`<button class="${c[key] === col ? 'on' : ''}" style="background:${col}" title="${col}"></button>`);
-      b.addEventListener('click', () => { c[key] = col; save(d); renderColors(car); repaint(car); });
+      b.addEventListener('click', () => { c[key] = col; if (key === 'body') delete c.preset; save(d); renderColors(car); repaint(car); });
       el.append(b);
     }
     const pick = h(`<input type="color" value="${c[key]}" title="Custom colour">`);
-    pick.addEventListener('change', () => { c[key] = pick.value; save(d); renderColors(car); repaint(car); });
+    pick.addEventListener('change', () => { c[key] = pick.value; if (key === 'body') delete c.preset; save(d); renderColors(car); repaint(car); });
     el.append(pick);
   }
+  // layered paint (flakes, pearl, clearcoat) belongs to the detailed hypercar
+  const shop = $('#paintShop');
+  shop.hidden = car.id !== SUPERCAR_ID;
+  if (shop.hidden) return;
+  $('#cFinish').replaceChildren(segmented(Object.entries(PAINT_FINISHES).map(([value, f]) => ({ value, label: f.name })), c.finish || 'metallic', (v) => { c.finish = v; delete c.preset; save(d); renderColors(car); repaint(car); }));
+  $('#cPresets').replaceChildren(...Object.entries(PAINT_PRESETS).map(([id, p]) => {
+    const b = h(`<button class="${c.preset === id ? 'on' : ''}" style="background:linear-gradient(135deg, ${p.pearlColor}, ${p.baseColor} 45%)" title="${esc(p.name)}" aria-label="${esc(p.name)}"></button>`);
+    b.addEventListener('click', () => { c.body = p.baseColor; c.preset = id; delete c.finish; save(d); renderColors(car); repaint(car); toast(p.name); });
+    return b;
+  }));
 }
 function repaint(car) {
   room.setCar(car, colorsOf(car), d.profile.number, currentSetup());

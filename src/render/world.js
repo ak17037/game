@@ -3,6 +3,12 @@ import * as THREE from 'three';
 import { mergeByMaterial } from './merge.js';
 import * as T from './textures.js';
 import { SURF } from '../core/track.js';
+import { Scenery, GroundGrid } from './scenery/index.js';
+import { roadMaterial, paintMaterial, stoneMaterial, groundMaterial } from './surface/road.js';
+import { lampLit } from './surface/lampMap.js';
+import { planWater } from './water/plan.js';
+import { PIT, pitUnits, standUnits } from './venue.js';
+import { WaterSystem } from './water/water.js';
 
 const sm = (a, b, x) => { const t = Math.max(0, Math.min(1, (x - a) / (b - a))); return t * t * (3 - 2 * t); };
 
@@ -77,7 +83,7 @@ function flatStrip(track, i0, count, cols, fn, opts) { fn.flat = true; return st
 // Async so the page can paint and respond between the heavy sections
 // (procedural textures, terrain, stands): no single long main-thread task.
 export async function buildWorld(scene, track, opts) {
-  const { theme, night, wet, quality } = opts;
+  const { theme, night, wet, quality, renderer, features: q } = opts;
   const pause = opts.pause || (() => Promise.resolve());
   const hi = quality === 'high' || quality === 'ultra';
   const ultra = quality === 'ultra';
@@ -90,12 +96,16 @@ export async function buildWorld(scene, track, opts) {
   // ------------------------------------------------------------ terrain
   const coast = theme === 'coast', city = theme === 'city', forest = theme === 'forest';
   const seaX = b.minX - 140;
-  const heightFn = (x, z) => {
+  const waterY = coast ? -2.2 : city ? -3.5 : -1e9;
+  const landFn = (x, z) => {
     let h = track.terrainHeight(x, z);
     if (coast) h -= sm(seaX + 80, seaX - 160, x) * 14;
     if (city) { const g = track.globalNearest(x, z, 2); h = (g.i >= 0 ? track.py[g.i] : 0) - 0.08; if (z < b.minZ - 90) h -= sm(b.minZ - 90, b.minZ - 140, z) * 6; }
     return h;
   };
+  // ponds and streams are planned first: a pond needs its hollow in the terrain mesh
+  const wetland = planWater({ track, theme, height: landFn, waterY });
+  const heightFn = (x, z) => wetland.carve(landFn(x, z), x, z);
   const size = b.size + 1600;
   const seg = ultra ? 360 : hi ? 280 : 180;
   const tg = new THREE.PlaneGeometry(size, size, seg, seg);
@@ -109,8 +119,7 @@ export async function buildWorld(scene, track, opts) {
     tp.setY(i, h);
     const v = 0.82 + Math.sin(x * 0.013 + Math.cos(z * 0.011) * 2) * 0.1 + Math.sin(x * 0.051 - z * 0.043) * 0.05;
     let r = v, g = v, bb = v;
-    if (coast && h < 0.6 && x < b.minX) { const s = sm(0.6, -1.2, h); r = v + s * 0.9; g = v + s * 0.55; bb = v + s * 0.2; }
-    if (forest) { r *= 0.85; bb *= 0.9; }
+        if (forest) { r *= 0.85; bb *= 0.9; }
     tcol[i * 3] = r; tcol[i * 3 + 1] = g; tcol[i * 3 + 2] = bb;
     if ((i & 1023) === 1023) await pause(); // the height lookup is the slow part
   }
@@ -120,36 +129,30 @@ export async function buildWorld(scene, track, opts) {
   const grassTex = city ? T.concrete() : T.grass();
   const rep = size / (city ? 10 : 7);
   const tmat = new THREE.MeshStandardMaterial({
-    map: grassTex.map.clone(), normalMap: grassTex.normalMap.clone(), roughnessMap: grassTex.roughnessMap.clone(),
-    vertexColors: true, roughness: wet ? 0.7 : 1, color: city ? 0x6c7076 : 0xffffff, normalScale: new THREE.Vector2(0.8, 0.8),
+    map: grassTex.map.clone(), normalMap: grassTex.normalMap.clone(),
+    vertexColors: true, roughness: wet ? 0.7 : 1, color: city ? 0x6c7076 : 0xffffff, normalScale: new THREE.Vector2(0.16, 0.16),
   });
-  for (const t of [tmat.map, tmat.normalMap, tmat.roughnessMap]) { t.repeat.set(rep, rep); t.needsUpdate = true; }
+  for (const t of [tmat.map, tmat.normalMap]) { t.repeat.set(rep, rep); t.needsUpdate = true; }
+  groundMaterial(tmat, renderer, { city, beach: coast ? waterY : null, dirt: coast ? 0x8a7350 : 0x5d4c38, rock: coast ? 0x8d8069 : 0x6b6963 });
   const terrain = new THREE.Mesh(tg, tmat);
-  terrain.receiveShadow = true;
+  terrain.receiveShadow = true; terrain.renderOrder = 10; // last: most of it lies hidden under road and scenery
   root.add(terrain);
 
-  // water
-  if (coast || city) {
-    const wn = T.waterNormal();
-    wn.repeat.set(60, 60);
-    const wmat = new THREE.MeshPhysicalMaterial({ color: city ? 0x0b1a22 : 0x1d5763, roughness: 0.06, metalness: 0.1, normalMap: wn, normalScale: new THREE.Vector2(0.35, 0.35), envMapIntensity: 1.2, clearcoat: 0.5 });
-    const water = new THREE.Mesh(new THREE.PlaneGeometry(size * 2, size * 2), wmat);
-    water.rotation.x = -Math.PI / 2; water.position.set(b.cx, coast ? -2.2 : -3.5, b.cz);
-    root.add(water);
-    out.water = wn;
-  }
+  // water: the sea or harbour, then ponds and streams
+  const heights = new Float32Array(tp.count);
+  for (let i = 0; i < tp.count; i++) heights[i] = tp.getY(i);
+  const ground = new GroundGrid({ size, seg, cx: b.cx, cz: b.cz, heights });
+  const water = out.water = new WaterSystem({ renderer, level: q.water, wet, night, theme });
+  if (coast || city) water.sea(waterY, size);
+  water.plan(wetland, ground);
+  out.wetland = wetland;
 
   await pause('terrain');
   // ------------------------------------------------------------ road surface
-  const asp = T.asphalt();
-  const roadMat = new THREE.MeshStandardMaterial({
-    map: asp.map, normalMap: asp.normalMap, roughnessMap: asp.roughnessMap, vertexColors: true,
-    // dry asphalt: little sky reflection, or the whole road turns pale blue at grazing angles
-    roughness: wet ? 0.32 : 1, metalness: 0, envMapIntensity: wet ? 1.6 : 0.28, normalScale: new THREE.Vector2(0.45, 0.45),
-    polygonOffset: true, polygonOffsetFactor: -1,
-  });
-  // the texture is darker than real asphalt (~4 % vs 8-12 % reflectance)
-  roadMat.color.setScalar(wet ? 1.25 : 1.8);
+  // layered asphalt (surface/road.js). Dry: little sky reflection, or the whole road
+  // turns pale blue at grazing angles
+  const age = city ? 0.75 : forest ? 0.6 : 0.5, common = { steps: q.road, wet, ripples: water.ripples };
+  const roadMat = roadMaterial(new THREE.MeshStandardMaterial({ vertexColors: true, envMapIntensity: wet ? 1 : 0.28, polygonOffset: true, polygonOffsetFactor: -1 }), renderer, { ...common, half: hw, age, racing: true });
   // braking zones are darker (rubber), the racing line is rubbered in
   const decel = new Float32Array(N);
   if (track.corners) for (const c of track.corners) for (let k = 0; k < 60; k++) decel[track.wrap(c.entry - k)] = Math.max(decel[track.wrap(c.entry - k)], 1 - k / 60);
@@ -161,11 +164,12 @@ export async function buildWorld(scene, track, opts) {
     return { lat, u: lat / 4, shade: 1 - rubber };
   });
   const road = new THREE.Mesh(roadGeo, roadMat);
-  road.receiveShadow = true;
+  road.receiveShadow = true; road.renderOrder = -1;
   root.add(road);
+  water.wetRoad(roadGeo); out.road = road;
 
   // white edge lines
-  const lineMat = new THREE.MeshStandardMaterial({ color: 0xe9e9e4, roughness: wet ? 0.35 : 0.65, polygonOffset: true, polygonOffsetFactor: -3 });
+  const lineMat = paintMaterial(new THREE.MeshStandardMaterial({ color: 0xe9e9e4, roughness: wet ? 0.35 : 0.65, polygonOffset: true, polygonOffsetFactor: -3 }), renderer, { wear: 0.35 });
   for (const side of [1, -1]) {
     const g = flatStrip(track, 0, N, 1, (i, f) => ({ lat: side * (hw - 0.05 - f * 0.22), dy: 0.003 }));
     const m = new THREE.Mesh(g, lineMat); m.receiveShadow = true; root.add(m);
@@ -174,7 +178,7 @@ export async function buildWorld(scene, track, opts) {
   await pause('road');
   // kerbs
   const kerbTex = T.kerb();
-  const kerbMat = new THREE.MeshStandardMaterial({ map: kerbTex, roughness: wet ? 0.3 : 0.55, polygonOffset: true, polygonOffsetFactor: -2 });
+  const kerbMat = stoneMaterial(new THREE.MeshStandardMaterial({ map: kerbTex, roughness: wet ? 0.3 : 0.55, polygonOffset: true, polygonOffsetFactor: -2 }), renderer, { streaks: false, strength: 0.8 });
   for (const side of [1, -1]) {
     const arr = side > 0 ? track.kerbL : track.kerbR;
     for (const [i0, len] of runs(N, (i) => arr[i])) {
@@ -186,7 +190,7 @@ export async function buildWorld(scene, track, opts) {
     }
   }
   // painted apron (asphalt) beyond the line where there is no kerb, plus street run-off
-  const apronMat = new THREE.MeshStandardMaterial({ map: asp.map, normalMap: asp.normalMap, color: 0xb9b9b4, roughness: wet ? 0.4 : 0.95, envMapIntensity: wet ? 1 : 0.4, polygonOffset: true, polygonOffsetFactor: -1 });
+  const apronMat = roadMaterial(new THREE.MeshStandardMaterial({ envMapIntensity: wet ? 1 : 0.3, polygonOffset: true, polygonOffsetFactor: -1 }), renderer, { ...common, age: age + 0.15, tone: 1.12 });
   for (const side of [1, -1]) {
     const kerb = side > 0 ? track.kerbL : track.kerbR;
     const runArr = side > 0 ? track.runL : track.runR;
@@ -194,14 +198,14 @@ export async function buildWorld(scene, track, opts) {
     const g = flatStrip(track, 0, N, 2, (i, f) => {
       const inner = hw + (kerb[i] ? 1.3 : 0);
       const outer = runArr[i] === SURF.RUNOFF ? Math.max(inner + 0.4, bar[i] - 0.2) : hw + 1.8;
-      return { lat: side * (inner + f * (outer - inner)), dy: -0.004, u: f * (outer - inner) / 4 };
+      return { lat: side * (inner + f * (outer - inner)), dy: -0.004, u: side * (inner + f * (outer - inner)) / 4 };
     });
-    const m = new THREE.Mesh(g, apronMat); m.receiveShadow = true; root.add(m);
+    const m = new THREE.Mesh(g, apronMat); m.receiveShadow = true; m.renderOrder = 6; root.add(m);
   }
   await pause('kerbs');
   // gravel traps
   const grav = T.gravel();
-  const gravelMat = new THREE.MeshStandardMaterial({ map: grav.map, normalMap: grav.normalMap, roughness: 1, color: 0xd9cdb6, polygonOffset: true, polygonOffsetFactor: -1 });
+  const gravelMat = stoneMaterial(new THREE.MeshStandardMaterial({ map: grav.map, normalMap: grav.normalMap, normalScale: new THREE.Vector2(0.35, 0.35), roughness: 1, color: 0xbfb096, polygonOffset: true, polygonOffsetFactor: -1 }), renderer, { streaks: false, strength: 0.7 });
   for (const side of [1, -1]) {
     const runArr = side > 0 ? track.runL : track.runR;
     const bar = side > 0 ? track.barL : track.barR;
@@ -210,7 +214,7 @@ export async function buildWorld(scene, track, opts) {
         const inner = hw + 1.8, outer = Math.max(inner + 1, bar[i] - 1.2);
         return { lat: side * (inner + f * (outer - inner)), dy: -0.02, u: f * (outer - inner) / 4 };
       });
-      const m = new THREE.Mesh(g, gravelMat); m.receiveShadow = true; root.add(m);
+      const m = new THREE.Mesh(g, gravelMat); m.receiveShadow = true; m.renderOrder = 6; root.add(m);
     }
   }
 
@@ -239,11 +243,11 @@ export async function buildWorld(scene, track, opts) {
     const s = pit.entry + r * ds;
     const fade = Math.min(1, Math.min(s - pit.entry, pit.exit - s) / 70);
     const outer = hw + 1.8 + (Math.abs(pit.offset) + 3.5 - hw - 1.8) * fade;
-    return { lat: -(hw + 1.8 + f * (outer - hw - 1.8)), dy: -0.003, u: f * 3 };
+    return { lat: -(hw + 1.8 + f * (outer - hw - 1.8)), dy: -0.003, u: -(hw + 1.8 + f * (outer - hw - 1.8)) / 4 };
   });
   root.add(new THREE.Mesh(pitGeo, apronMat));
   // pit wall
-  const wallMat = new THREE.MeshStandardMaterial({ map: T.concrete().map, color: 0xd7d9dc, roughness: 0.85 });
+  const wallMat = stoneMaterial(new THREE.MeshStandardMaterial({ map: T.concrete().map, color: 0xd7d9dc, roughness: 0.85 }), renderer);
   const wi0 = track.wrap(Math.round(track.wrapS(pit.wallFrom) / ds));
   const wlen = Math.round((pit.wallTo - pit.wallFrom) / ds);
   const pitWall = strip(track, wi0, wlen, 3, (i, f) => {
@@ -261,11 +265,11 @@ export async function buildWorld(scene, track, opts) {
   }
   await pause('pit lane');
   // garages
-  buildPitBuilding(root, track, night);
+  buildPitBuilding(root, track, night, renderer);
   await pause('pit building');
 
   // ------------------------------------------------------------ barriers
-  buildBarriers(root, track, theme, hi);
+  buildBarriers(root, track, theme, hi, renderer);
   await pause('barriers');
   // start gantry with lights
   out.startLights = buildGantry(root, track);
@@ -277,17 +281,17 @@ export async function buildWorld(scene, track, opts) {
   // braking boards
   buildBoards(root, track);
   await pause('boards');
-  // vegetation / buildings
-  if (city) buildCity(root, track, heightFn, hi, night);
-  else buildTrees(root, track, heightFn, forest, quality);
-  await pause('scenery');
   // floodlights or street lamps
   if (night || city) out.lamps = buildLamps(root, track, night);
-  // distant ridge for depth
-  if (!city) buildRidges(root, track, forest);
-  await pause('ridges');
+  // streets, buildings, vegetation and the horizon: streamed in chunks and drawn
+  // with GPU instancing. It stands on the terrain mesh built above.
+  out.scenery = await Scenery.create({
+    scene, renderer, track, theme, night, wet, quality, settings: opts.settings || {}, pause, lamps: out.lamps, ground, waterY, water: wetland,
+    shadows: opts.shadows, relief: q.relief, wind: opts.wind, reflective: opts.reflective,
+  });
+  // lamp light on everything that belongs to the circuit
+  if (night) root.traverse((o) => { if (o.isMesh) for (const m of [].concat(o.material)) lampLit(m); });
 
-  out.update = (t) => { if (out.water) { out.water.offset.x = t * 0.004; out.water.offset.y = t * 0.0025; } };
   out.heightFn = heightFn;
   mergeByMaterial(root);
   return out;
@@ -305,34 +309,45 @@ function place(obj, track, s, lat, y = 0, yawOffset = 0) {
   return obj;
 }
 
-function buildPitBuilding(root, track, night) {
-  const hw = track.halfW, pit = track.pit;
-  const len = 300, depth = 16, h = 9;
-  const g = new THREE.Group();
-  const shell = new THREE.MeshStandardMaterial({ color: 0xcfd2d6, roughness: 0.6, metalness: 0.1 });
-  const glass = new THREE.MeshPhysicalMaterial({ color: 0x0f1a24, roughness: 0.05, metalness: 0.3, envMapIntensity: 1.5 });
-  const door = new THREE.MeshStandardMaterial({ color: 0x1b1f24, emissive: 0xfff2dc, emissiveIntensity: night ? 0.9 : 0.25, roughness: 0.8 });
-  const main = new THREE.Mesh(new THREE.BoxGeometry(depth, h, len), shell);
-  main.position.set(-depth / 2, h / 2, 0); main.castShadow = true; main.receiveShadow = true; g.add(main);
-  const upper = new THREE.Mesh(new THREE.BoxGeometry(depth * 0.9, 3, len), glass);
-  upper.position.set(-depth * 0.45 + 0.3, h + 1.5, 0); g.add(upper);
-  const roof = new THREE.Mesh(new THREE.BoxGeometry(depth + 4, 0.4, len + 4), shell);
-  roof.position.set(-depth / 2 + 1, h + 3.2, 0); roof.castShadow = true; g.add(roof);
-  for (let k = 0; k < 16; k++) {
-    const d = new THREE.Mesh(new THREE.PlaneGeometry(14, 5.5), door);
-    d.position.set(0.02, 2.75, -len / 2 + 10 + k * 18.5); d.rotation.y = Math.PI / 2; g.add(d);
-  }
-  // the building sits beyond the pit lane on the right-hand side of the straight
-  place(g, track, (pit.entry + pit.exit) / 2 + 10, -(hw + 16.5), -0.05, 0);
-  root.add(g);
+// a pit garage seen from the lane: bright ceiling strips, tool walls, dark floor
+let doorTex = null;
+function garageDoor() {
+  if (doorTex) return doorTex;
+  const c = document.createElement('canvas'); c.width = 512; c.height = 256; const g = c.getContext('2d');
+  const sky = g.createLinearGradient(0, 0, 0, 256); sky.addColorStop(0, '#8d9298'); sky.addColorStop(0.18, '#4a4f56'); sky.addColorStop(0.8, '#23272d'); sky.addColorStop(1, '#3a3d42'); g.fillStyle = sky; g.fillRect(0, 0, 512, 256);
+  g.fillStyle = '#f4f1e6'; for (let k = 0; k < 5; k++) g.fillRect(36 + k * 94, 14, 62, 7); // ceiling lights
+  g.fillStyle = '#343a42'; g.fillRect(0, 62, 90, 160); g.fillRect(422, 62, 90, 160); // side walls
+  g.fillStyle = '#b32a22'; g.fillRect(104, 128, 74, 82); g.fillStyle = '#5b636d'; for (let k = 0; k < 6; k++) g.fillRect(108, 134 + k * 12, 66, 8); // tool chest
+  g.fillStyle = '#15181c'; for (const x of [336, 366, 396]) for (let k = 0; k < 4; k++) { g.beginPath(); g.ellipse(x, 204 - k * 17, 15, 9, 0, 0, 7); g.fill(); } // tyre stacks
+  g.fillStyle = '#1b6fa8'; g.fillRect(196, 78, 124, 36); g.fillStyle = '#0d1116'; g.fillRect(202, 84, 112, 24); // screens
+  g.fillStyle = '#6d747c'; g.fillRect(0, 0, 512, 9); g.fillRect(0, 0, 9, 256); g.fillRect(503, 0, 9, 256);
+  doorTex = new THREE.CanvasTexture(c); doorTex.colorSpace = THREE.SRGBColorSpace; doorTex.anisotropy = 4; return doorTex;
 }
 
-function buildBarriers(root, track, theme, hi) {
+function buildPitBuilding(root, track, night, renderer) {
+  const hw = track.halfW;
+  const depth = 16, h = 9, unit = PIT.unit;
+  const shell = stoneMaterial(new THREE.MeshStandardMaterial({ color: 0xcfd2d6, roughness: 0.6, metalness: 0.1 }), renderer, { strength: 0.45 });
+  const glass = new THREE.MeshPhysicalMaterial({ color: 0x0f1a24, roughness: 0.05, metalness: 0.3, envMapIntensity: 1.5 });
+  const door = new THREE.MeshStandardMaterial({ map: garageDoor(), emissive: 0xffe9cc, emissiveIntensity: night ? 0.75 : 0.06, roughness: 0.8 }); door.emissiveMap = door.map;
+  // one garage after another along the pit lane, so the building follows the track
+  // instead of cutting across a bend. Neighbours overlap a little on the outside.
+  for (const m of pitUnits(track)) {
+    const g = new THREE.Group(), len = unit + m.extra;
+    const main = new THREE.Mesh(new THREE.BoxGeometry(depth, h, len), shell); main.position.set(-depth / 2, h / 2, 0); main.castShadow = true; main.receiveShadow = true; g.add(main);
+    const upper = new THREE.Mesh(new THREE.BoxGeometry(depth * 0.9, 3, len), glass); upper.position.set(-depth * 0.45 + 0.3, h + 1.5, 0); g.add(upper);
+    const roof = new THREE.Mesh(new THREE.BoxGeometry(depth + 4, 0.4, len + 0.1), shell); roof.position.set(-depth / 2 + 1, h + 3.2, 0); roof.castShadow = true; g.add(roof);
+    const d = new THREE.Mesh(new THREE.PlaneGeometry(14, 5.5), door); d.position.set(0.02, 2.75, 0); d.rotation.y = Math.PI / 2; g.add(d);
+    place(g, track, m.s, -(hw + 16.5), -0.05, 0); root.add(g);
+  }
+}
+
+function buildBarriers(root, track, theme, hi, renderer) {
   const N = track.N, hw = track.halfW;
   const conc = T.concrete();
   // galvanised steel: dull and weathered, it should not mirror the low sun
-  const armco = new THREE.MeshStandardMaterial({ color: 0xb4b9bf, metalness: 0.6, roughness: 0.55 });
-  const wallMat = new THREE.MeshStandardMaterial({ map: conc.map, normalMap: conc.normalMap, color: theme === 'city' ? 0xe3e3e0 : 0xcfd2d4, roughness: 0.9 });
+  const armco = stoneMaterial(new THREE.MeshStandardMaterial({ color: 0xb4b9bf, metalness: 0.5, roughness: 0.6 }), renderer, { cracks: false, strength: 0.6 });
+  const wallMat = stoneMaterial(new THREE.MeshStandardMaterial({ map: conc.map, normalMap: conc.normalMap, color: theme === 'city' ? 0xc4c4c0 : 0xb8bbbd, roughness: 0.9 }), renderer);
   const fenceTex = T.fenceTexture();
   fenceTex.repeat.set(1, 1);
   const fenceMat = new THREE.MeshStandardMaterial({ map: fenceTex, alphaTest: 0.4, transparent: false, side: THREE.DoubleSide, metalness: 0.6, roughness: 0.5 });
@@ -373,7 +388,7 @@ function buildBarriers(root, track, theme, hi) {
       // tyre walls ahead of the armco in gravel traps
       const tyreGeo = new THREE.CylinderGeometry(0.33, 0.33, 0.26, 12);
       const tyreMat = new THREE.MeshStandardMaterial({ color: 0x18191b, roughness: 0.9 });
-      const bandMat = new THREE.MeshStandardMaterial({ color: 0xf2f2f0, roughness: 0.6 });
+      const bandMat = stoneMaterial(new THREE.MeshStandardMaterial({ color: 0xb4b7b8, roughness: 0.6 }), renderer);
       const cnt = N * 3;
       const tyres = new THREE.InstancedMesh(tyreGeo, tyreMat, cnt);
       let t = 0;
@@ -435,27 +450,45 @@ function buildGantry(root, track) {
   return lights;
 }
 
+// A row of spectators, seated and standing, on a transparent strip (23 m long, 1.15 m high).
+let fansTex = null;
+function fansTexture() {
+  if (fansTex) return fansTex;
+  const c = document.createElement('canvas'); c.width = 2048; c.height = 104; const g = c.getContext('2d'); let s = 77; const r = () => (s = (s * 16807) % 2147483647) / 2147483647;
+  const shirt = ['#c8321f', '#e8e6df', '#1d4f91', '#23262b', '#e2a21b', '#2f7d4a', '#7c8790', '#5c2d6b', '#d96a1d', '#a9c4dd', '#f0f0ee', '#3a3f46'], skin = ['#e3b48f', '#c98f66', '#8a5a3c', '#f0cba9', '#5d3b28'], hair = ['#2a1d14', '#4d3420', '#8c6a3d', '#1a1a1c', '#b59a6a', '#9b9b9b'];
+  for (let x = 20; x < 2036; x += 34 + r() * 16) {
+    if (r() < 0.10) continue; // an empty seat
+    const up = r() < 0.16 ? 14 : 0, y = 46 - up - r() * 6, w = 25 + r() * 7, col = shirt[Math.floor(r() * shirt.length)];
+    g.fillStyle = col; g.beginPath(); g.roundRect(x - w / 2, y + 9, w, 104, 9); g.fill(); g.fillStyle = 'rgba(0,0,0,0.22)'; g.fillRect(x - w / 2, y + 46, w, 60);
+    if (r() < 0.14) { g.strokeStyle = col; g.lineWidth = 7; g.lineCap = 'round'; g.beginPath(); g.moveTo(x - w / 2 + 4, y + 16); g.lineTo(x - w / 2 - 6, y - 14); g.moveTo(x + w / 2 - 4, y + 16); g.lineTo(x + w / 2 + 6, y - 14); g.stroke(); }
+    g.fillStyle = skin[Math.floor(r() * skin.length)]; g.beginPath(); g.ellipse(x, y, 8, 10, 0, 0, 7); g.fill(); g.fillRect(x - 3.5, y + 6, 7, 7);
+    g.fillStyle = r() < 0.3 ? shirt[Math.floor(r() * shirt.length)] : hair[Math.floor(r() * hair.length)]; g.beginPath(); g.ellipse(x, y - 4, 8.8, 7.5, 0, Math.PI, 0); g.fill();
+    if (r() < 0.25) { g.fillStyle = '#17181a'; g.fillRect(x - 7, y - 2, 14, 3); }
+  }
+  fansTex = new THREE.CanvasTexture(c); fansTex.colorSpace = THREE.SRGBColorSpace; fansTex.wrapS = THREE.RepeatWrapping; fansTex.anisotropy = 8; return fansTex;
+}
+
 function buildGrandstands(root, track) {
-  const crowd = T.crowdTexture();
-  const seat = new THREE.MeshStandardMaterial({ map: crowd, roughness: 0.9 });
+  const seat = new THREE.MeshStandardMaterial({ color: 0x39434f, roughness: 0.85 });
+  const fans = new THREE.MeshStandardMaterial({ map: fansTexture(), alphaTest: 0.5, side: THREE.DoubleSide, roughness: 0.95 });
   const struct = new THREE.MeshStandardMaterial({ color: 0x9aa3ad, metalness: 0.4, roughness: 0.6 });
   const roofMat = new THREE.MeshStandardMaterial({ color: 0xd3d5d8, roughness: 0.5, metalness: 0.2 });
-  for (const s of [-130, -45, 40, 125]) {
-    const i = track.wrap(Math.round(track.wrapS(s) / track.ds));
-    const lat = track.barL[i] + 5;
+  for (const { s, lat, len, k } of standUnits(track)) {
     const g = new THREE.Group();
-    const len = 70, rows = 10;
+    const rows = 10;
     for (let r = 0; r < rows; r++) {
       const step = new THREE.Mesh(new THREE.BoxGeometry(1.4, 0.7, len), seat);
       step.position.set(r * 1.2 + 0.7, 0.35 + r * 0.7, 0);
       step.castShadow = true; step.receiveShadow = true;
       g.add(step);
+      const row = new THREE.PlaneGeometry(len, 1.15), uv = row.attributes.uv; for (let q = 0; q < uv.count; q++) uv.setX(q, uv.getX(q) * len / 23 + r * 0.37 + k * 0.29);
+      const people = new THREE.Mesh(row, fans); people.position.set(r * 1.2 + 0.75, 0.7 + r * 0.7 + 0.53, 0); people.rotation.y = -Math.PI / 2; people.receiveShadow = true; g.add(people);
     }
     const back = new THREE.Mesh(new THREE.BoxGeometry(0.4, rows * 0.7 + 4, len), struct);
     back.position.set(rows * 1.2 + 1, (rows * 0.7 + 4) / 2, 0); back.castShadow = true; g.add(back);
-    const roof = new THREE.Mesh(new THREE.BoxGeometry(rows * 1.2 + 4, 0.25, len + 2), roofMat);
+    const roof = new THREE.Mesh(new THREE.BoxGeometry(rows * 1.2 + 4, 0.25, len), roofMat);
     roof.position.set(rows * 1.2 / 2, rows * 0.7 + 4, 0); roof.rotation.z = -0.08; roof.castShadow = true; g.add(roof);
-    for (const z of [-len / 2, 0, len / 2]) { const c = new THREE.Mesh(new THREE.BoxGeometry(0.3, rows * 0.7 + 4, 0.3), struct); c.position.set(0.2, (rows * 0.7 + 4) / 2, z); g.add(c); }
+    for (const z of [-len / 2]) { const c = new THREE.Mesh(new THREE.BoxGeometry(0.3, rows * 0.7 + 4, 0.3), struct); c.position.set(0.2, (rows * 0.7 + 4) / 2, z); g.add(c); }
     place(g, track, s, lat, 0, 0);
     root.add(g);
   }
@@ -500,104 +533,13 @@ function buildBoards(root, track) {
   }
 }
 
-function buildTrees(root, track, heightFn, forest, quality) {
-  const count = quality === 'ultra' ? (forest ? 4200 : 1600) : quality === 'high' ? (forest ? 2800 : 1100) : (forest ? 1300 : 500);
-  const b = track.bounds;
-  const trunkGeo = new THREE.CylinderGeometry(0.16, 0.26, 1, 6); trunkGeo.translate(0, 0.5, 0);
-  const crownGeo = forest ? new THREE.ConeGeometry(1, 1, 9, 3) : new THREE.IcosahedronGeometry(1, 1);
-  if (forest) crownGeo.translate(0, 0.5, 0);
-  // break up the crown silhouette
-  const cp = crownGeo.getAttribute('position');
-  for (let i = 0; i < cp.count; i++) { const k = 1 + Math.sin(i * 12.9898) * 0.12; cp.setXYZ(i, cp.getX(i) * k, cp.getY(i), cp.getZ(i) * k); }
-  crownGeo.computeVertexNormals();
-  const trunkMat = new THREE.MeshStandardMaterial({ color: 0x4a3626, roughness: 0.95 });
-  const crownMat = new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.9, flatShading: false });
-  const trunks = new THREE.InstancedMesh(trunkGeo, trunkMat, count);
-  const crowns = new THREE.InstancedMesh(crownGeo, crownMat, count);
-  const M = new THREE.Matrix4(), Q = new THREE.Quaternion(), S = new THREE.Vector3(), P = new THREE.Vector3(), C = new THREE.Color();
-  let n = 0, tries = 0;
-  let seed = 1234;
-  const rnd = () => ((seed = (seed * 16807) % 2147483647) / 2147483647);
-  const span = b.size + 900;
-  while (n < count && tries < count * 8) {
-    tries++;
-    const x = b.cx + (rnd() - 0.5) * span, z = b.cz + (rnd() - 0.5) * span;
-    const g = track.globalNearest(x, z, 2);
-    const minD = track.halfW + Math.max(track.barL[g.i] || 20, track.barR[g.i] || 20) + 6;
-    if (g.d < minD) continue;
-    if (g.d < minD + 40 && rnd() < 0.3) continue;
-    const y = heightFn(x, z);
-    if (y < 0.3 && x < b.minX) continue; // beach / sea
-    const h = forest ? 9 + rnd() * 12 : 5 + rnd() * 6;
-    const r = forest ? h * (0.2 + rnd() * 0.07) : 2 + rnd() * 1.6;
-    Q.setFromAxisAngle(new THREE.Vector3(0, 1, 0), rnd() * 6.28);
-    P.set(x, y - 0.2, z); S.set(1, forest ? h * 0.35 : h * 0.45, 1);
-    M.compose(P, Q, S); trunks.setMatrixAt(n, M);
-    if (forest) { P.set(x, y + h * 0.2, z); S.set(r, h * 0.85, r); }
-    else { P.set(x, y + h * 0.45 + r * 0.5, z); S.set(r, r * 0.85, r); }
-    M.compose(P, Q, S); crowns.setMatrixAt(n, M);
-    C.setHSL(forest ? 0.3 + rnd() * 0.05 : 0.25 + rnd() * 0.07, forest ? 0.35 + rnd() * 0.2 : 0.38 + rnd() * 0.2, forest ? 0.12 + rnd() * 0.06 : 0.13 + rnd() * 0.07);
-    crowns.setColorAt(n, C);
-    n++;
-  }
-  trunks.count = crowns.count = n;
-  trunks.castShadow = crowns.castShadow = quality !== 'low';
-  crowns.receiveShadow = true;
-  root.add(trunks, crowns);
-}
-
-function buildCity(root, track, heightFn, hi, night) {
-  const b = track.bounds;
-  const geo = new THREE.BoxGeometry(1, 1, 1); geo.translate(0, 0.5, 0);
-  const mats = [0, 1, 2].map((k) => {
-    const w = T.windows(k + 3);
-    return new THREE.MeshStandardMaterial({ map: w, emissiveMap: w, emissive: 0xffffff, emissiveIntensity: night ? 1.3 : 0.15, roughness: 0.6, metalness: 0.2 });
-  });
-  const count = hi ? 420 : 220;
-  const meshes = mats.map((m) => new THREE.InstancedMesh(geo, m, count));
-  const counts = [0, 0, 0];
-  const M = new THREE.Matrix4(), Q = new THREE.Quaternion(), S = new THREE.Vector3(), P = new THREE.Vector3();
-  let seed = 99;
-  const rnd = () => ((seed = (seed * 16807) % 2147483647) / 2147483647);
-  for (let gx = b.minX - 500; gx < b.maxX + 500; gx += 46) {
-    for (let gz = b.minZ - 400; gz < b.maxZ + 500; gz += 46) {
-      if (gz < b.minZ - 110) continue; // waterfront
-      const x = gx + (rnd() - 0.5) * 12, z = gz + (rnd() - 0.5) * 12;
-      const g = track.globalNearest(x, z, 2);
-      const minD = track.halfW + Math.max(track.barL[g.i], track.barR[g.i]) + 22;
-      if (g.d < minD) continue;
-      const k = Math.floor(rnd() * 3);
-      if (counts[k] >= count) continue;
-      const far = Math.min(1, g.d / 300);
-      const h = 10 + rnd() * (20 + far * 70);
-      const wd = 18 + rnd() * 16, dp = 18 + rnd() * 16;
-      Q.setFromAxisAngle(new THREE.Vector3(0, 1, 0), 0);
-      P.set(x, heightFn(x, z) - 0.5, z); S.set(wd, h, dp);
-      M.compose(P, Q, S);
-      meshes[k].setMatrixAt(counts[k]++, M);
-    }
-  }
-  meshes.forEach((m, k) => { m.count = counts[k]; m.castShadow = true; m.receiveShadow = true; root.add(m); });
-  // cranes on the waterfront
-  const crane = new THREE.MeshStandardMaterial({ color: 0xd94a2a, metalness: 0.5, roughness: 0.5 });
-  for (let x = b.minX; x < b.maxX; x += 160) {
-    const g = new THREE.Group();
-    for (const dx of [-5, 5]) for (const dz of [-4, 4]) { const l = new THREE.Mesh(new THREE.BoxGeometry(0.8, 30, 0.8), crane); l.position.set(dx, 15, dz); g.add(l); }
-    const boom = new THREE.Mesh(new THREE.BoxGeometry(2, 2, 60), crane); boom.position.set(0, 31, -14); g.add(boom);
-    g.position.set(x, -0.5, b.minZ - 125);
-    root.add(g);
-  }
-}
-
 function buildLamps(root, track, night) {
   const lamps = [];
   const pole = new THREE.MeshStandardMaterial({ color: 0x3a3f46, metalness: 0.7, roughness: 0.4 });
   const head = new THREE.MeshStandardMaterial({ color: 0xffffff, emissive: 0xffe2b0, emissiveIntensity: night ? 6 : 0.3 });
-  const pool = new THREE.MeshBasicMaterial({ map: T.radial('rgba(255,214,150,0.55)', 'rgba(255,214,150,0)', 128), transparent: true, blending: THREE.AdditiveBlending, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -6 });
   const poleGeo = new THREE.CylinderGeometry(0.1, 0.14, 9, 8); poleGeo.translate(0, 4.5, 0);
   const armGeo = new THREE.BoxGeometry(2.6, 0.12, 0.12);
   const headGeo = new THREE.BoxGeometry(0.9, 0.12, 0.4);
-  const poolGeo = new THREE.PlaneGeometry(16, 16); poolGeo.rotateX(-Math.PI / 2);
   const L = track.length;
   let k = 0;
   for (let s = 0; s < L; s += 42) {
@@ -612,32 +554,7 @@ function buildLamps(root, track, night) {
     place(g, track, s, lat, 0, 0);
     root.add(g);
     const lp = track.pointAt(s, lat - side * 3.5);
-    if (night) {
-      const p = new THREE.Mesh(poolGeo, pool); p.position.set(lp.x, lp.y + 0.03, lp.z); p.renderOrder = 2; root.add(p);
-    }
     lamps.push(new THREE.Vector3(lp.x, lp.y + 8.5, lp.z));
   }
   return lamps;
-}
-
-function buildRidges(root, track, forest) {
-  const b = track.bounds;
-  const mat = new THREE.MeshStandardMaterial({ color: forest ? 0x2f4434 : 0x5a6a5c, roughness: 1, flatShading: true });
-  const R = b.size / 2 + 1300;
-  const seg = 96;
-  const pos = [];
-  for (let k = 0; k < seg; k++) {
-    const a0 = (k / seg) * Math.PI * 2, a1 = ((k + 1) / seg) * Math.PI * 2;
-    const h0 = 60 + Math.sin(a0 * 5) * 40 + Math.sin(a0 * 13 + 1) * 25 + (forest ? 80 : 0);
-    const h1 = 60 + Math.sin(a1 * 5) * 40 + Math.sin(a1 * 13 + 1) * 25 + (forest ? 80 : 0);
-    const p0 = [b.cx + Math.cos(a0) * R, -20, b.cz + Math.sin(a0) * R], p1 = [b.cx + Math.cos(a1) * R, -20, b.cz + Math.sin(a1) * R];
-    const q0 = [b.cx + Math.cos(a0) * (R + 300), h0, b.cz + Math.sin(a0) * (R + 300)], q1 = [b.cx + Math.cos(a1) * (R + 300), h1, b.cz + Math.sin(a1) * (R + 300)];
-    pos.push(...p0, ...q0, ...p1, ...p1, ...q0, ...q1);
-  }
-  const g = new THREE.BufferGeometry();
-  g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
-  g.computeVertexNormals();
-  const m = new THREE.Mesh(g, mat);
-  m.material.side = THREE.DoubleSide;
-  root.add(m);
 }

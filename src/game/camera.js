@@ -53,6 +53,10 @@ export class CameraRig {
       this.pos.x = damp(this.pos.x, want.x, 18, dt); this.pos.z = damp(this.pos.z, want.z, 18, dt); this.pos.y = damp(this.pos.y, want.y, 6, dt);
       const ground = (opts.groundAt ? opts.groundAt(this.pos.x, this.pos.z) : pose.y) + 0.6;
       if (this.pos.y < ground) this.pos.y = ground;
+      // a car stuck against a barrier: stay on the circuit's side of it, looking down,
+      // instead of ending up inside a grandstand
+      const t = this.track, q = t.project(this.pos.x, this.pos.z, v.q.i ?? -1, this.q ??= {}), lim = (q.lat > 0 ? t.barL : t.barR)[q.i] - 0.4, over = Math.abs(q.lat) - lim;
+      if (over > 0) { const k = Math.sign(q.lat) * over; this.pos.x -= t.nx[q.i] * k; this.pos.z -= t.nz[q.i] * k; this.pos.y = Math.max(this.pos.y, pose.y + h + Math.min(1.6, over * 0.5)); }
       this.look.set(pose.x + Math.sin(this.yaw) * 4, pose.y + 0.9, pose.z + Math.cos(this.yaw) * 4);
       cam.position.copy(this.pos);
       cam.position.y += shake(1); cam.position.x += shake(2) * 0.5;
@@ -60,10 +64,12 @@ export class CameraRig {
       cam.fov = damp(cam.fov, baseFov + Math.min(14, speed * 0.11), 3, dt);
     } else if (this.mode === 'bonnet' || this.mode === 'cockpit') {
       const ck = this.mode === 'cockpit';
-      const local = ck ? new THREE.Vector3(0.36, 1.02 * (v.car.dims.height / 1.2), -0.25) : new THREE.Vector3(0, v.car.dims.height * 0.82, model.bounds.zF - 1.2);
+      const local = ck && model.eye ? model.eye.clone() : ck ? new THREE.Vector3(0.36, 1.02 * (v.car.dims.height / 1.2), -0.25) : new THREE.Vector3(0, v.car.dims.height * 0.82, model.bounds.zF - 1.2);
       // head moves against the G forces
       if (ck) { local.x += -v.gLat * 0.035; local.z += -v.gLong * 0.03; local.y += -Math.abs(v.gLong) * 0.01; }
-      model.body.updateMatrixWorld();
+      // parents too: the car has already moved this frame, and a camera fixed to last
+      // frame's position would trail further behind the driver the faster the car goes
+      model.body.updateWorldMatrix(true, true);
       const world = local.clone().applyMatrix4(model.body.children[0].matrixWorld);
       cam.position.copy(world);
       const ahead = new THREE.Vector3(local.x * 0.2, local.y - (ck ? 0.25 : 0.4), local.z + 30 * (back ? -1 : 1)).applyMatrix4(model.body.children[0].matrixWorld);

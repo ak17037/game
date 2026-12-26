@@ -27,15 +27,16 @@ function defaults() {
   return {
     version: 2,
     profile: { name: 'Driver', code: 'YOU', number: 17, created: Date.now(), races: 0, wins: 0, podiums: 0, poles: 0, fastestLaps: 0, distance: 0, penalties: 0, records: {}, history: [] },
-    garage: { carId: 'apex', colors },
+    garage: { carId: 'nightfall', colors },
     setups,
     event: { mode: 'grandprix', trackId: 'suncoast', laps: 5, opponents: 7, difficulty: 'club', aiPace: 0, catchup: 'light', weather: 'dry', time: 'golden', startPos: 'back', rules: { damage: true, tyreWear: true, fuel: true, penalties: true, flags: true, drs: true, ghost: true } },
     championship: null,
     settings: {
       quality: 'auto', gpu: 'auto', ao: true, gfxRev: 2, dynamicRes: true, resolution: 1, shadows: true, bloom: true, motionBlur: false, particles: true,
+      reflections: true, mirrors: true, rays: true, haze: true, objectBlur: true, dof: true,
       camera: 'chase', fov: 62, shake: 0.6, units: 'kmh',
       physics: 'simple', handling: 'sport', abs: true, tc: true, stability: true, steeringAid: true, autoGears: true, racingLine: 'braking', autoDrs: false,
-      volume: 0.8, engineVolume: 0.9, sfxVolume: 0.8, showFps: false, sensitivity: 1, deadzone: 0.08, steerCurve: 1.5, rumble: true, bindings: {},
+      volume: 0.8, engineVolume: 0.9, sfxVolume: 0.8, showFps: false, showStats: false, sceneryDensity: 'normal', sceneryDistance: 'normal', sensitivity: 1, deadzone: 0.08, steerCurve: 1.5, rumble: true, bindings: {},
     },
     lastResult: null,
     ghosts: {},
@@ -77,6 +78,8 @@ function sanitize(d) {
   if (!(st.gfxRev >= 2)) { st.quality = 'auto'; st.gfxRev = 2; }
   if (!['auto', 'low', 'medium', 'high', 'ultra'].includes(st.quality)) st.quality = 'auto';
   if (!['auto', 'integrated', 'dedicated'].includes(st.gpu)) st.gpu = 'auto';
+  if (!['low', 'normal', 'high'].includes(st.sceneryDensity)) st.sceneryDensity = 'normal';
+  if (!['near', 'normal', 'far'].includes(st.sceneryDistance)) st.sceneryDistance = 'normal';
   if (!['simulation', 'sport', 'arcade'].includes(st.handling)) st.handling = 'sport';
   if (!['simple', 'real'].includes(st.physics)) st.physics = 'simple';
   const ch = d.championship;

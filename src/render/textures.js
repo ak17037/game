@@ -223,20 +223,6 @@ export function adBoard(i) {
   return t;
 }
 
-export function windows(seed = 3) {
-  const key = 'windows' + seed;
-  if (cache.has(key)) return cache.get(key);
-  const c = canvas(256, 512), ctx = c.getContext('2d'), r = rng(seed);
-  ctx.fillStyle = '#0d1116'; ctx.fillRect(0, 0, 256, 512);
-  for (let y = 8; y < 512; y += 20) for (let x = 8; x < 256; x += 16) {
-    const lit = r();
-    ctx.fillStyle = lit > 0.62 ? `hsl(${35 + r() * 20},${60 + r() * 30}%,${55 + r() * 25}%)` : lit > 0.5 ? '#2d3b4f' : '#161c24';
-    ctx.fillRect(x, y, 10, 12);
-  }
-  const t = toTexture(c);
-  cache.set(key, t);
-  return t;
-}
 
 export function boardNumber(text) {
   const c = canvas(128, 160), ctx = c.getContext('2d');
@@ -245,21 +231,6 @@ export function boardNumber(text) {
   ctx.fillStyle = '#111'; ctx.font = '900 64px Bahnschrift, Arial, sans-serif'; ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
   ctx.fillText(text, 64, 84, 110);
   return toTexture(c);
-}
-
-export function crowdTexture() {
-  if (cache.has('crowd')) return cache.get('crowd');
-  const c = canvas(512, 128), ctx = c.getContext('2d'), r = rng(5);
-  ctx.fillStyle = '#1b1f26'; ctx.fillRect(0, 0, 512, 128);
-  for (let y = 0; y < 128; y += 9) for (let x = 0; x < 512; x += 6) {
-    ctx.fillStyle = `hsl(${Math.floor(r() * 360)},${30 + r() * 50}%,${35 + r() * 40}%)`;
-    ctx.fillRect(x + r() * 2, y + r() * 2, 4, 5);
-    ctx.fillStyle = `hsl(25,${30 + r() * 30}%,${55 + r() * 25}%)`;
-    ctx.fillRect(x + 1 + r() * 2, y - 2 + r(), 2.5, 2.5);
-  }
-  const t = toTexture(c);
-  cache.set('crowd', t);
-  return t;
 }
 
 export function waterNormal() {

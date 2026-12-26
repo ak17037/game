@@ -5,6 +5,7 @@ import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 import { DRACOLoader } from 'three/addons/loaders/DRACOLoader.js';
 import { mergeByMaterial } from './merge.js';
 import { livery, carbon, radial, numberPlate } from './textures.js';
+import { SUPERCAR_ID, loadSupercar, supercarReady, buildSupercar } from './supercar.js';
 
 // detail levels: parts hidden on distant cars, and the panels that still cast shadows
 const FINE_PARTS = new Set(['interior', 'suit', 'glove', 'grille', 'chrome', 'caliper']);
@@ -272,6 +273,7 @@ function buildProcedural(car, colors, number, opts = {}) {
     box(0.03, 0.03, 0.12, mats.dark, s * (mirrorSec.w * W / 2 + 0.02), mirrorSec.belt + 0.05, mirrorSec.z, shell);
     box(0.16, 0.07, 0.1, mats.paint, s * (mirrorSec.w * W / 2 + 0.11), mirrorSec.belt + 0.09, mirrorSec.z - 0.02, shell);
   }
+  const mirrorSpots = opts.mirrors ? liveMirrors(shell, opts.mirrors, [mirrorSec.w * W / 2 + 0.11, mirrorSec.belt + 0.09, mirrorSec.z - 0.09, 0.074, 0.032], mats.dark) : null;
   // headlights + taillights
   const headSec = sec(car.style === 'proto' ? 0.94 : 0.92);
   const lights = { head: [], tail: [], rain: null };
@@ -375,7 +377,7 @@ function buildProcedural(car, colors, number, opts = {}) {
 
   const api = {
     root, body, wheels, mats, lights, exhaust, wing, flap, headlight, bounds: { zF: B.zF, zR: B.zR },
-    flame: 0, wingAngle,
+    flame: 0, wingAngle, mirrorSpots,
     update(v, state = {}) {
       // body motion
       body.rotation.x = v.susp.pitch;
@@ -385,7 +387,7 @@ function buildProcedural(car, colors, number, opts = {}) {
         const w = v.wheels[i], wl = wheels[i];
         wl.pivot.rotation.y = w.steer;
         wl.pivot.position.y = R + (w.zRel || 0); // each wheel follows its own suspension travel
-        wl.spin.rotation.x = w.rot;
+        wl.spin.rotation.x = wl.angle = w.rot; wl.omega = w.omega || 0;
         const spinRate = Math.abs(w.omega);
         const blur = Math.min(1, Math.max(0, (spinRate - 25) / 40));
         wl.blur.material.opacity = blur * 0.85;
@@ -447,7 +449,10 @@ export function loadCarModels(ids) {
     loader.setDRACOLoader(draco);
   }
   const jobs = [...new Set(ids)].filter((id) => !cache.has(id)).map((id) => {
-    const p = loader.loadAsync(`${base}cars/${id}.glb`).then((g) => {
+    // the hypercar has its own detailed model; the simple one below is its fallback
+    const special = id === SUPERCAR_ID ? loadSupercar(loader, base) : Promise.resolve(false);
+    const p = special.then((ok) => (ok ? null : loader.loadAsync(`${base}cars/${id}.glb`))).then((g) => {
+      if (!g) { cache.set(id, { body: true }); return true; }
       const parts = {};
       g.scene.traverse((o) => { if (o.isMesh) o.geometry.userData.shared = true; });
       for (const c of g.scene.children) parts[c.name] = c;
@@ -464,8 +469,23 @@ export const hasCarModel = (id) => { const p = cache.get(id); return !!(p && !p.
 
 export function buildCar(car, colors, number, opts = {}) {
   const parts = cache.get(car.id);
+  if (car.id === SUPERCAR_ID && supercarReady()) return buildSupercar(car, colors, number, opts);
   if (parts && !parts.then && parts.body) return buildFromModel(car, parts, colors, number, opts);
   return buildProcedural(car, colors, number, opts);
+}
+
+// Door mirrors with live pictures: a dark frame and an oval glass at the back of the
+// mirror housing. at: [x, y, z of the rear face, half width, half height] of the left one.
+function liveMirrors(shell, mirrors, [x, y, z, rx, ry], frame) {
+  const spots = [];
+  [1, -1].forEach((side, k) => {
+    const rim = new THREE.Mesh(new THREE.CylinderGeometry(1, 0.96, 0.05, 28).rotateX(-Math.PI / 2), frame); rim.scale.set(rx, ry, 1); rim.position.set(side * x, y, z + 0.024); shell.add(rim);
+    const geo = new THREE.CircleGeometry(1, 28).rotateY(Math.PI), P = geo.attributes.position, U = geo.attributes.uv, t = mirrors.targets[k], tall = ry / rx * t.width / t.height;
+    for (let i = 0; i < P.count; i++) U.setXY(i, 0.5 + P.getX(i) * 0.5, 0.5 + P.getY(i) * 0.5 * tall); // +x of the car is on the left seen from behind
+    const glass = new THREE.Mesh(geo, mirrors.materials[k]); glass.scale.set(rx * 0.88, ry * 0.86, 1); glass.position.set(side * x, y, z - 0.004); glass.name = 'mirror-view'; shell.add(glass);
+    spots.push(new THREE.Vector3(side * x, y, z - 0.03));
+  });
+  return spots;
 }
 
 function meshesOf(node) {
@@ -496,7 +516,8 @@ function buildFromModel(car, parts, colors, number, opts) {
     glass: new THREE.MeshPhysicalMaterial({ color: 0x0b1118, metalness: 0.1, roughness: 0.02, clearcoat: 1, envMapIntensity: 2.0, transparent: true, opacity: 0.55, depthWrite: false }),
     dark: new THREE.MeshStandardMaterial({ color: 0x0c0d0f, roughness: 0.8, metalness: 0.1 }),
     black: new THREE.MeshStandardMaterial({ color: 0x17191c, roughness: 0.5, metalness: 0.2 }),
-    interior: new THREE.MeshStandardMaterial({ color: 0x141518, roughness: 0.9, side: THREE.DoubleSide }),
+    // one-sided: the cabin lining faces outwards, seen from the driver's seat it must not hide the windscreen
+    interior: new THREE.MeshStandardMaterial({ color: 0x141518, roughness: 0.9 }),
     grille: new THREE.MeshStandardMaterial({ color: 0x0b0c0e, roughness: 0.55, metalness: 0.5 }),
     carbon: new THREE.MeshPhysicalMaterial({ color: 0x141619, roughness: 0.5, metalness: 0.15, clearcoat: 0.45, clearcoatRoughness: 0.2, envMapIntensity: 0.55 }),
     tyre: new THREE.MeshStandardMaterial({ color: 0x18191a, roughness: 0.9, metalness: 0 }),
@@ -573,6 +594,20 @@ function buildFromModel(car, parts, colors, number, opts) {
   if (parts.lights_head) lights.head.push(dress(parts.lights_head, shell, { shadow: false }));
   if (parts.lights_tail) lights.tail.push(dress(parts.lights_tail, shell, { shadow: false }));
   if (parts.number) dress(parts.number, shell, { shadow: false });
+  // single-seaters: the driver sits in the middle, so the cockpit camera does too
+  let eye = null;
+  if (formula) { const b = new THREE.Box3(); parts.body.updateWorldMatrix(true, true); for (const m of meshesOf(parts.body)) if (/^helmet/.test(m.material.name || '')) b.expandByObject(m); if (!b.isEmpty()) eye = b.getCenter(new THREE.Vector3()).add(new THREE.Vector3(0, 0.06, (b.max.z - b.min.z) / 2 + 0.10)); }
+  let mirrorSpots = null;
+  if (opts.mirrors) {
+    // the mirror housings are the only thing standing out beyond the body's width
+    let at = formula ? [0.46, 0.67, car.wheelbase * (1 - car.frontWeight) - 1.15, 0.08, 0.035, 0.05] : null;
+    if (!at) {
+      let n = 0, y = 0, z = 0; const v = new THREE.Vector3(), lim = car.dims.width / 2 + 0.07; parts.body.updateWorldMatrix(true, true);
+      for (const m of meshesOf(parts.body)) { const P = m.geometry.attributes.position; for (let i = 0; i < P.count; i++) { v.fromBufferAttribute(P, i).applyMatrix4(m.matrixWorld); if (v.x > lim && v.y > 0.5) { n++; y += v.y; z += v.z; } } }
+      if (n) at = [car.dims.width / 2 + 0.06, y / n, z / n, 0.1, 0.05, 0.07];
+    }
+    if (at) mirrorSpots = liveMirrors(shell, opts.mirrors, [at[0], at[1], at[2] - at[5] * 0.95, at[3] * 0.94, at[4] * 0.96], mats.black);
+  }
   const steerNode = parts.steer ? dress(parts.steer, shell) : null;
   const flap = parts.flap ? dress(parts.flap, shell) : null;
   const wingAngle = 0.05 + (opts.rearWing ?? 6) * 0.022;
@@ -640,7 +675,7 @@ function buildFromModel(car, parts, colors, number, opts) {
   const steerRatio = formula ? 4.2 : 6;
   const api = {
     root, body, wheels, mats, lights, exhaust, wing: flap, flap, headlight, bounds: { zF, zR },
-    flame: 0, wingAngle, steerNode, detailed: true,
+    flame: 0, wingAngle, steerNode, detailed: true, mirrorSpots, eye,
     update(v, state = {}) {
       body.rotation.x = v.susp.pitch;
       body.rotation.z = -v.susp.roll;
@@ -649,7 +684,7 @@ function buildFromModel(car, parts, colors, number, opts) {
         const w = v.wheels[i], wl = wheels[i];
         wl.pivot.rotation.y = w.steer;
         wl.pivot.position.y = R + (w.zRel || 0);
-        wl.spin.rotation.x = w.rot;
+        wl.spin.rotation.x = wl.angle = w.rot; wl.omega = w.omega || 0;
         const blur = Math.min(1, Math.max(0, (Math.abs(w.omega || 0) - 25) / 40));
         wl.blur.material.opacity = blur * 0.85;
         wl.spokes.visible = this.lod === 0 && blur < 0.95;

@@ -37,14 +37,23 @@ const showGpu = () => {
 gfx.append(field('Graphics card', segmented([{ value: 'auto', label: 'Auto-detect' }, { value: 'integrated', label: 'Intel / integrated' }, { value: 'dedicated', label: 'NVIDIA RTX / dedicated' }], S.gpu || 'auto', (v) => { S.gpu = v; showGpu(); commit(); })));
 gfx.append(gpuHint);
 gfx.append(field('Quality preset', segmented([{ value: 'auto', label: 'Auto' }, { value: 'low', label: 'Low' }, { value: 'medium', label: 'Medium' }, { value: 'high', label: 'High' }, { value: 'ultra', label: 'Ultra' }], S.quality, (v) => { S.quality = v; showGpu(); commit(); })));
-gfx.append(h('<div class="hint" style="margin:-8px 0 16px">Auto: follows the graphics card above (Intel → Medium, RTX → Ultra). Low: no shadows. Medium: 1K shadows, FXAA, light bloom. High: 2K shadows, 4× MSAA. Ultra: soft 4K shadows, ambient occlusion, sharper pixels.</div>'));
+gfx.append(h('<div class="hint" style="margin:-8px 0 16px">Auto: follows the graphics card above (Intel → Medium, RTX → Ultra).<br><b>Low</b>: no shadows, flat road, simple water. <b>Medium</b>: three-range sun shadows, road relief near the car, live car reflections and door mirrors, sun rays, steam. <b>High</b>: sharper shadows, 4× edge smoothing, ambient occlusion, deeper road and wall relief, reflecting water and puddles with ripples, motion blur, heat haze, depth of field. <b>Ultra</b>: the same at full size, longer view and sharper pixels.</div>'));
 showGpu();
+gfx.append(field('Scenery density', segmented([{ value: 'low', label: 'Low' }, { value: 'normal', label: 'Normal' }, { value: 'high', label: 'High' }], S.sceneryDensity || 'normal', set('sceneryDensity'))));
+gfx.append(field('Scenery distance', segmented([{ value: 'near', label: 'Near' }, { value: 'normal', label: 'Normal' }, { value: 'far', label: 'Far' }], S.sceneryDistance || 'normal', set('sceneryDistance'))));
+gfx.append(h('<div class="hint" style="margin:-8px 0 16px">How many trees, plants and garden details line the circuit, and how far away streets are built. Both scale the quality preset above.</div>'));
 gfx.append(toggle('Dynamic resolution', 'Lowers the render resolution for a moment when the frame rate drops, so driving stays smooth.', S.dynamicRes !== false, set('dynamicRes')));
 gfx.append(slider({ label: 'Resolution scale', min: 0.5, max: 1, step: 0.05, value: S.resolution, format: (v) => `${Math.round(v * 100)}%`, onInput: set('resolution') }).el);
-gfx.append(toggle('Shadows', 'Sun shadows from cars, barriers and buildings.', S.shadows, set('shadows')));
-gfx.append(toggle('Ambient occlusion', 'Ultra only: darkens creases, wheel arches and where objects meet the ground.', S.ao !== false, set('ao')));
+gfx.append(toggle('Shadows', 'Sun shadows from cars, barriers, buildings, trees and street furniture.', S.shadows, set('shadows')));
+gfx.append(toggle('Car reflections', 'Paint, glass and carbon mirror the scenery around the car. Off: a fixed sky.', S.reflections !== false, set('reflections')));
+gfx.append(toggle('Working mirrors', 'The door mirrors show the road and rivals behind you.', S.mirrors !== false, set('mirrors')));
+gfx.append(toggle('Ambient occlusion', 'High and Ultra: darkens creases, wheel arches and where objects meet the ground.', S.ao !== false, set('ao')));
 gfx.append(toggle('Bloom', 'Glow on lights, brake discs and the sun.', S.bloom, set('bloom')));
-gfx.append(toggle('Speed blur', 'Radial blur at the screen edges at high speed.', S.motionBlur, set('motionBlur')));
+gfx.append(toggle('Sun rays', 'Shafts of light through trees and between buildings when the sun is low.', S.rays !== false, set('rays')));
+gfx.append(toggle('Heat haze', 'High and Ultra: shimmer behind exhausts and over hot asphalt.', S.haze !== false, set('haze')));
+gfx.append(toggle('Motion blur', 'High and Ultra: wheels, cars and scenery blur by how they move.', S.objectBlur !== false, set('objectBlur')));
+gfx.append(toggle('Depth of field', 'High and Ultra: a light softening of the distance. Photo mode always has it.', S.dof !== false, set('dof')));
+gfx.append(toggle('Speed blur', 'Extra radial blur at the screen edges at high speed.', S.motionBlur, set('motionBlur')));
 gfx.append(toggle('Particles', 'Tyre smoke, dust, spray and sparks.', S.particles, set('particles')));
 
 const as = $('#assists');
@@ -66,6 +75,7 @@ vw.append(slider({ label: 'Field of view', min: 50, max: 85, value: S.fov, forma
 vw.append(slider({ label: 'Camera shake', min: 0, max: 1, step: 0.05, value: S.shake, format: (v) => `${Math.round(v * 100)}%`, onInput: set('shake') }).el);
 vw.append(field('Units', segmented([{ value: 'kmh', label: 'km/h' }, { value: 'mph', label: 'mph' }], S.units, set('units'))));
 vw.append(toggle('Show FPS', 'Frame-rate counter at the bottom of the screen.', S.showFps, set('showFps')));
+vw.append(toggle('Rendering statistics', 'Adds visible chunks, instances, draw calls and triangles to the counter. Press I during a race to switch it.', S.showStats, set('showStats')));
 
 const ct = $('#ctrl');
 ct.append(slider({ label: 'Steering sensitivity', min: 0.5, max: 1.6, step: 0.05, value: S.sensitivity, format: (v) => `${v.toFixed(2)}×`, onInput: set('sensitivity') }).el);
@@ -86,6 +96,8 @@ ct.append(h(`<div class="keys">
   <div><span>Recover car</span><span><kbd>R</kbd> · Back</span></div>
   <div><span>Standings tower</span><kbd>Tab</kbd></div>
   <div><span>Mute</span><kbd>M</kbd></div>
+  <div><span>Photo mode</span><kbd>O</kbd></div>
+  <div><span>Rendering statistics</span><kbd>I</kbd></div>
 </div>`));
 
 // ---- controller: live readout and axis binding for wheels, pedals and pads

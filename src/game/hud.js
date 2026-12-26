@@ -313,7 +313,7 @@ export class HUD {
     setText(this.el.pen, e.penalties ? `+${e.penalties}s PEN` : e.warnings ? `TL ${Math.min(e.warnings, 3)}/3` : '');
     const dmg = v.totalDamage();
     setText(this.el.dmg, dmg > 0.03 ? `DMG ${Math.round(dmg * 100)}%` : '');
-    setText(this.el.fps, s.showFps && extra.fps ? `${extra.fps} FPS · ${extra.quality || ""} ${extra.res || 100}%` : '');
+    setText(this.el.fps, (s.showFps || extra.stats) && extra.fps ? `${extra.fps} FPS · ${extra.quality || ""} ${extra.res || 100}%${extra.stats ? ` · ${extra.stats}` : ''}` : '');
     this.drawMap();
     // hint
     let hint = '';

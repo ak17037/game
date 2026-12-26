@@ -37,3 +37,23 @@ npm run serve     # rebuild on change and serve on http://localhost:5173
 Source layout: `src/core` (vehicle physics, track, AI, race control, save data),
 `src/render` (lighting, world, car models, effects), `src/game` (input, audio, camera, HUD),
 `src/ui` (shared page components) and `src/pages` (one entry per page).
+
+### Rendering
+
+`src/render/env.js` holds the quality table (what Low, Medium, High and Ultra switch on) and the
+frame-rate guard, which sheds effects when frames run long and gives them back when there is time.
+
+| Part | Where |
+| --- | --- |
+| Frame: resolve, mist, bloom, sun rays, depth of field, motion blur, haze, grading | `post/` |
+| Colour profile for each time of day and weather | `looks.js` |
+| Cascaded sun shadows | `shadows.js` |
+| Asphalt, turf, stone, paint; lamp light at night | `surface/` |
+| Sea, ponds, streams, puddles and the ripple simulation | `water/` |
+| Car reflections and door mirrors | `reflections.js` |
+| Steam, dust, heat haze, soft particles | `atmosphere.js`, `effects.js` |
+| Motion vectors of cars and wheels | `motion.js` |
+| Streets, buildings, plants, rocks and litter, placed around the track | `scenery/` |
+
+It is visual only: collisions, grip and suspension come from `src/core`. Press `O` in a race for
+photo mode.
