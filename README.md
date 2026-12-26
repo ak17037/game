@@ -42,9 +42,12 @@ Source layout: `src/core` (vehicle physics, track, AI, race control, save data),
 
 `src/render/env.js` holds the quality table (what Low, Medium, High and Ultra switch on) and the
 frame-rate guard, which sheds effects when frames run long and gives them back when there is time.
+The scene is drawn at a share of the screen's resolution and put together over several frames, so the
+picture on screen always has the screen's full resolution.
 
 | Part | Where |
 | --- | --- |
+| Sharpness: temporal anti-aliasing and upscaling; texture detail | `post/temporal.js`, `sharp.js` |
 | Frame: resolve, mist, bloom, sun rays, depth of field, motion blur, haze, grading | `post/` |
 | Colour profile for each time of day and weather | `looks.js` |
 | Cascaded sun shadows | `shadows.js` |

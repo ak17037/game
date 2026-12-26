@@ -165,7 +165,7 @@ export class Scenery {
   }
 
   // Used by the frame-rate guard: shorten the detail ranges (0.4 - 1).
-  reduce(f) { this.reduction = f; this.lawnReach = this.budget.grass * (f < 0.7 ? 0 : f); this.compileTables(); this.tiles.setRadius(this.budget.distance * Math.max(0.7, f)); this.lawn.setRadius(this.lawnReach); this.tiles.cx = this.lawn.cx = NaN; this.dirty = true; }
+  reduce(f) { this.reduction = f; this.lawnReach = this.budget.grass * (f < 0.7 ? 0.5 : f); this.compileTables(); this.tiles.setRadius(this.budget.distance * Math.max(0.7, f)); this.lawn.setRadius(this.lawnReach); this.tiles.cx = this.lawn.cx = NaN; this.dirty = true; }
 
   // tunnels: what is visible through their portals (structures/tunnels.js)
   update(camera, focus, dt, tunnels = null) {

@@ -10,6 +10,7 @@
 // It plugs into three.js' SunLight, whose shader already knows cascades; only the
 // choice of cascade is replaced: a point uses the first map that contains it.
 import * as THREE from 'three';
+import { tick } from './sharp.js';
 import { SunLight } from 'three/addons/lights/SunLight.js';
 
 export const CASCADES = 3;
@@ -20,6 +21,7 @@ export const SHADOW_LEVELS = {
   ultra:  { tile: 2560, ext: [24, 95, 420], every: [1, 1, 5], radius: [2.6, 2.0, 1.4] },
 };
 
+const NONE = [];
 let patched = false;
 function patchChunks() {
   if (patched) return; patched = true;
@@ -30,23 +32,27 @@ function patchChunks() {
   c = c.slice(0, from) + `
 			// cascade data: x = offset along the normal (m), y = depth bias, z = filter radius (texels)
 			int cascadeOffset = shadowIndex * SUN_LIGHT_CASCADES;
-			float shadow = 0.0, open = 1.0;
+			float shadow = 0.0, open = 1.0, cars = 1.0;
 			for ( int i = 0; i < SUN_LIGHT_CASCADES; i ++ ) {
 				vec4 cascade = sunShadowCascade[ cascadeOffset + i ];
+				hrPhase = cascade.w * 5.588238;
 				vec4 q = sunShadowMatrix[ cascadeOffset + i ] * vec4( vSunShadowWorldPosition.xyz + vSunShadowWorldNormal * cascade.x, 1.0 );
 				vec2 l = vec2( q.x * float( SUN_LIGHT_CASCADES ) - float( i ), q.y );
 				vec2 e = min( l, 1.0 - l );
 				float w = smoothstep( 0.008, i == SUN_LIGHT_CASCADES - 1 ? 0.14 : 0.05, min( e.x, e.y ) );
-				if ( w > 0.0 ) {
+				if ( w > 0.0 && cascade.z < 0.0 ) cars = mix( 1.0, getShadow( shadowMap, sunLightShadow.shadowMapSize, 1.0, cascade.y, - cascade.z, q ), w ); // a map with only the cars in it: see split()
+				else if ( w > 0.0 ) {
 					shadow += open * w * getShadow( shadowMap, sunLightShadow.shadowMapSize, 1.0, cascade.y, cascade.z, q );
 					open *= 1.0 - w;
 					if ( open < 0.01 ) break;
 				}
 			}
-			shadow = mix( 1.0, shadow + open, sunLightShadow.shadowIntensity );
+			shadow = mix( 1.0, min( shadow + open, cars ), sunLightShadow.shadowIntensity );
 
 			` + c.slice(to);
-  THREE.ShaderChunk.shadowmap_pars_fragment = c;
+  // the noise that turns the filter's samples changes every frame (cascade.w)
+  const noise = 'float interleavedGradientNoise( vec2 position ) {'; if (!c.includes(noise)) throw new Error('three.js shadow noise has changed');
+  THREE.ShaderChunk.shadowmap_pars_fragment = c.replace(noise, `float hrPhase = 0.0;\n\t\t${noise}\n\t\t\tposition += hrPhase;`);
 }
 
 const LEAD = [0.22, 0.45, 0.6]; // how far ahead of the car each map is centred, in half extents
@@ -78,6 +84,7 @@ export class SunCascades {
     this.dir = direction.clone().normalize();
     light.position.copy(this.dir); light.updateMatrixWorld();
     this.focus = new THREE.Vector3(); this.frame = 0; this.slow = 1;
+    this.statics = []; this.movers = []; this.cut = false; // see split()
     this.onCascade = null; // called before a cascade is drawn: which casters take part
     if (!level) return;
     light.castShadow = true;
@@ -135,10 +142,11 @@ export class SunCascades {
       for (let i = 0; i < CASCADES; i++) {
         const v = this.views[i], every = i === 0 ? 1 : L.every[i] * this.slow;
         if (!all && v.map && (this.frame + i) % every !== 0) continue;
-        this.aim(i, camera);
+        this.aim(i, camera); const away = !this.cut ? NONE : i === 0 ? this.statics.filter((o) => o.visible) : this.movers.filter((o) => o.visible && o.position.distanceToSquared(this.focus) < 0.72 * L.ext[0] * L.ext[0]); for (const o of away) o.visible = false;
         if (this.onCascade) this.onCascade(i, v);
         if (v.map) { v.map.scissorTest = true; v.map.scissor.set(i * L.tile, 0, L.tile, L.tile); }
         draw([this.proxies[i]], s, camera);
+        for (const o of away) o.visible = true;
         if (v.map) v.map.scissorTest = false;
         if (!this.light.shadow.map) { this.light.shadow.map = v.map; for (const w of this.views) w.map = v.map; }
       }
@@ -146,9 +154,13 @@ export class SunCascades {
       this.cost.calls = info.calls - c0; this.cost.ms += (performance.now() - t0 - this.cost.ms) * 0.1;
     };
   }
+  // A cheaper mode: the sharp map, redrawn every frame, holds only the cars (movers);
+  // what stands still (statics) throws its shadow from the wider maps.
+  split() { if (!this.level || this.cut) return; this.cut = true; this.fresh = true; const d = this.light.shadow._cascadeData[0]; d.z = -Math.abs(d.z); }
+
   // the next render of the main scene refreshes the shadows (mirror and
   // reflection renders in between reuse what is there)
-  arm(all = false) { if (this.castShadow) { this.armed = true; if (all) this.fresh = true; } }
+  arm(all = false) { if (this.level) for (const d of this.light.shadow._cascadeData) d.w = tick.value; if (this.castShadow) { this.armed = true; if (all) this.fresh = true; } }
 
   setTile(tile) { // the frame-rate guard's way to shrink the maps
     if (!this.level || tile >= this.level.tile) return;

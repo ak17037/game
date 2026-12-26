@@ -5,25 +5,28 @@
 //     -> resolve                    copy + occlusion + ground mist
 //     -> late scenes                water and soft particles, which read the scene's
 //                                   colour and depth
+//     -> temporal                   edge smoothing and upscaling to the screen's size
 //     -> lens                       heat shimmer, depth of field, per-object blur
 //     -> bloom, sun shafts          small buffers
-//     -> develop                    FXAA / sharpening, tone mapping, colour grading
+//     -> develop                    sharpening (or FXAA), tone mapping, colour grading
 //
 // Each step can be switched off by the quality level or by the frame-rate guard;
 // a step that is off costs nothing, its buffer is not even allocated.
 import * as THREE from 'three';
 import { FullScreenQuad } from 'three/addons/postprocessing/Pass.js';
 import * as S from './shaders.js';
+import { GATHER, TEMPORAL, Temporal } from './temporal.js';
+import { tick } from '../sharp.js';
 import { whiteBalance } from '../looks.js';
 
 const HDR = { format: THREE.RGBFormat, type: THREE.UnsignedInt101111Type }; // half the memory traffic of RGBA16F
 const HDRA = { format: THREE.RGBAFormat, type: THREE.HalfFloatType };
 
 export class Pipeline {
-  // features: { samples, ao, mist, bloomDiv, rays, lens, dofTaps, velocity, haze }
+  // features: { samples, ao, mist, bloomDiv, rays, lens, dofTaps, velocity, haze, temporal }
   constructor(renderer, features) {
-    this.renderer = renderer; this.f = { samples: 0, ao: 0, mist: true, bloomDiv: 2, bloomLevels: 5, rays: 0, dofTaps: 24, velocity: false, haze: false, ...features };
-    this.w = this.h = 1; this.pr = 1; this.on = { ao: !!this.f.ao, bloom: !!this.f.bloomDiv, rays: !!this.f.rays, velocity: !!this.f.velocity, haze: !!this.f.haze, dof: false, mist: !!this.f.mist };
+    this.renderer = renderer; this.f = { samples: 0, ao: 0, mist: true, bloomDiv: 2, bloomLevels: 5, rays: 0, dofTaps: 24, velocity: false, haze: false, temporal: false, ...features };
+    this.w = this.h = 1; this.pr = 1; this.scale = 1; this.temporal = this.f.temporal ? new Temporal() : null; this.on = { ao: !!this.f.ao, bloom: !!this.f.bloomDiv, rays: !!this.f.rays, velocity: !!this.f.velocity, haze: !!this.f.haze, dof: false, mist: !!this.f.mist };
     this.adapt = 1; this.sky = 1; // exposure adaptation, and how much open sky is over the camera
     this.dof = { focus: 10, aperture: 0, near: 1, radius: 14 };
     this.quad = new FullScreenQuad(); this.late = []; this.rt = {}; this.mat = {}; this.look = null;
@@ -40,11 +43,20 @@ export class Pipeline {
     rt.texture.name = `post-${name}`; this.rt[name] = rt; return rt;
   }
   // allocate on first use, resize when the window or the render scale changes
-  need(name, div, opt) {
-    const w = Math.max(1, Math.round(this.pw / div)), h = Math.max(1, Math.round(this.ph / div)), t = this.rt[name];
+  // full: a share of the finished picture's size, not of the size the scene is drawn at
+  need(name, div, opt, full = false) {
+    const w = Math.max(1, Math.round((full ? this.ow : this.pw) / div)), h = Math.max(1, Math.round((full ? this.oh : this.ph) / div)), t = this.rt[name];
     if (!t) return this.target(name, w, h, opt);
     if (t.width !== w || t.height !== h) t.setSize(w, h);
     return t;
+  }
+  // small buffers of the temporal pass: mean and spread of the colours, motion
+  ranges() {
+    let t = this.rt.ranges; if (!t) {
+      t = this.rt.ranges = new THREE.WebGLRenderTarget(this.pw, this.ph, { count: 3, depthBuffer: false, minFilter: THREE.LinearFilter, magFilter: THREE.LinearFilter, generateMipmaps: false, ...HDR });
+      const m = t.textures[2]; m.format = THREE.RGFormat; m.type = THREE.HalfFloatType; m.minFilter = m.magFilter = THREE.NearestFilter; t.textures.forEach((x, i) => { x.name = `post-range${i}`; });
+    }
+    if (t.width !== this.pw || t.height !== this.ph) t.setSize(this.pw, this.ph); return t;
   }
   drop(name) { const t = this.rt[name]; if (t) { t.depthTexture?.dispose(); t.dispose(); delete this.rt[name]; } }
 
@@ -54,9 +66,14 @@ export class Pipeline {
   }
   build() {
     const cam = () => ({ tDepth: { value: this.scene.depthTexture }, uCam: { value: this.cam }, uView2World: { value: this.view2world } }), U = (v) => ({ value: v }), v2 = () => new THREE.Vector2();
-    if (this.f.ao) this.shader('ao', S.AO, { ...cam(), uPx: U(v2()), uRadius: U(0.75) }, { SAMPLES: this.f.ao });
+    if (this.f.ao) this.shader('ao', S.AO, { ...cam(), uPx: U(v2()), uRadius: U(0.75), uTick: tick }, { SAMPLES: this.f.ao });
     const rd = {}; if (this.f.ao) rd.USE_AO = 1; if (this.f.mist) rd.USE_MIST = 1;
     this.shader('resolve', S.RESOLVE, { ...cam(), tColor: U(null), tAO: U(null), uAOPx: U(v2()), uAOAmount: U(0.85), uMist: U(new THREE.Vector4(0, 0.35, 0, 0)), uMistColor: U(new THREE.Color()), uSunColor: U(new THREE.Color()), uSunDir: U(this.sunDir), uCamPos: U(new THREE.Vector3()) }, rd);
+    if (this.temporal) {
+      const T = this.temporal, both = { tColor: U(null), uLow: U(new THREE.Vector4()), uJit: U(T.jit) };
+      this.shader('gather', GATHER, { ...both, tDepth: { value: this.scene.depthTexture }, uReproj: U(T.reproj), uCars: U(0), uCarIn: U(T.in), uCarOut: U(T.out), uCarMid: U(T.mid), uCarHalf: U(T.half) });
+      this.shader('temporal', TEMPORAL, { ...both, tHist: U(null), tMean: U(null), tSpread: U(null), tMove: U(null), uOut: U(new THREE.Vector4()), uReset: U(1) });
+    }
     this.shader('bloomIn', S.BLOOM_IN, { tColor: U(null), uPx: U(v2()), uKnee: U(v2()) });
     this.shader('bloomDown', S.BLOOM_DOWN, { tColor: U(null), uPx: U(v2()) });
     this.shader('bloomUp', S.BLOOM_UP, { tColor: U(null), tHigh: U(null), uPx: U(v2()), uSpread: U(0.6) });
@@ -70,7 +87,8 @@ export class Pipeline {
       tColor: U(null), tBloom: U(null), tRays: U(null), uPx: U(v2()), uSpeed: U(0), uVignette: U(0.22), uTime: U(0), uFlash: U(0), uExposure: U(1), uContrast: U(1.1), uSaturation: U(1.1), uSharpen: U(0.25), uAA: U(0), uBloom: U(0), uRays: U(0), uClear: U(0), uAdapt: U(1),
       uFlashColor: U(new THREE.Color(1, 0.2, 0.1)), uBalance: U(new THREE.Vector3(1, 1, 1)), uShadowTint: U(new THREE.Vector3(1, 1, 1)), uHighTint: U(new THREE.Vector3(1, 1, 1)), uRayColor: U(this.sunColor),
     });
-    this.grade.uAA.value = this.f.samples ? 0 : 1;
+    if (this.temporal) this.shader('show', S.SHOW, { tColor: U(null), uSize: U(new THREE.Vector4()), uSharpen: U(1) });
+    this.grade.uAA.value = this.f.samples || this.temporal ? 0 : 1; if (this.temporal) this.grade.uSharpen.value = 0.55;
   }
   // more samples for a still picture
   setTaps(n) { const m = this.mat.dofBlur; if (m.defines.TAPS !== n) { m.defines.TAPS = n; m.needsUpdate = true; } }
@@ -81,10 +99,13 @@ export class Pipeline {
     g.uExposure.value = k.exposure; g.uContrast.value = k.contrast; g.uSaturation.value = k.saturation; g.uVignette.value = k.vignette;
     g.uBalance.value.fromArray(whiteBalance(k.temperature)); g.uShadowTint.value.fromArray(k.shadows); g.uHighTint.value.fromArray(k.highlights);
   }
-  setSamples(n) { if (this.scene.samples === n) return; this.scene.samples = n; this.scene.dispose(); this.grade.uAA.value = n ? 0 : 1; }
+  setSamples(n) { if (this.scene.samples === n) return; this.scene.samples = n; this.scene.dispose(); this.grade.uAA.value = n || this.temporal ? 0 : 1; }
 
-  setSize(w, h, pr) {
-    this.w = w; this.h = h; this.pr = pr; this.pw = Math.max(1, Math.floor(w * pr)); this.ph = Math.max(1, Math.floor(h * pr));
+  // pr: pixels per CSS pixel of the screen; scale: the share of them that is drawn;
+  // keep: the share at which frames are put together (the last step fills the screen)
+  setSize(w, h, pr, scale = 1, keep = 1) {
+    this.w = w; this.h = h; this.pr = pr * scale; const W = Math.max(1, Math.floor(w * pr)), H = Math.max(1, Math.floor(h * pr)); if (!this.temporal) keep = scale;
+    this.pw = Math.max(1, Math.round(W * scale)); this.ph = Math.max(1, Math.round(H * scale)); this.ow = Math.max(this.pw, Math.round(W * keep)); this.oh = Math.max(this.ph, Math.round(H * keep)); this.scale = this.pw / this.ow; this.small = this.ow < W - 1;
     if (this.scene.width !== this.pw || this.scene.height !== this.ph) this.scene.setSize(this.pw, this.ph);
   }
 
@@ -101,6 +122,7 @@ export class Pipeline {
   render(scene, camera, o = {}) {
     const r = this.renderer, F = this.f, on = this.on, M = this.mat, dt = o.dt ?? 0.016; this.time += dt;
     const auto = r.autoClear; this.track(camera); if (this.first) { this.prevVP.copy(this.vp); this.first = false; }
+    const TA = this.temporal; tick.value = TA ? (tick.value + 1) % 64 : 0; if (TA) TA.before(camera, this.pw, this.ph, this.scale);
     r.setRenderTarget(this.scene); r.autoClear = true; r.render(scene, camera);
 
     // ---- resolve
@@ -114,34 +136,42 @@ export class Pipeline {
     r.autoClear = false; const sm = r.shadowMap.autoUpdate; r.shadowMap.autoUpdate = false;
     r.setRenderTarget(lit);
     for (const s of this.late) if (s.visible) r.render(s, camera);
-    r.shadowMap.autoUpdate = sm;
+    r.shadowMap.autoUpdate = sm; if (TA) TA.after(camera);
+
+    // ---- temporal: this frame's samples join the full-size picture
+    let done = lit;
+    if (TA) {
+      const T = M.temporal.uniforms, N = this.ranges(), a = this.need('histA', 1, HDRA, true), b = this.need('histB', 1, HDRA, true), to = this.flip ? a : b, from = this.flip ? b : a; this.flip = !this.flip; if (this.histW !== a.width || this.histH !== a.height) { TA.reset = true; this.histW = a.width; this.histH = a.height; }
+      T.uReset.value = TA.motion(this.vp, this.prevVP, camera) ? 1 : 0; M.gather.uniforms.uCars.value = TA.cars; T.tMean.value = N.textures[0]; T.tSpread.value = N.textures[1]; T.tMove.value = N.textures[2]; T.tColor.value = lit.texture; T.tHist.value = from.texture; T.uLow.value.set(this.pw, this.ph, 1 / this.pw, 1 / this.ph); T.uOut.value.set(this.ow, this.oh, 1 / this.ow, 1 / this.oh);
+      this.pass('gather', N); this.pass('temporal', to); done = to;
+    }
 
     // ---- lens
-    let out = lit; const D = this.dof, dof = on.dof && D.aperture > 0.001, vel = on.velocity && this.velocityPass && (o.shutter ?? 0) > 0, haze = on.haze && this.hazePass;
+    let out = done; const D = this.dof, dof = on.dof && D.aperture > 0.001, vel = on.velocity && this.velocityPass && (o.shutter ?? 0) > 0, haze = on.haze && this.hazePass;
     if (dof || vel || haze) {
       const L = this.lensU, key = `${dof ? 'd' : ''}${vel ? 'v' : ''}${haze ? 'h' : ''}`;
-      this.dofU.set(D.focus, D.aperture, D.radius * this.ph / 1080, D.near);
+      this.dofU.set(D.focus, D.aperture, D.radius * this.oh / 1080, D.near);
       if (dof) {
-        const a = this.need('dofA', 2, HDRA), b = this.need('dofB', 2, HDRA);
-        M.dofIn.uniforms.tColor.value = lit.texture; this.px(M.dofIn.uniforms.uPx, lit); this.pass('dofIn', a);
+        const a = this.need('dofA', 2, HDRA, true), b = this.need('dofB', 2, HDRA, true);
+        M.dofIn.uniforms.tColor.value = done.texture; this.px(M.dofIn.uniforms.uPx, done); this.pass('dofIn', a);
         M.dofBlur.uniforms.tColor.value = a.texture; this.px(M.dofBlur.uniforms.uPx, a); this.pass('dofBlur', b); L.tDof.value = b.texture;
       }
       if (vel) { const t = this.need('velocity', 2, { ...HDRA, filter: THREE.NearestFilter }); this.velocityPass(r, t, camera); L.tVel.value = t.texture; L.uShutter.value.x = o.shutter; L.uCamPos.value.copy(camera.position); }
       if (haze) { const t = this.need('haze', 4, HDRA); this.hazePass(r, t, camera); L.tHaze.value = t.texture; L.uHot.value.set(o.hotRoad || 0, this.ground, camera.position.y); }
-      L.tColor.value = lit.texture; this.px(L.uPx, lit); L.uTime.value = this.time % 1000;
+      L.tColor.value = done.texture; this.px(L.uPx, done); L.uTime.value = this.time % 1000;
       if (!this.lens.has(key)) this.lens.set(key, this.shader(`lens-${key}`, S.LENS, L, { ...(dof && { USE_DOF: 1 }), ...(vel && { USE_VELOCITY: 1 }), ...(haze && { USE_HAZE: 1 }) }));
-      out = this.need('lens', 1, HDR); this.pass(this.lens.get(key), out);
+      out = this.need('lens', 1, HDR, true); this.pass(this.lens.get(key), out);
     }
 
     // ---- bloom
     const G = this.grade, K = this.look?.bloom || [0.06, 2, 1, 0.6];
     if (on.bloom) {
-      const n = F.bloomLevels, t = []; for (let i = 0; i < n; i++) t.push(this.need(`bloom${i}`, F.bloomDiv * 2 ** i, HDR));
+      const n = F.bloomLevels, t = []; for (let i = 0; i < n; i++) t.push(this.need(`bloom${i}`, F.bloomDiv * 2 ** i, HDR, true));
       const I = M.bloomIn.uniforms; I.tColor.value = out.texture; this.px(I.uPx, out, F.bloomDiv > 2 ? 1.5 : 1); I.uKnee.value.set(K[1], K[2]); this.pass('bloomIn', t[0]);
       for (let i = 1; i < n; i++) { M.bloomDown.uniforms.tColor.value = t[i - 1].texture; this.px(M.bloomDown.uniforms.uPx, t[i - 1]); this.pass('bloomDown', t[i]); }
       // back up: every level adds its own ring of glow
       let low = t[n - 1]; M.bloomUp.uniforms.uSpread.value = K[3];
-      for (let i = n - 2; i >= 0; i--) { const u = this.need(`glow${i}`, F.bloomDiv * 2 ** i, HDR), U = M.bloomUp.uniforms; U.tColor.value = low.texture; U.tHigh.value = t[i].texture; this.px(U.uPx, low); this.pass('bloomUp', u); low = u; }
+      for (let i = n - 2; i >= 0; i--) { const u = this.need(`glow${i}`, F.bloomDiv * 2 ** i, HDR, true), U = M.bloomUp.uniforms; U.tColor.value = low.texture; U.tHigh.value = t[i].texture; this.px(U.uPx, low); this.pass('bloomUp', u); low = u; }
       G.tBloom.value = low.texture; G.uBloom.value = K[0] * n * 0.55 * (o.bloom ?? 1);
     } else { G.uBloom.value = 0; if (!G.tBloom.value) G.tBloom.value = lit.texture; }
 
@@ -163,7 +193,10 @@ export class Pipeline {
 
     // ---- develop
     G.uAdapt.value = this.adapt; G.tColor.value = out.texture; this.px(G.uPx, out); G.uSpeed.value = vel ? 0 : o.speedBlur || 0; G.uFlash.value = o.flash || 0; G.uTime.value = (this.time * 7) % 100;
-    this.pass('grade', o.output || null);
+    if (this.small && !o.output) {
+      const t = this.need('ldr', 1, { format: THREE.RGBAFormat, type: THREE.UnsignedByteType }, true), Z = M.show.uniforms, sh = G.uSharpen.value; G.uSharpen.value = sh * 0.55; this.pass('grade', t); G.uSharpen.value = sh;
+      Z.tColor.value = t.texture; Z.uSize.value.set(t.width, t.height, 1 / t.width, 1 / t.height); this.pass('show', null);
+    } else this.pass('grade', o.output || null);
     r.autoClear = auto; this.prevVP.copy(this.vp);
   }
 

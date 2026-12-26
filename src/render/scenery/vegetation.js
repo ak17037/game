@@ -120,7 +120,7 @@ export function treePrototypes(theme) {
   if (theme === 'coast') list.push(
     T('palmA', 10.6, 7.6, palm(2, { h: 8.4 }), ['street', 'palm']), T('palmB', 13.6, 7.4, palm(5, { h: 11.4, fronds: 12, len: 3.3 }), ['street', 'palm']),
     T('stonepine', 11, 10.5, (g, lod) => { const R = new Rng(6); trunk(g, 7.6, 0.34, 0.2, lod ? 4 : 7, 0xc9947a, L.bark, [0.5, 0.2]); const b = [[0.4, 9.1, 0.2, 3, 1.25], [-2, 8.6, 1.2, 2.2, 1], [2.6, 8.7, -1, 2.2, 1], [0.8, 8.5, -2.4, 2, 0.95], [0.6, 8.6, 2.6, 2, 0.95]]; crown(g, R, lod ? b.slice(0, 4) : b, lod ? 16 : 44, lod ? 3.4 : 2.5, L.leafB, lod, 0.65); }, ['park', 'wild']),
-    T('cypress', 11, 3, (g, lod) => { const R = new Rng(9); trunk(g, 3, 0.2, 0.15, 4); const b = []; const n = lod ? 3 : 5; for (let k = 0; k < n; k++) { const f = k / (n - 1); b.push([0, 1.8 + f * 7.6, 0, 1.02 * (1 - f * 0.62), 7.4 / n]); } crown(g, R, b, lod ? 12 : 34, lod ? 2 : 1.45, L.leafB, lod, 0.6); }, ['garden', 'wild']));
+    T('cypress', 11, 3, (g, lod) => { const R = new Rng(9); trunk(g, 3, 0.2, 0.15, 4); const b = []; const n = lod ? 3 : 5; for (let k = 0; k < n; k++) { const f = k / (n - 1); b.push([0, 1.8 + f * 7.6, 0, 1.02 * (1 - f * 0.62), lod ? 3.3 : 7.8 / n]); } crown(g, R, b, lod ? 20 : 34, lod ? 1.8 : 1.45, L.leafB, lod, 0.6); }, ['garden', 'wild']));
   if (theme === 'forest') list.push(
     T('spruceA', 17, 6.6, conifer(1, { h: 16.6, r: 3, tiers: 10 }), ['wild', 'conifer']), T('spruceB', 13, 6, conifer(4, { h: 12.6, r: 2.7, tiers: 8, skirt: 0.06 }), ['wild', 'conifer', 'garden']),
     T('fir', 21, 6, conifer(7, { h: 20.5, r: 2.7, tiers: 12, skirt: 0.16 }), ['wild', 'conifer']),

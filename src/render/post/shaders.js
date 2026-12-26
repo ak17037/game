@@ -17,7 +17,7 @@ const HEAD = 'precision highp float; in vec2 vUv; layout(location = 0) out highp
 // ---------------------------------------------------------------- ambient occlusion
 // Creases and contact darkening from the depth buffer alone, at half size.
 export const AO = HEAD + CAM + HASH + `
-uniform vec2 uPx; uniform float uRadius;
+uniform vec2 uPx; uniform float uRadius, uTick;
 vec3 P(vec2 uv){ return viewPos(uv, depthAt(uv)); }
 void main(){
   float d = textureLod(tDepth, vUv, 0.0).r;
@@ -29,7 +29,7 @@ void main(){
   vec3 u = P(vUv + vec2(0.0, uPx.y)) - p, b = p - P(vUv - vec2(0.0, uPx.y));
   vec3 n = normalize(cross(abs(r.z) < abs(l.z) ? r : l, abs(u.z) < abs(b.z) ? u : b));
   float rad = uRadius * (1.0 + z * 0.02); vec2 sr = min(vec2(rad) / (z * uCam.zw * 2.0), vec2(0.16));
-  float a = ign(gl_FragCoord.xy) * 6.2831853, occ = 0.0;
+  float a = ign(gl_FragCoord.xy + uTick * 5.588238) * 6.2831853, occ = 0.0;
   for (int i = 0; i < SAMPLES; i++) {
     float f = (float(i) + 0.5) / float(SAMPLES), t = a + float(i) * 2.399963;
     vec2 q = vUv + vec2(cos(t), sin(t)) * sr * sqrt(f);
@@ -232,6 +232,7 @@ vec3 fxaa(vec3 rgbM, vec2 px){
   vec3 b = a * 0.5 + 0.25 * (T(vUv - dir * 0.5) + T(vUv + dir * 0.5));
   float lB = lumaOf(b); return (lB < lMin || lB > lMax) ? a : b;
 }
+vec3 soft(vec3 c){ return c / (1.0 + max(c.r, max(c.g, c.b))); }
 vec3 toSRGB(vec3 c){ return mix(c * 12.92, 1.055 * pow(c, vec3(1.0 / 2.4)) - 0.055, step(0.0031308, c)); }
 void main(){
   vec2 d = vUv - vec2(0.5, 0.52); float r = length(d); vec3 col = T(vUv);
@@ -239,11 +240,12 @@ void main(){
   if (amt > 0.0005) { vec3 acc = col; for (int i = 1; i < 6; i++) acc += T(vUv - d * amt * float(i)); col = acc / 6.0; }
   else if (uAA > 0.5) col = fxaa(col, uPx);
   else if (uSharpen > 0.0) {
-    // light contrast-adaptive sharpening wins back detail lost to a lower render scale
-    vec3 n = T(vUv + vec2(0.0, uPx.y)), s = T(vUv - vec2(0.0, uPx.y)), e = T(vUv + vec2(uPx.x, 0.0)), w = T(vUv - vec2(uPx.x, 0.0));
-    vec3 mn = min(min(min(n, s), min(e, w)), col), mx = max(max(max(n, s), max(e, w)), col);
-    float k = uSharpen * clamp(1.0 - max(max(mx.r, mx.g), mx.b) / 4.0, 0.0, 1.0);
-    col = clamp(col + (col * 4.0 - n - s - e - w) * k * 0.25, mn, mx);
+    // contrast-adaptive sharpening (after AMD's RCAS): as strong as each spot allows
+    // without overshooting its neighbours
+    vec3 n = soft(T(vUv + vec2(0.0, uPx.y))), s = soft(T(vUv - vec2(0.0, uPx.y))), e = soft(T(vUv + vec2(uPx.x, 0.0))), w = soft(T(vUv - vec2(uPx.x, 0.0))), c = soft(col);
+    vec3 mn = min(min(n, s), min(e, w)), mx = max(max(n, s), max(e, w)), lo = min(mn, c) / (4.0 * mx + 1e-4), hi = (1.0 - max(mx, c)) / min(4.0 * mn - 4.0, -1e-4);
+    vec3 lob = max(-lo, hi); float k = clamp(max(lob.r, max(lob.g, lob.b)), -0.1875, 0.0) * uSharpen;
+    c = clamp((k * (n + s + e + w) + c) / (4.0 * k + 1.0), 0.0, 0.9999); col = c / (1.0 - max(c.r, max(c.g, c.b)));
   }
   if (uBloom > 0.0) col += textureLod(tBloom, vUv, 0.0).rgb * uBloom;
   if (uRays > 0.0) col += textureLod(tRays, vUv, 0.0).rgb * uRayColor * uRays;
@@ -260,4 +262,20 @@ void main(){
   rgb += (hash(vUv * 1000.0 + uTime) - 0.5) * (1.5 / 255.0);
   // studio pages: darkness lets the page behind show through
   outColor = vec4(rgb, uClear > 0.5 ? clamp(max(rgb.r, max(rgb.g, rgb.b)) * 7.0, 0.0, 1.0) : 1.0);
+}`;
+
+
+// ---------------------------------------------------------------- show
+// The graded picture is a little smaller than the screen: a crisp bicubic filter that
+// may not overshoot its neighbours enlarges it, in the colours the eye compares.
+export const SHOW = HEAD + `
+uniform sampler2D tColor; uniform vec4 uSize; uniform float uSharpen;
+vec3 T(vec2 uv){ return textureLod(tColor, uv, 0.0).rgb; }
+void main(){
+  vec2 p = vUv * uSize.xy, m = floor(p - 0.5) + 0.5, f = p - m; float s = 0.5 + 0.35 * uSharpen;
+  vec2 w0 = f * (-s + f * (2.0 * s - s * f)), w1 = 1.0 + f * f * ((s - 3.0) + (2.0 - s) * f), w2 = f * (s + f * ((3.0 - 2.0 * s) + (s - 2.0) * f)), w3 = f * f * (-s + s * f), w12 = w1 + w2;
+  vec2 a = (m - 1.0) * uSize.zw, b = (m + w2 / w12) * uSize.zw, c = (m + 2.0) * uSize.zw;
+  vec3 C = T(b), N = T(vec2(b.x, a.y)), W = T(vec2(a.x, b.y)), E = T(vec2(c.x, b.y)), S = T(vec2(b.x, c.y)); float kc = w12.x * w12.y; vec4 k = vec4(w12.x * w0.y, w0.x * w12.y, w3.x * w12.y, w12.x * w3.y);
+  vec3 r = (C * kc + N * k.x + W * k.y + E * k.z + S * k.w) / (kc + k.x + k.y + k.z + k.w), lo = min(C, min(min(N, S), min(W, E))), hi = max(C, max(max(N, S), max(W, E)));
+  outColor = vec4(clamp(r, lo, hi), 1.0);
 }`;

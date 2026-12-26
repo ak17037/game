@@ -10,6 +10,7 @@
 //  - leaves move with the wind (gusts travel over the land) and let the sun through
 import * as THREE from 'three';
 import { bake } from '../surface/bake.js';
+import { sharp, softCut, tick } from '../sharp.js';
 import { patch, after, swap, worldPos, FRAME } from '../surface/patch.js';
 import { LAMP_PARS, lampUniforms } from '../surface/lampMap.js';
 
@@ -50,11 +51,11 @@ varying float vRise;
 // Two levels of detail swap by dissolving into each other over a stretch of road:
 // aLod = (distance of the change, -1 for the finer model that leaves, +1 for the
 // coarser one that comes, 0 = no change going on).
-const FADE = '{ float h = fract( 52.9829189 * fract( dot( gl_FragCoord.xy, vec2( 0.06711056, 0.00583715 ) ) ) ); if ( vLod.y > 0.5 ? h >= vLod.x : vLod.y < - 0.5 && h < vLod.x ) discard; }';
+const FADE = '{ float h = fract( 52.9829189 * fract( dot( gl_FragCoord.xy + uTick * 5.588238, vec2( 0.06711056, 0.00583715 ) ) ) ); if ( vLod.y > 0.5 ? h >= vLod.x : vLod.y < - 0.5 && h < vLod.x ) discard; }';
 function fading(sh, uniforms) {
-  sh.uniforms.uLodZoom = uniforms.uLodZoom;
+  sh.uniforms.uLodZoom = uniforms.uLodZoom; sh.uniforms.uTick = tick;
   sh.vertexShader = `attribute vec2 aLod; varying vec2 vLod; uniform float uLodZoom;\n${after(sh.vertexShader, '#include <begin_vertex>', '#ifdef USE_INSTANCING\n	vLod = vec2( smoothstep( aLod.x * 0.93, aLod.x * 1.07, distance( cameraPosition, instanceMatrix[ 3 ].xyz ) * uLodZoom ), aLod.y );\n#endif')}`;
-  sh.fragmentShader = `varying vec2 vLod;\n${after(sh.fragmentShader, '#include <clipping_planes_fragment>', FADE)}`;
+  sh.fragmentShader = `varying vec2 vLod;${sh.fragmentShader.includes('uniform float uTick') ? '' : ' uniform float uTick;'}\n${after(sh.fragmentShader, '#include <clipping_planes_fragment>', FADE)}`;
 }
 
 function vertex(sh, { leaf, sway, uniforms }) {
@@ -88,7 +89,7 @@ function solidFragment(sh, { night, reliefMap, steps }) {
     sh.uniforms.uRelief = { value: reliefMap };
     f = `uniform sampler2D uRelief;\n${FRAME}\n` + f;
     f = swap(f, '#include <map_fragment>', `
-	vec2 rlUv = vMapUv, rlX = dFdx( vMapUv ), rlY = dFdy( vMapUv ); float rlDist = length( vViewPosition ), rlFade = 1.0 - smoothstep( 32.0, 60.0, rlDist ); HrFrame rlF; vec4 rl = vec4( 0.5, 0.5, 1.0, 0.0 );
+	vec2 rlUv = vMapUv, rlX = dFdx( vMapUv ) * ${sharp.grad.toFixed(3)}, rlY = dFdy( vMapUv ) * ${sharp.grad.toFixed(3)}; float rlDist = length( vViewPosition ), rlFade = 1.0 - smoothstep( 32.0, 60.0, rlDist ); HrFrame rlF; vec4 rl = vec4( 0.5, 0.5, 1.0, 0.0 );
 	if ( rlDist < 260.0 ) {
 	  rlF = hrFrame( - vViewPosition, vMapUv );
 	  ${steps ? `if ( rlFade > 0.0 ) {
@@ -120,6 +121,7 @@ function leafFragment(sh, { night, uniforms }) {
   sh.uniforms.uLeaf = uniforms.uLeaf; if (night) Object.assign(sh.uniforms, lampUniforms);
   // cards are lit by the crown's normals whichever side faces the camera
   f = swap(f, '#include <normal_fragment_begin>', THREE.ShaderChunk.normal_fragment_begin.replace('normal *= faceDirection;', ''));
+  f = softCut(sh, f, 0.5);
   // Sunlight that enters the far side of a leaf leaves it on the near side, warmer
   // and greener. It uses the shadowed sun, so leaves deep in the crown stay dark.
   const chunk = THREE.ShaderChunk.lights_fragment_begin, call = 'RE_Direct( directLight, geometryPosition, geometryNormal, geometryViewDir, geometryClearcoatNormal, material, reflectedLight );';

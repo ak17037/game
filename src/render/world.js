@@ -15,6 +15,8 @@ import { TunnelLand } from './structures/land.js';
 import { indoorLit, indoorOn } from './structures/indoor.js';
 import { trimMaterial, trimBands } from './structures/trimMaterial.js';
 import { WaterSystem } from './water/water.js';
+import { patch } from './surface/patch.js';
+import { softCut } from './sharp.js';
 
 const sm = (a, b, x) => { const t = Math.max(0, Math.min(1, (x - a) / (b - a))); return t * t * (3 - 2 * t); };
 
@@ -387,7 +389,7 @@ function buildBarriers(root, track, theme, hi, renderer, kit, wet) {
   const concrete = kit ? trimMaterial(kit, wet ? { roughness: 0.75 } : {}) : null, shadowed = (m) => { m.castShadow = m.receiveShadow = true; return m; };
   const fenceTex = T.fenceTexture();
   fenceTex.repeat.set(1, 1);
-  const fenceMat = new THREE.MeshStandardMaterial({ map: fenceTex, alphaTest: 0.4, transparent: false, side: THREE.DoubleSide, metalness: 0.6, roughness: 0.5 });
+  const fenceMat = new THREE.MeshStandardMaterial({ map: fenceTex, alphaTest: 0.4, transparent: false, side: THREE.DoubleSide, metalness: 0.6, roughness: 0.5, depthWrite: false }); patch(fenceMat, 'fence', (sh) => { sh.fragmentShader = softCut(sh, sh.fragmentShader, 0.4); });
   for (const side of [1, -1]) {
     const bar = side > 0 ? track.barL : track.barR;
     const runArr = side > 0 ? track.runL : track.runR;
@@ -400,7 +402,9 @@ function buildBarriers(root, track, theme, hi, renderer, kit, wet) {
       for (const [a, n] of outdoors(track)) for (const [i0, len] of sections(track, a, n, (p, q) => [p, q])) {
         if (concrete) root.add(shadowed(new THREE.Mesh(trimBands(track, i0, len, side, face, [[0, -0.2, 0, 0.36, 'concrete'], [0, 0.36, 0, 1.1, 'concrete'], [0, 1.1, 0.45, 1.1, 'curb'], [0.45, 1.1, 0.45, 0.36, 'concrete'], [0.45, 0.36, 0.45, -0.2, 'concrete']]), concrete)));
         else root.add(shadowed(new THREE.Mesh(strip(track, i0, len, 3, (i, f) => { const L = face(i), pts = [[L, -0.2], [L, 1.1], [L + side * 0.45, 1.1], [L + side * 0.45, -0.2]], q = pts[Math.round(f * 3)]; return { lat: q[0], dy: q[1], u: f }; }, { vScale: 6 }), wallMat)));
-        root.add(new THREE.Mesh(strip(track, i0, len, 1, (i, f) => ({ lat: face(i) + side * 0.2, dy: 1.1 + f * 3.2, u: f * 3.2 / 1.2 }), { vScale: 1.2 }), fenceMat));
+        // drawn after everything solid and without depth: what is seen through the wire
+        // keeps its own motion in the temporal pass and stays sharp
+        const wire = new THREE.Mesh(strip(track, i0, len, 1, (i, f) => ({ lat: face(i) + side * 0.2, dy: 1.1 + f * 3.2, u: f * 3.2 / 1.2 }), { vScale: 1.2 }), fenceMat); wire.renderOrder = 20; root.add(wire);
       }
     } else {
       // armco: two steel rails + posts

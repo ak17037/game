@@ -125,11 +125,17 @@ async function init() {
     if (R?.texture) env.reflect(m.root, R.texture);
     m.root.traverse((o) => { if (o.isMesh) for (const mt of [].concat(o.material)) { if (night) lampLit(mt); const users = carMats.get(mt) || carMats.set(mt, new Set()).get(mt); users.add(m); } });
     m.root.rotation.order = 'YXZ';
+    m.root.traverse((o) => { if (o.isMesh && !o.material.transparent) o.renderOrder = -3; }); // in front of nearly everything: draw first
     env.scene.add(m.root);
     models.set(e, m);
   }
   for (const m of models.values()) m.inLight = { value: new THREE.Vector4(1, 0, 0, 0) };
   for (const [mt, users] of carMats) indoorLit(mt, { probe: !!R?.texture && mt.envMap === R.texture, noSun: !night && (!wet || !env.shadows.castShadow), own: users.size === 1 ? [...users][0].inLight : null });
+  { // cars move on their own: the temporal pass follows each inside its box
+    const b = new THREE.Box3(), s = new THREE.Vector3(), I = new THREE.Matrix4(), M4 = new THREE.Matrix4();
+    for (const m of models.values()) { m.root.updateMatrixWorld(true); I.copy(m.root.matrixWorld).invert(); b.makeEmpty(); m.root.traverse((o) => { if (!o.isMesh || (o.material.transparent && !o.castShadow)) return; o.geometry.boundingBox || o.geometry.computeBoundingBox(); b.union(o.geometry.boundingBox.clone().applyMatrix4(M4.multiplyMatrices(I, o.matrixWorld))); }); b.getSize(s); const half = new THREE.Vector3(Math.min(s.x / 2, 1.25) + 0.05, Math.min(b.max.y, 1.6) / 2 + 0.02, Math.min(s.z / 2, 3) + 0.05); env.pipeline.temporal.movers.push({ root: m.root, half, mid: new THREE.Vector3(0, half.y + 0.03, (b.max.z + b.min.z) / 2) }); }
+  }
+  env.shadows.movers = [...models.values()].map((m) => m.root); env.shadows.statics = env.scene.children.filter((o) => !o.isLight && !env.shadows.movers.includes(o));
   if (race.entries.length > 1) carPics = new CarPictures(env.renderer, env.scene, race.entries, models, night);
   await step('Particles, skid marks and weather…', 0.82);
   const fx = settings.particles !== false;
@@ -498,7 +504,7 @@ let lampTimer = 0;
 // Once taken, a step is only reversed 10 % closer in, so nothing flickers at an edge.
 const PICTURE = 3;
 function carDetail(m, mine, dist) {
-  const q = env.qualityName, full = q === 'low' ? 0 : mine ? 26 : q === 'medium' ? 0 : 12, far = carPics && !m._ghost ? (q === 'low' ? 170 : q === 'medium' ? 230 : 320) : Infinity;
+  const q = env.qualityName, full = q === 'low' ? 0 : mine ? (q === 'medium' ? 4.6 : 26) : q === 'medium' ? 0 : 12, far = carPics && !m._ghost ? (q === 'low' ? 170 : q === 'medium' ? 230 : 320) : Infinity;
   const steps = m.supercar ? [full, q === 'low' ? 30 : q === 'medium' ? 45 : 80, far] : mine ? [Infinity, Infinity, far] : [35, 140, far], was = m.step ?? 0;
   let l = 0; while (l < PICTURE && dist >= steps[l] * (l < was ? 0.9 : 1)) l++; return m.step = l;
 }
@@ -718,7 +724,7 @@ function frame(now) {
     if (env.downgraded && !env._told && race.time > 8 && env.dyn.shed.length >= 2) {
       // tell the driver once the guard has had to give up more than the first effect
       env._told = true;
-      race.message(`Holding 60 fps: ${env.dyn.shed.join(', ')} reduced. A lower preset in Settings gives a sharper picture on this graphics card.`, 'info');
+      race.message(`Holding 60 fps: ${env.dyn.shed.join(', ')} reduced. A lower preset in Settings runs smoother on this graphics card.`, 'info');
     }
   }
   tick(clamp(dt, 0, 0.05), now);

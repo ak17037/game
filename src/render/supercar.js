@@ -223,7 +223,7 @@ export function buildSupercar(car, colors, number, opts = {}) {
   const mesh = ({ name, geo }, level, axle = 0) => {
     const o = new THREE.Mesh(geo, name === 'M_BrakeDisc' ? discs[axle] : M(name) || M('M_InteriorPlastic'));
     o.name = name;
-    o.castShadow = level === 0 ? CASTERS.has(name) : level === 1 && (name === 'M_CarPaint' || name === 'M_TyreRubber' || name === 'M_GlossBlack');
+    o.castShadow = level < 2 && CASTERS.has(name); // the cabin too: sun through the glass roof would leave a hole
     if (o.castShadow) o.customDepthMaterial = shadowMat;
     o.receiveShadow = !NO_AO.has(name);
     if (name === 'M_Glass') o.renderOrder = 2;

@@ -2,7 +2,7 @@
 import { load, save, currentCar, formatTime, recordKey } from '../core/store.js';
 import { TRACKS, MODES, WEATHER, TIMES, DIFFICULTY, POINTS, setWorldSeed } from '../core/data.js';
 import { cityName, cityCharacter, cleanSeed } from '../core/seed.js';
-import { mountNav, $, h, esc, segmented, toggle, slider, field, kv, hiDPI, toast } from '../ui/ui.js';
+import { mountNav, $, $$, h, esc, segmented, toggle, slider, field, kv, hiDPI, toast } from '../ui/ui.js';
 import { getTrack, drawTrackMap } from '../ui/trackmap.js';
 import { page } from '../core/pages.js';
 

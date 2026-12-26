@@ -1,6 +1,7 @@
 // Procedural textures drawn by the GPU at load time: large, seamless and with mip
 // levels, in a millisecond or two each.
 import * as THREE from 'three';
+import { sharp } from '../sharp.js';
 import { FullScreenQuad } from 'three/addons/postprocessing/Pass.js';
 import { VERT } from '../post/shaders.js';
 
@@ -20,7 +21,7 @@ vec3 cells(vec2 p, vec2 per){ vec2 n = floor(p), f = fract(p), mg = vec2(0), mr 
   return vec3(sqrt(md), e, id); }
 `;
 
-export function bake(renderer, body, size, { height = size, uniforms = {}, wrap = THREE.RepeatWrapping, aniso = 8, type = THREE.UnsignedByteType, name = 'baked', mips = true } = {}) {
+export function bake(renderer, body, size, { height = size, uniforms = {}, wrap = THREE.RepeatWrapping, aniso = sharp.aniso, type = THREE.UnsignedByteType, name = 'baked', mips = true } = {}) {
   const rt = new THREE.WebGLRenderTarget(size, height, { type, format: THREE.RGBAFormat, depthBuffer: false, generateMipmaps: mips, minFilter: mips ? THREE.LinearMipmapLinearFilter : THREE.LinearFilter, magFilter: THREE.LinearFilter, wrapS: wrap, wrapT: wrap, anisotropy: aniso });
   const mat = new THREE.ShaderMaterial({ glslVersion: THREE.GLSL3, vertexShader: VERT, fragmentShader: `${NOISE}\nin vec2 vUv; out vec4 outColor;\n${body}`, uniforms, depthTest: false, depthWrite: false, toneMapped: false, blending: THREE.NoBlending });
   const quad = new FullScreenQuad(mat), prev = renderer.getRenderTarget(), auto = renderer.shadowMap.autoUpdate;
