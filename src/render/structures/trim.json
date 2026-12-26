@@ -1,0 +1,6 @@
+{
+  "size": 2048,
+  "metres": 4,
+  "rows": [["concrete", 384], ["stone", 192], ["tiles", 192], ["brick", 192], ["barrier", 192], ["rib", 128], ["panel", 128], ["walkway", 128], ["signs", 128], ["curb", 64], ["rivet", 64], ["grate", 64], ["cable", 64], ["hazard", 64], ["moulding", 64]],
+  "signs": ["exit", "arrow", "sos", "phone", "fire", "clear", "warn", "blank"]
+}

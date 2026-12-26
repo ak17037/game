@@ -40,11 +40,22 @@ vec3 windMove( vec3 at, vec3 p, float flex, float tall ) {
 }`;
 
 const VERT_PARS = `
-attribute vec3 aFlag;
+attribute vec4 aFlag; // w: share of ambient light baked in Blender, 1 where nothing was
 attribute vec2 aCell;
+varying float vBake;
 varying float vLit;
 varying float vRise;
 `;
+
+// Two levels of detail swap by dissolving into each other over a stretch of road:
+// aLod = (distance of the change, -1 for the finer model that leaves, +1 for the
+// coarser one that comes, 0 = no change going on).
+const FADE = '{ float h = fract( 52.9829189 * fract( dot( gl_FragCoord.xy, vec2( 0.06711056, 0.00583715 ) ) ) ); if ( vLod.y > 0.5 ? h >= vLod.x : vLod.y < - 0.5 && h < vLod.x ) discard; }';
+function fading(sh, uniforms) {
+  sh.uniforms.uLodZoom = uniforms.uLodZoom;
+  sh.vertexShader = `attribute vec2 aLod; varying vec2 vLod; uniform float uLodZoom;\n${after(sh.vertexShader, '#include <begin_vertex>', '#ifdef USE_INSTANCING\n	vLod = vec2( smoothstep( aLod.x * 0.93, aLod.x * 1.07, distance( cameraPosition, instanceMatrix[ 3 ].xyz ) * uLodZoom ), aLod.y );\n#endif')}`;
+  sh.fragmentShader = `varying vec2 vLod;\n${after(sh.fragmentShader, '#include <clipping_planes_fragment>', FADE)}`;
+}
 
 function vertex(sh, { leaf, sway, uniforms }) {
   if (leaf && sway) { sh.uniforms.uWind = uniforms.uWind; }
@@ -61,7 +72,7 @@ function vertex(sh, { leaf, sway, uniforms }) {
   vColor.rgb = color * mix( vec3( 1.0 ), instanceColor.rgb, aFlag.x );
 #endif`);
   v = after(v, '#include <begin_vertex>', `
-  vLit = 1.0; vRise = 0.0;
+  vLit = 1.0; vRise = 0.0; vBake = aFlag.w;
 #ifdef USE_INSTANCING
   vRise = ( instanceMatrix * vec4( position, 0.0 ) ).y;
   if ( aFlag.z > 0.5 ) vLit = step( 0.52, fract( sin( aFlag.z * 12.9898 + dot( floor( instanceMatrix[ 3 ].xz ), vec2( 0.137, 0.311 ) ) ) * 43758.5453 ) );
@@ -100,7 +111,8 @@ function solidFragment(sh, { night, reliefMap, steps }) {
 #endif
 	totalEmissiveRadiance *= vLit;`);
   if (night) f = after(f, '#include <lights_fragment_end>', '	reflectedLight.indirectDiffuse += material.diffuseColor * lampLight( vHrWorld, vRise );');
-  sh.fragmentShader = f;
+  f = after(f, '#include <lights_fragment_end>', '	reflectedLight.indirectDiffuse *= 0.06 + 0.94 * vBake; reflectedLight.indirectSpecular *= smoothstep( 0.0, 0.55, vBake );');
+  sh.fragmentShader = `varying float vBake;\n${f}`;
 }
 
 function leafFragment(sh, { night, uniforms }) {
@@ -122,20 +134,24 @@ function leafFragment(sh, { night, uniforms }) {
 }
 
 export function sceneryMaterials({ renderer, city, foliage, night, wet, sway, steps = 1, wind = 0.5 }) {
-  const uniforms = { uWind: { value: new THREE.Vector4(0.83, 0.56, wind, 0) }, uLeaf: { value: new THREE.Vector2(night ? 0 : 1, 0) } };
+  const uniforms = { uWind: { value: new THREE.Vector4(0.83, 0.56, wind, 0) }, uLeaf: { value: new THREE.Vector2(night ? 0 : 1, 0) }, uLodZoom: { value: 1 } };
   const reliefMap = steps > 0 ? relief(renderer, city.map, city.map.image.width) : null;
-  const solid = patch(new THREE.MeshStandardMaterial({
+  const solidBase = () => new THREE.MeshStandardMaterial({
     map: city.map, vertexColors: true, roughness: wet ? 0.74 : 0.82, metalness: 0, envMapIntensity: 1,
     emissive: night && city.glow ? 0xffffff : 0x000000, emissiveMap: night ? city.glow : null, emissiveIntensity: night ? 1.15 : 1,
-  }), `solid-${night ? 1 : 0}-${reliefMap ? steps : 'n'}`, (sh) => { vertex(sh, {}); if (night) worldPos(sh); solidFragment(sh, { night, reliefMap, steps }); });
+  });
+  const solidKey = `solid-${night ? 1 : 0}-${reliefMap ? steps : 'n'}`, solidEdit = (sh) => { vertex(sh, {}); if (night) worldPos(sh); solidFragment(sh, { night, reliefMap, steps }); };
+  // the dissolving twin is used only while something changes its level of detail:
+  // discarding pixels costs the GPU its early depth test
+  const solid = patch(solidBase(), solidKey, solidEdit), solidFade = patch(solidBase(), `${solidKey}-fade`, (sh) => { solidEdit(sh); fading(sh, uniforms); });
   const leafy = patch(new THREE.MeshStandardMaterial({
     map: foliage, vertexColors: true, alphaTest: 0.5, side: THREE.DoubleSide, roughness: 0.86, metalness: 0, envMapIntensity: 0.9,
-  }), `leaf-${sway ? 1 : 0}-${night ? 1 : 0}`, (sh) => { vertex(sh, { leaf: true, sway, uniforms }); if (night) worldPos(sh); leafFragment(sh, { night, uniforms }); });
+  }), `leaf-${sway ? 1 : 0}-${night ? 1 : 0}`, (sh) => { vertex(sh, { leaf: true, sway, uniforms }); if (night) worldPos(sh); leafFragment(sh, { night, uniforms }); fading(sh, uniforms); });
   leafy.shadowSide = THREE.DoubleSide;
   // shadows move with the leaves that cast them
   const leafyDepth = patch(new THREE.MeshDepthMaterial({ map: foliage, alphaTest: 0.5, side: THREE.DoubleSide }), `leaf-depth-${sway ? 1 : 0}`, (sh) => { vertex(sh, { leaf: true, sway, uniforms }); });
   // rain soaks in: wet walls and leaves are a little darker than dry ones
-  if (wet) for (const m of [solid, leafy]) m.color.setScalar(0.85);
-  solid.name = 'scenery-solid'; leafy.name = 'scenery-foliage';
-  return { solid, leafy, leafyDepth, uniforms, dispose() { solid.dispose(); leafy.dispose(); leafyDepth.dispose(); reliefMap?.userData.target.dispose(); } };
+  if (wet) for (const m of [solid, solidFade, leafy]) m.color.setScalar(0.85);
+  solid.name = 'scenery-solid'; solidFade.name = 'scenery-solid-fade'; leafy.name = 'scenery-foliage';
+  return { solid, solidFade, leafy, leafyDepth, uniforms, dispose() { solid.dispose(); solidFade.dispose(); leafy.dispose(); leafyDepth.dispose(); reliefMap?.userData.target.dispose(); } };
 }

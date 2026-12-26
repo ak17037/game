@@ -40,8 +40,8 @@ export class Reflections {
 
   // draw the scene without the camera-dependent scenery, shadows left as they are
   draw(env, cam, target, face = 0) {
-    const r = this.renderer, sc = env.scenery, s = env.scene; r.setRenderTarget(target, face);
-    const auto = r.autoClear; r.autoClear = true; r.render(s, cam); r.autoClear = auto; void sc;
+    const r = this.renderer, s = env.scene; r.setRenderTarget(target, face);
+    const auto = r.autoClear; r.autoClear = true; r.render(s, cam); r.autoClear = auto;
   }
 
   update(env, camera, fx) {
@@ -94,6 +94,6 @@ export class Reflections {
 }
 
 // Glass of a mirror: shows the picture from behind, reversed left to right.
-export function mirrorMaterial(target, wet = false) {
-  const m = new THREE.MeshBasicMaterial({ map: target.texture, color: 0xe9eef2, fog: false, toneMapped: false }); m.name = 'M_MirrorView'; void wet; return m;
+export function mirrorMaterial(target) {
+  const m = new THREE.MeshBasicMaterial({ map: target.texture, color: 0xe9eef2, fog: false, toneMapped: false }); m.name = 'M_MirrorView'; return m;
 }

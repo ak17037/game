@@ -1,12 +1,13 @@
 // 2D circuit drawings for the menus: plan view with sectors, DRS zones,
 // corner numbers and pit lane, plus an elevation profile.
 import { Track } from '../core/track.js';
-import { trackById } from '../core/data.js';
+import { trackById, getWorldSeed } from '../core/data.js';
 
 const cache = new Map();
 export function getTrack(id) {
-  if (!cache.has(id)) cache.set(id, new Track(trackById(id)));
-  return cache.get(id);
+  const def = trackById(id), key = def.generated ? `${id}:${getWorldSeed()}` : id;
+  if (!cache.has(key)) cache.set(key, new Track(def));
+  return cache.get(key);
 }
 
 const SECTOR_COLORS = ['#ff3b2f', '#2ee6c5', '#ffd23f'];

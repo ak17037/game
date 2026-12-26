@@ -9,13 +9,22 @@ import { speedProfile } from '../core/ai.js';
 import { Environment } from '../render/env.js';
 import { buildWorld } from '../render/world.js';
 import { buildCar, loadCarModels } from '../render/carModel.js';
-import { SkidMarks, Particles, Rain } from '../render/effects.js';
+import { SkidMarks, Rain } from '../render/effects.js';
+import { CarPictures } from '../render/carPictures.js';
+import { ParticlePool, pools } from '../render/pool.js';
 import { Reflections, mirrorMaterial } from '../render/reflections.js';
 import { Steam, Motes, HeatHaze, softUniforms } from '../render/atmosphere.js';
 import { CarMotion } from '../render/motion.js';
 import { puddleAt } from '../render/surface/road.js';
 import { lampLit } from '../render/surface/lampMap.js';
 import { PhotoMode } from '../game/photo.js';
+import { packed } from '../render/pack.js';
+import { worldKit } from '../render/structures/kit.js';
+import { loadBake } from '../render/scenery/bakedLight.js';
+import { assetBase } from '../render/loader.js';
+import { indoorLit, indoorAt } from '../render/structures/indoor.js';
+import { cleanSeed, cityCharacter } from '../core/seed.js';
+import { getWorldSeed, setWorldSeed } from '../core/data.js';
 import { Input, driverAssist } from '../game/input.js';
 import { CameraRig } from '../game/camera.js';
 import { AudioEngine } from '../game/audio.js';
@@ -44,7 +53,13 @@ if (mode === 'championship') {
   if (!champ || champ.round >= champ.tracks.length) { location.href = page('events'); throw new Error('no championship'); }
   trackId = champ.tracks[champ.round];
 }
-const trackDef = trackById(trackId);
+// race.html?seed=123 tries out a world without saving it
+const asked = new URLSearchParams(location.search).get('seed');
+if (asked) setWorldSeed(cleanSeed(asked));
+const worldSeed = getWorldSeed();
+const kitLoad = location.protocol === 'file:' ? Promise.resolve(null) : worldKit().catch((e) => { console.warn('world kit not loaded:', e?.message || e); return null; });
+const bakeLoad = location.protocol === 'file:' ? Promise.resolve(null) : loadBake(assetBase()).catch(() => null);
+let trackDef = trackById(trackId);
 const car = carById(save0.garage.carId);
 const colors = save0.garage.colors[car.id] || { body: car.color, accent: car.accent };
 const setup = currentSetup();
@@ -74,13 +89,15 @@ const models = new Map();
 let skids, smoke, sparks, spray, rain, ghost = null, lineMesh = null;
 let paused = false, finished = false, started = false, finishScheduled = false;
 let flash = 0;
-let fxScene = null, steam = null, motes = null, haze = null, motion = null, photo = null, drops = null;
+let fxScene = null, steam = null, motes = null, haze = null, motion = null, photo = null, drops = null, debris = null, carPics = null;
 const assistState = {};
 
 async function init() {
   document.getElementById('evTitle').textContent = `${trackDef.name} · ${MODES[mode].name}`;
-  document.getElementById('evSub').textContent = `${car.name} · ${laps} lap${laps > 1 ? "s" : ""} · ${WEATHER[weatherId].name} · ${TIMES[timeId].name}`;
+  document.getElementById('evSub').textContent = `${trackDef.generated ? `${cityCharacter(worldSeed).name} · seed ${worldSeed} · ` : ''}${car.name} · ${laps} lap${laps > 1 ? "s" : ""} · ${WEATHER[weatherId].name} · ${TIMES[timeId].name}`;
   await step('Surveying circuit…', 0.1);
+  const kit = await kitLoad;
+  if (!kit) trackDef = Object.assign(Object.create(trackDef), { tunnels: [] }); // without its model a tunnel must not exist for the physics either
   track = new Track(trackDef);
   await step('Gridding cars…', 0.22);
   race = new Race(track, cfg);
@@ -94,45 +111,53 @@ async function init() {
   if (R && env.dyn.shed.includes('reflections')) R.reduce();
   await step('Building terrain, barriers and grandstands…', 0.5);
   const quality = env.qualityName;
-  world = await buildWorld(env.scene, track, { theme: trackDef.theme, night, wet, quality, pause: yieldTask, renderer: env.renderer, settings, features: env.q, shadows: env.shadows, reflective: !!env.reflections, wind: WEATHER[weatherId].wet ? 1.1 : timeId === 'morning' ? 0.35 : 0.6 });
+  world = await buildWorld(env.scene, track, { theme: trackDef.theme, night, wet, quality, pause: yieldTask, renderer: env.renderer, settings, features: env.q, kit, ao: await bakeLoad, seed: worldSeed, shadows: env.shadows, reflective: !!env.reflections, wind: WEATHER[weatherId].wet ? 1.1 : timeId === 'morning' ? 0.35 : 0.6 });
   env.attachScenery(world.scenery);
   if (wet && R?.texture) env.reflect(world.road, R.texture, true); // the wet road mirrors what stands around the car
   // water, smoke and steam are drawn over the resolved picture and read its depth
   fxScene = new THREE.Scene();
   env.pipeline.late.push(world.water.scene, fxScene);
   await step('Preparing cars…', 0.7);
+  const carMats = new Map(); // material -> the cars that wear it
   await loadCarModels(race.entries.map((e) => e.car.id));
   for (const e of race.entries) {
     const m = buildCar(e.car, { ...(e.isPlayer ? colors : null), body: e.color, accent: e.accent }, e.number, { rearWing: e.setup.rearWing, headlight: e.isPlayer && (night || wet), live: e.isPlayer, mirrors: e.isPlayer && R?.mirrors ? { targets: R.mirrors.map((k) => k.rt), materials: R.mirrors.map((k) => mirrorMaterial(k.rt)) } : null });
     if (R?.texture) env.reflect(m.root, R.texture);
-    if (night) m.root.traverse((o) => { if (o.isMesh) for (const mt of [].concat(o.material)) lampLit(mt); });
+    m.root.traverse((o) => { if (o.isMesh) for (const mt of [].concat(o.material)) { if (night) lampLit(mt); const users = carMats.get(mt) || carMats.set(mt, new Set()).get(mt); users.add(m); } });
     m.root.rotation.order = 'YXZ';
     env.scene.add(m.root);
     models.set(e, m);
   }
+  for (const m of models.values()) m.inLight = { value: new THREE.Vector4(1, 0, 0, 0) };
+  for (const [mt, users] of carMats) indoorLit(mt, { probe: !!R?.texture && mt.envMap === R.texture, noSun: !night && (!wet || !env.shadows.castShadow), own: users.size === 1 ? [...users][0].inLight : null });
+  if (race.entries.length > 1) carPics = new CarPictures(env.renderer, env.scene, race.entries, models, night);
   await step('Particles, skid marks and weather…', 0.82);
   const fx = settings.particles !== false;
   skids = new SkidMarks(env.scene, quality === 'low' ? 1500 : 4000);
-  smoke = new Particles(fxScene, fx ? 900 : 120);
-  sparks = new Particles(fxScene, fx ? 400 : 80, true);
-  spray = wet ? new Particles(fxScene, fx ? 1400 : 200) : null;
+  // every short-lived thing comes from a pool; limits follow the quality level
+  const share = !fx ? 0.15 : quality === 'low' ? 0.5 : quality === 'medium' ? 0.8 : quality === 'ultra' ? 1.5 : 1.1, lim = (n) => Math.round(n * share);
+  smoke = new ParticlePool(fxScene, { kind: 'puff', name: 'smoke', start: 96, limit: lim(800) });
+  sparks = new ParticlePool(fxScene, { kind: 'streak', name: 'sparks', start: 64, limit: lim(480), gravity: -9.8, drag: 0.6, additive: true, bounce: 0.35 });
+  debris = new ParticlePool(fxScene, { kind: 'shard', name: 'debris', start: 32, limit: lim(160), gravity: -9.8, drag: 0.35, bounce: 0.42 });
+  spray = wet ? new ParticlePool(fxScene, { kind: 'puff', name: 'spray', start: 256, limit: lim(1300) }) : null;
   // droplets: thrown up by splashes, they fall back at once
-  drops = new Particles(fxScene, fx ? 260 : 60); drops.gravity = -9.8; drops.drag = 0.5;
+  drops = new ParticlePool(fxScene, { kind: 'streak', name: 'drops', start: 48, limit: lim(260), gravity: -9.8, drag: 0.5 });
   const dropLum = night ? 0.16 : 0.8;
   world.water.onSplash = (x, y, z, k) => { for (let q = 0; q < 5 + k * 12; q++) { const a = Math.random() * 6.283, o = 0.3 + Math.random() * 1.1 * k; drops.emit(x + Math.cos(a) * 0.08, y + 0.05, z + Math.sin(a) * 0.08, Math.cos(a) * o, 1.4 + Math.random() * 2.4 * k, Math.sin(a) * o, 0.05 + Math.random() * 0.05, 0.45 + Math.random() * 0.35, 0.75, dropLum, dropLum, dropLum, 0); } };
   buildAir(night, wet);
   rain = wet ? new Rain(env.scene, quality === 'low' ? 2500 : quality === 'medium' ? 4000 : 6000) : null;
+  if (rain) rain.opacity0 = night ? 0.35 : rain.lines.material.opacity;
   if (rain && night) { rain.lines.material.color.setHex(0x4a5566); rain.lines.material.opacity = 0.35; }
   buildRacingLine();
   if (mode === 'timetrial' && rules.ghost) buildGhost();
   await step('Calibrating controls…', 0.94);
   rig = new CameraRig(track, settings);
   photo = new PhotoMode({
-    env, camera: rig.camera, target: () => { const q = pose(race.player); return photoAt.set(q.x, q.y + 0.6, q.z); }, groundAt: world.heightFn,
+    env, camera: rig.camera, target: () => { const q = pose(race.player); return photoAt.set(q.x, q.y + 0.6, q.z); }, groundAt: world.groundAt, keepIn: keepInTunnel,
     onChange: () => tick(0), onExit: () => { document.body.classList.remove('photo-on'); rig.init = false; last = performance.now(); },
   });
   input = new Input(settings);
-  audio = new AudioEngine(settings);
+  audio = new AudioEngine(settings, { theme: trackDef.theme, night, wet, seed: worldSeed });
   hud = new HUD(document.getElementById('hud'), race, settings);
   bindInput();
   resize();
@@ -160,6 +185,29 @@ async function init() {
 }
 
 // ------------------------------------------------------------------ helpers
+// a free camera inside a tunnel stays inside
+const inQ = {};
+function keepInTunnel(p) {
+  if (!world.tunnels.list.length) return; const q = track.project(p.x, p.z, -1, inQ), k = track.tunnel[q.i]; if (!k || p.y > q.y + track.tunnels[k - 1].crown + 2) return;
+  const lim = track.tunnels[k - 1].wall - 0.35, over = Math.abs(q.lat) - lim; if (over > 0 && over < 3) { const m = Math.sign(q.lat) * over; p.x -= track.nx[q.i] * m; p.z -= track.nz[q.i] * m; }
+  p.y = Math.min(p.y, q.y + track.ceiling(q.i, Math.min(lim, Math.abs(q.lat))) - 0.3);
+}
+// Eyes and cameras adapt: dark right after the portal, then the picture opens up; at
+// the exit the daylight is dazzling for a moment.
+let adapted = 1, skyNow = 1;
+function tunnelLight(dt) {
+  const here = world.tunnels.update(rig.camera);
+  skyNow = here ? world.tunnels.skyAt(here.s) : 1;
+  const want = 1 + (env.night ? 0.15 : timeId === 'noon' ? 1.9 : 1.35) * (1 - skyNow);
+  adapted += (want - adapted) * (dt ? 1 - Math.exp(-dt / (want > adapted ? 0.85 : 0.38)) : needsAdapt ? 1 : 0); needsAdapt = false;
+  env.pipeline.adapt = adapted; env.pipeline.sky = skyNow;
+  if (rain) { rain.lines.material.opacity = rain.opacity0 * Math.min(1, skyNow * 1.6); rain.lines.visible = skyNow > 0.05; }
+  if (motes) motes.points.visible = skyNow > 0.4;
+  audio.setSpace(1 - world.tunnels.skyAt(race.player.vehicle.q.s || 0));
+}
+let needsAdapt = true;
+// what the music listens to: speed, a rival close by, the last lap
+const raceEnergy = (v, rival) => clamp(v.speed / 75 * 0.6 + Math.max(0, 1 - rival / 40) * 0.25 + (race.phase === 'green' && !race.timeTrial && race.player.lap >= race.laps - 1 ? 0.2 : 0), 0, 1);
 const photoAt = new THREE.Vector3();
 // steam, dust in the light, shimmer above hot exhausts, and motion vectors
 function buildAir(night, wet) {
@@ -172,7 +220,7 @@ function buildAir(night, wet) {
   }
   if (!night && !wet && !env.deck && q.rays && rich) { motes = new Motes(q.steam * 26); motes.mat.uniforms.uSunDir.value.copy(env.lightDir); motes.mat.uniforms.uColor.value.copy(env.sun.color).multiplyScalar(1.1); fxScene.add(motes.points); }
   if (P.f.haze) { haze = new HeatHaze(); P.hazePass = haze.pass; }
-  if (P.f.velocity) { motion = new CarMotion(P); for (const e of race.entries) motion.add(models.get(e), e.car); P.velocityPass = motion.pass; }
+  if (P.f.velocity) { motion = new CarMotion(P); for (const e of race.entries) motion.add(models.get(e)); P.velocityPass = motion.pass; }
 }
 const hotV = new THREE.Vector3(), shutterFor = (dt) => clamp(0.5 / 60 / Math.max(dt, 1 / 240), 0.12, 0.8);
 function airEffects(dt, scale) {
@@ -362,6 +410,7 @@ function bindInput() {
   });
   input.on('drs', () => { const v = pv(); if (v.drsAvailable) v.drsOpen = !v.drsOpen; });
   input.on('mute', () => { const m = audio.toggleMute(); race.message(m ? 'Audio muted' : 'Audio on', 'info'); });
+  input.on('music', () => { const on = (settings.musicVolume ?? 0.45) > 0; if (on) musicWas = settings.musicVolume; settings.musicVolume = on ? 0 : musicWas || 0.45; persistSettings(); race.message(on ? 'Music off' : 'Music on', 'info'); });
   input.on('stats', () => { settings.showStats = !settings.showStats; if (settings.showStats) statsText = sceneryStats(); persistSettings(); });
   input.on('photo', () => togglePhoto());
   input.on('tower', () => document.getElementById('hud').classList.toggle('compact'));
@@ -443,18 +492,23 @@ function pauseInfo() {
 // ------------------------------------------------------------------ rendering per frame
 const tmpV = new THREE.Vector3();
 let lampTimer = 0;
-// The full hypercar model is only worth its cost close to the camera: the player's
-// car keeps it (except on Low), rivals get it alongside on High and Ultra.
-function supercarDetail(mine, dist) {
-  const q = env.qualityName, full = q === 'low' ? 0 : mine ? 26 : q === 'medium' ? 0 : 12;
-  return dist < full ? 0 : dist < (q === 'low' ? 30 : q === 'medium' ? 45 : 80) ? 1 : 2;
+// Distances at which a car changes to its next simpler form. The full hypercar model
+// is only worth its cost close to the camera: the player's car keeps it (except on
+// Low), rivals get it alongside on High and Ultra. The last step is a picture.
+// Once taken, a step is only reversed 10 % closer in, so nothing flickers at an edge.
+const PICTURE = 3;
+function carDetail(m, mine, dist) {
+  const q = env.qualityName, full = q === 'low' ? 0 : mine ? 26 : q === 'medium' ? 0 : 12, far = carPics && !m._ghost ? (q === 'low' ? 170 : q === 'medium' ? 230 : 320) : Infinity;
+  const steps = m.supercar ? [full, q === 'low' ? 30 : q === 'medium' ? 45 : 80, far] : mine ? [Infinity, Infinity, far] : [35, 140, far], was = m.step ?? 0;
+  let l = 0; while (l < PICTURE && dist >= steps[l] * (l < was ? 0.9 : 1)) l++; return m.step = l;
 }
 function syncModels(dt) {
   const night = env.night, wet = WEATHER[weatherId].wet > 0;
+  const zoom = Math.tan(rig.camera.fov * Math.PI / 360) / 0.6; carPics?.begin(); let at = -1;
   for (const e of race.entries) {
-    const m = models.get(e), v = e.vehicle;
+    at++; const m = models.get(e), v = e.vehicle;
     const ps = pose(e);
-    m.root.position.set(ps.x, ps.y, ps.z);
+    m.root.position.set(ps.x, ps.y, ps.z); indoorAt(ps.x, ps.y + 0.5, ps.z, m.inLight.value);
     m.root.rotation.y = ps.yaw;
     // pitch the chassis with the road gradient along the car's heading
     const along = Math.cos(ps.yaw - track.heading[v.q.i >= 0 ? v.q.i : 0]);
@@ -466,6 +520,7 @@ function syncModels(dt) {
       if (ev.type === 'wall' && ev.speed > 2.5) { onImpact(e, ev.speed, ev.x, ev.z); if (e.isPlayer) input.rumble(Math.min(1, ev.speed / 12), 0.6, 120 + Math.min(300, ev.speed * 25)); }
       else if (ev.type === 'wall' && ev.scrape > 5 && ev.kind !== 'tyres' && Math.random() < 0.6) {
         // bodywork grinding along steel or concrete
+        if (e.isPlayer) { audio.drag(ev.scrape); if (Math.random() < 0.3) audio.oneShot('spark', 1); }
         const n = Math.min(6, 1 + Math.round(ev.scrape / 8));
         for (let k = 0; k < n; k++) sparks.emit(ev.x, v.y + 0.25, ev.z, v.vx * 0.7 + (Math.random() - 0.5) * 3, Math.random() * 2.5, v.vz * 0.7 + (Math.random() - 0.5) * 3, 0.14, 0.2 + Math.random() * 0.3, 1, 1, 0.6, 0.22, 0);
       }
@@ -474,15 +529,15 @@ function syncModels(dt) {
     v.events.length = 0;
     if (!v.p.ev && v.limiter > 0.05) flame = Math.max(flame, 0.6);
     if (!v.p.ev && v.controls.throttle < 0.05 && v.rpm > v.p.engine.redline * 0.7 && Math.random() < 0.08) { flame = Math.max(flame, 0.7); if (e.isPlayer) audio.oneShot('pop', 0.35); }
-    const cd = camDist(ps.x, ps.z);
-    m.setDetail(m.supercar ? supercarDetail(e.isPlayer, cd) : e.isPlayer || cd < 35 ? 0 : cd < 140 ? 1 : 2);
-    m.update(v, { night, wet, flame });
+    const detail = carDetail(m, e.isPlayer, camDist(ps.x, ps.z) * zoom);
+    if (detail === PICTURE) { m.root.visible = false; carPics.add(at, ps.x, ps.y, ps.z, ps.yaw); } else { m.setDetail(detail); m.update(v, { night, wet, flame }); }
     // ghosting cars (recovered / pit lane) fade slightly
     if (e.vehicle.ghost !== m._ghost) {
       m._ghost = e.vehicle.ghost;
       m.mats.paint.transparent = m._ghost; m.mats.paint.opacity = m._ghost ? 0.55 : 1;
     }
   }
+  carPics?.end();
 }
 
 function onImpact(e, speed, x, z) {
@@ -490,6 +545,8 @@ function onImpact(e, speed, x, z) {
   const n = Math.min(40, Math.round(speed * 2));
   for (let k = 0; k < n; k++) sparks.emit(x, y, z, (Math.random() - 0.5) * 10 + e.vehicle.vx * 0.4, Math.random() * 6, (Math.random() - 0.5) * 10 + e.vehicle.vz * 0.4, 0.22, 0.25 + Math.random() * 0.4, 1, 1, 0.55, 0.2, 0);
   for (let k = 0; k < 6; k++) smoke.emit(x, y, z, (Math.random() - 0.5) * 2, 1, (Math.random() - 0.5) * 2, 1.2, 1.4, 0.35, 0.55, 0.55, 0.55, 2.5);
+  // bits of bodywork, or rubber from a tyre wall
+  const paint = new THREE.Color(e.color); for (let k = 0; k < Math.min(14, speed * 0.7); k++) { const own = Math.random() < 0.5, c = own ? [paint.r * 0.8, paint.g * 0.8, paint.b * 0.8] : [0.05, 0.055, 0.06]; debris.emit(x, y, z, (Math.random() - 0.5) * 7 + e.vehicle.vx * 0.3, 1.5 + Math.random() * 4.5, (Math.random() - 0.5) * 7 + e.vehicle.vz * 0.3, 0.02 + Math.random() * 0.055, 1.6 + Math.random() * 1.6, 1, ...c, 0, (Math.random() - 0.5) * 24); }
   if (e.isPlayer || camDist(x, z) < 60) audio.oneShot('impact', speed);
   if (e.isPlayer) flash = Math.min(0.5, speed * 0.03);
 }
@@ -531,12 +588,13 @@ function wheelEffects(dt) {
         smoke.emit(x, v.y + 0.2, z, v.vx * 0.3 + (Math.random() - 0.5) * 2, 0.6 + Math.random() * 0.8, v.vz * 0.3 + (Math.random() - 0.5) * 2, 0.8, gravel ? 1.4 : 0.9, gravel ? 0.32 : 0.16, c[0] * lum, c[1] * lum, c[2] * lum, gravel ? 2.4 : 1.6);
       }
       // standing water: a splash to the side and rings on the surface
-      if (wet && d < 60 && Math.abs(w.lat) < track.halfW && v.speed > 1 && puddleAt(w.lat, v.q.s + w.pF * Math.cos(v.yaw - track.heading[v.q.i >= 0 ? v.q.i : 0]))) {
+      if (wet && d < 60 && track.sky[v.q.i >= 0 ? v.q.i : 0] > 0.5 && Math.abs(w.lat) < track.halfW && v.speed > 1 && puddleAt(w.lat, v.q.s + w.pF * Math.cos(v.yaw - track.heading[v.q.i >= 0 ? v.q.i : 0]))) {
+        if (e.isPlayer && v.speed > 8 && Math.random() < 0.06) audio.oneShot('splash', Math.min(1.4, v.speed / 30));
         world.water.ripples?.drop(x, z, 0.35, Math.min(0.9, 0.12 + v.speed * 0.02));
         if (spray && v.speed > 6) for (let k = 0; k < 2; k++) { const o = Math.sign(w.pL) * (1.5 + Math.random() * 2.5) * Math.min(1, v.speed / 25); spray.emit(x + cosY * o * 0.1, v.y + 0.06, z - sinY * o * 0.1, v.vx * 0.45 + cosY * o, 1.2 + Math.random() * 2.2, v.vz * 0.45 - sinY * o, 0.22, 0.45 + Math.random() * 0.25, 0.3, 0.86 * lum, 0.89 * lum, 0.94 * lum, 1.8); drops.emit(x + cosY * o * 0.1, v.y + 0.06, z - sinY * o * 0.1, v.vx * 0.5 + cosY * o * 1.3, 1.5 + Math.random() * 2.5, v.vz * 0.5 - sinY * o * 1.3, 0.05 + Math.random() * 0.05, 0.6, 0.7, 0.8 * lum, 0.83 * lum, 0.88 * lum, 0); }
       }
       // spray from the rear tyres in the wet
-      if (spray && !w.front && v.speed > 12 && d < 160) {
+      if (spray && !w.front && track.sky[v.q.i >= 0 ? v.q.i : 0] > 0.3 && v.speed > 12 && d < 160) {
         const n = Math.min(3, Math.floor(v.speed / 18));
         for (let k = 0; k < n; k++) spray.emit(x - sinY * 0.4, v.y + 0.25, z - cosY * 0.4, v.vx * 0.55 + (Math.random() - 0.5) * 3, 0.6 + Math.random() * 1.6, v.vz * 0.55 + (Math.random() - 0.5) * 3, 0.9, 0.7 + Math.random() * 0.5, 0.1, 0.82 * lum, 0.85 * lum, 0.9 * lum, 3.2);
       }
@@ -691,11 +749,17 @@ function simulate(dt) {
 }
 
 // Performance readout (I key), refreshed twice a second
+let musicWas = 0.45;
 let statsText = '', photoT = 0;
 const kilo = (n) => (n >= 1e6 ? `${(n / 1e6).toFixed(2)}M` : n >= 1e4 ? `${Math.round(n / 1e3)}k` : String(n));
 function sceneryStats() {
-  const s = world.scenery.stats, f = env.frameInfo;
-  return `chunks ${s.visibleChunks}/${s.chunks} · instances ${kilo(s.drawn)} drawn / ${kilo(s.loaded)} loaded · ${s.batches} batches · ${f.calls} draw calls · ${kilo(f.triangles)} triangles`;
+  const s = world.scenery.stats, f = env.frameInfo, sh = env.shadows.cost, mem = env.renderer.info.memory, heap = performance.memory ? ` · ${Math.round(performance.memory.usedJSHeapSize / 1048576)} MB heap` : '', live = pools.reduce((n, p) => n + p.n, 0), room = pools.reduce((n, p) => n + p.cap, 0);
+  return [
+    `${(1000 / Math.max(1, fps)).toFixed(1)} ms frame · ${env.dyn?.gpu ? `${env.dyn.gpu.toFixed(1)} ms GPU · ` : ''}${f.cpuMs.toFixed(1)} ms submit · ${f.calls} draw calls · ${kilo(f.triangles)} triangles`,
+    `chunks ${s.visibleChunks}/${s.chunks} · ${kilo(s.drawn)} of ${kilo(s.loaded)} instances · ${kilo(s.hidden + s.hiddenTiles)} hidden behind others · ${kilo(s.cards)} pictures · road pieces ${world.batches.stats.seen}/${world.batches.stats.sections}`,
+    `shadows ${sh.calls} calls ${sh.ms.toFixed(1)} ms · reflections ${f.reflectCalls} calls ${f.reflectMs.toFixed(1)} ms · particles ${live}/${room} slots`,
+    `${mem.geometries} geometries (packed ${(packed.before / 1048576).toFixed(1)} → ${(packed.after / 1048576).toFixed(1)} MB) · ${mem.textures} textures${heap}`,
+  ].join('\n');
 }
 
 function tick(dt, now = performance.now()) {
@@ -708,17 +772,19 @@ function tick(dt, now = performance.now()) {
   if (started && !paused) wheelEffects(dt);
   // camera
   const ps = pose(playerE);
-  if (photo.on) photo.update(Math.min(0.05, (now - photoT) / 1000 || 0)); else rig.update(dt, pv, ps, models.get(playerE), { lookBack: input.lookBack, groundAt: world.heightFn });
+  if (photo.on) photo.update(Math.min(0.05, (now - photoT) / 1000 || 0)); else rig.update(dt, pv, ps, models.get(playerE), { lookBack: input.lookBack, groundAt: world.groundAt });
   photoT = now;
   // particles
   const scale = window.innerHeight / (2 * Math.tan(THREE.MathUtils.degToRad(rig.camera.fov) / 2));
-  if (!paused) { smoke.update(dt, scale); sparks.update(dt, scale); drops.update(dt, scale); if (spray) spray.update(dt, scale); }
+  if (!paused) { const floor = pv.y + 0.03; smoke.update(dt); sparks.update(dt, floor); debris.update(dt, floor); drops.update(dt); if (spray) spray.update(dt); }
   if (rain && !paused) rain.update(dt, rig.camera.position, { x: pv.vx, z: pv.vz });
   // world animation, lights and flags
   tmpV.set(ps.x, ps.y, ps.z);
   env.followShadow(tmpV);
-  world.scenery.update(rig.camera, tmpV, paused ? 0 : dt);
+  tunnelLight(paused ? 0 : dt);
+  world.scenery.update(rig.camera, tmpV, paused ? 0 : dt, world.tunnels);
   world.water.update(paused ? 0 : dt, env, rig.camera, tmpV);
+  world.batches.update(rig.camera, world.tunnels, world.scenery.horizon);
   airEffects(paused ? 0 : dt, scale);
   lampTimer -= dt; if (lampTimer <= 0) { lampTimer = 0.4; env.placeLamps(world.lamps, rig.camera.position); }
   const lightsOn = race.phase === 'lights' ? race.lights : 0;
@@ -737,7 +803,7 @@ function tick(dt, now = performance.now()) {
     for (const e of race.entries) { if (e.isPlayer) continue; const dd = camDist(e.vehicle.x, e.vehicle.z); if (dd < rd) { rd = dd; rival = e.vehicle; } }
     const cam = rig.camera;
     const yaw = Math.atan2(cam.getWorldDirection(tmpV).x, tmpV.z);
-    audio.update(dt, pv, rival, { x: cam.position.x, z: cam.position.z, yaw });
+    audio.update(dt, pv, rival, { x: cam.position.x, z: cam.position.z, yaw }, raceEnergy(pv, rd));
   }
   // hud + post
   if (started) hud.update(paused ? 0 : dt, { camera: rig.name, fps, res: Math.round(env.scale * 100), quality: env.qualityName, stats: settings.showStats ? statsText : '' });

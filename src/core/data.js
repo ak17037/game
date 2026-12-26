@@ -1,6 +1,9 @@
 // Static game data: cars, tyre compounds, circuits and default settings.
 // All units SI unless noted (m, kg, N, Nm, rad, s).
 
+import { cityCircuit } from './cityTrack.js';
+import { WORLD_SEED, cityName, cityCharacter, cleanSeed } from './seed.js';
+
 export const G = 9.81;
 export const AIR_DENSITY = 1.225;
 
@@ -180,6 +183,7 @@ export const TRACKS = [
     id: 'suncoast', name: 'Suncoast Ring', country: 'Pacific Coast', theme: 'coast',
     description: 'A fast coastal circuit: a 650 m main straight, a technical clifftop complex and a long sweeping back section where aero balance decides the lap.',
     width: 14, barrier: 16, hills: 0.7, defaultTime: 'golden', laps: 5, startIndex: 0,
+    tunnels: [{ from: 1868, to: 1950, style: 'short' }, { from: 2430, to: 2636, style: 'mountain' }],
     points: [
       [0, -150, 0], [0, 100, 0], [0, 330, 0.5], [-10, 430, 1], [-55, 495, 2], [-130, 512, 3], [-230, 497, 4],
       [-300, 522, 6], [-360, 590, 8], [-440, 620, 10], [-520, 592, 11], [-560, 520, 11], [-552, 430, 10],
@@ -192,6 +196,7 @@ export const TRACKS = [
     id: 'ironwood', name: 'Ironwood Park', country: 'Northern Highlands', theme: 'forest',
     description: 'Old-school parkland circuit carved through pine forest. Big elevation change, blind crests and a plunging downhill section that punishes cold brakes.',
     width: 12.5, barrier: 13, hills: 1.8, defaultTime: 'morning', laps: 5, startIndex: 0,
+    tunnels: [{ from: 1080, to: 1166, style: 'short' }, { from: 2060, to: 2276, style: 'mountain' }],
     points: [
       [0, 0, 10], [0, 200, 11], [0, 400, 13], [25, 490, 15], [100, 535, 17], [195, 520, 19], [255, 465, 22],
       [275, 380, 24], [340, 305, 26], [445, 290, 27], [540, 325, 29], [615, 400, 31], [640, 500, 33],
@@ -204,6 +209,7 @@ export const TRACKS = [
     id: 'harbour', name: 'Neon Harbour', country: 'Port District', theme: 'city',
     description: 'A night street race between dockside warehouses. Ninety-degree corners, walls on every exit and a 700 m blast along the waterfront.',
     width: 11.5, barrier: 3.2, hills: 0, defaultTime: 'night', laps: 6, startIndex: 0, street: true,
+    tunnels: [{ from: 1400, to: 1480, style: 'underpass' }, { from: 2206, to: 2466, style: 'highway' }],
     points: corners([
       [0, 420, 0, 32], [-180, 420, 0, 24], [-180, 560, 0, 24], [-420, 560, 0, 30], [-420, 300, 0, 22],
       [-300, 300, 0, 22], [-300, 120, 0, 30], [-520, 120, 0, 34], [-520, -180, 0, 40], [-250, -260, 0, 30],
@@ -211,6 +217,15 @@ export const TRACKS = [
     ]),
   },
 ];
+
+// The fourth circuit is grown from the world seed. Its geometry is worked out only
+// when somebody asks for it.
+let worldSeed = WORLD_SEED;
+const generated = { id: 'seedline', generated: true, theme: 'city', street: true };
+for (const k of ['name', 'country', 'description', 'width', 'barrier', 'hills', 'defaultTime', 'laps', 'startIndex', 'points', 'tunnels', 'elevation', 'grid', 'seed']) Object.defineProperty(generated, k, { enumerable: true, get: () => (k === 'name' ? `${cityName(worldSeed)} Street Circuit` : k === 'country' ? cityCharacter(worldSeed).name : cityCircuit(worldSeed)[k]) });
+TRACKS.push(generated);
+export const setWorldSeed = (seed) => { worldSeed = cleanSeed(seed); return worldSeed; };
+export const getWorldSeed = () => worldSeed;
 
 export const trackById = (id) => TRACKS.find((t) => t.id === id) || TRACKS[0];
 

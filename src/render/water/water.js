@@ -9,6 +9,7 @@
 import * as THREE from 'three';
 import { waterNormal } from '../textures.js';
 import { Ripples } from './ripples.js';
+import { INDOOR_PARS, indoorUniforms } from '../structures/indoor.js';
 
 export const timeU = { value: 0 };
 
@@ -113,6 +114,7 @@ void main() {
 const WET_VERT = 'varying vec3 vW; varying vec2 vR; void main() { vR = uv * 4.0; vec4 w = modelMatrix * vec4( position, 1.0 ); vW = w.xyz; gl_Position = projectionMatrix * viewMatrix * w; }';
 const WET_FRAG = `
 precision highp float;
+${INDOOR_PARS}
 uniform highp sampler2D tDepth; uniform sampler2D tColor, uRip; uniform vec4 uCam, uRipRect; uniform vec2 uRes; uniform mat4 uProj; uniform float uTime, uRain;
 varying vec3 vW; varying vec2 vR;
 float linZ( float d ) { return uCam.x * uCam.y / ( uCam.y - ( uCam.y - uCam.x ) * d ); }
@@ -128,7 +130,8 @@ void main() {
   if ( dist < 40.0 ) s += rainRings( vW.xz, uTime ) * 0.09 * pool * uRain * ( 1.0 - dist / 40.0 );
   { vec2 u = ( vW.xz - uRipRect.xy ) * uRipRect.z; if ( u.x > 0.0 && u.y > 0.0 && u.x < 1.0 && u.y < 1.0 ) s += textureLod( uRip, u, 0.0 ).ba * pool; }
   vec3 N = normalize( vec3( - s.x, 1.0, - s.y ) ), R = reflect( - V, N ); R.y = abs( R.y ) + ( 1.0 - pool ) * ( j - 0.3 ) * 0.10; float nv = max( dot( N, V ), 0.03 ), fres = 0.02 + 0.98 * pow( 1.0 - nv, 5.0 );
-  float gain = fres * mix( 0.42, 1.0, pool ); if ( gain < 0.015 ) discard;
+  float gain = fres * mix( 0.42, 1.0, pool ) * smoothstep( 0.2, 0.6, uIndoorRect.z > 0.0 ? indoor( vW ).x : 1.0 ); // tunnels stay dry
+  if ( gain < 0.015 ) discard;
   vec3 d = normalize( ( viewMatrix * vec4( normalize( R ), 0.0 ) ).xyz ); float st = 0.22 + dist * 0.014, t = st * ( 0.4 + j ); vec4 hit = vec4( 0.0 );
   for ( int i = 0; i < 20; i ++ ) {
     vec3 h = o + d * t; if ( h.z > - uCam.x ) break; vec2 u = vec2( uProj[ 0 ][ 0 ] * h.x, uProj[ 1 ][ 1 ] * h.y ) / - h.z * 0.5 + 0.5; if ( u.x < 0.0 || u.x > 1.0 || u.y < 0.0 || u.y > 1.0 ) break;
@@ -194,10 +197,10 @@ export class WaterSystem {
   }
 
   // mirror the scene in the wet road (High and Ultra)
-  wetRoad(geo) {
+  wetRoad(geos) {
     if (this.level < 2 || !this.wet) return;
-    this.film = new THREE.Mesh(geo, new THREE.ShaderMaterial({ name: 'wet-road', vertexShader: WET_VERT, fragmentShader: WET_FRAG, uniforms: this.u, transparent: true, depthTest: false, depthWrite: false, toneMapped: false }));
-    this.film.frustumCulled = false; this.film.renderOrder = -1; this.scene.add(this.film); this.scene.visible = true;
+    this.film = new THREE.ShaderMaterial({ name: 'wet-road', vertexShader: WET_VERT, fragmentShader: WET_FRAG, uniforms: { ...this.u, ...indoorUniforms }, transparent: true, depthTest: false, depthWrite: false, toneMapped: false });
+    for (const g of geos) { const m = new THREE.Mesh(g, this.film); m.renderOrder = -1; this.scene.add(m); } this.scene.visible = true;
   }
 
   // a splash: ripples plus droplets (the race page owns the particles)
@@ -219,5 +222,5 @@ export class WaterSystem {
     else if (near) this.ripples.update(dt, near.x, near.z);
   }
 
-  dispose() { for (const m of this.meshes) { m.geometry.dispose(); m.material.dispose(); } this.film?.material.dispose(); this.ripples?.dispose(); }
+  dispose() { for (const m of this.meshes) { m.geometry.dispose(); m.material.dispose(); } this.film?.dispose(); this.ripples?.dispose(); }
 }

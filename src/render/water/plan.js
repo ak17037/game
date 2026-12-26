@@ -1,12 +1,13 @@
 // Where ponds and streams go. Runs before the terrain mesh is built, because a
 // pond needs a hollow; the same plan later reserves the land and places the water.
-import { Rng, hash, noise2 } from '../scenery/rng.js';
+import { noise2 } from '../../core/rng.js';
+import { stream } from '../../core/seed.js';
 
 const COUNT = { coast: { ponds: 3, streams: 2 }, forest: { ponds: 4, streams: 3 }, city: { ponds: 1, streams: 0 } };
 const smooth = (t) => { t = Math.max(0, Math.min(1, t)); return t * t * (3 - 2 * t); };
 
-export function planWater({ track, theme, height, waterY = -1e9 }) {
-  const R = new Rng(hash(track.N, track.def.id.length, 77)), n = COUNT[theme] || COUNT.coast, ponds = [], streams = [], N = track.N;
+export function planWater({ track, theme, height, waterY = -1e9, seed = 17037, avoid = () => false }) {
+  const R = stream(seed, 'water', track.N), n = COUNT[theme] || COUNT.coast, ponds = [], streams = [], N = track.N;
   // distance to the nearest barrier, over the whole circuit
   const clear = (x, z) => { let best = 1e9; for (let i = 0; i < N; i += 2) { const dx = x - track.px[i], dz = z - track.pz[i], d = Math.hypot(dx, dz), side = dx * track.nx[i] + dz * track.nz[i] > 0 ? track.barL[i] : track.barR[i]; best = Math.min(best, d - side); } return best; };
   for (let t = 0; t < 420 && ponds.length < n.ponds; t++) {
@@ -14,7 +15,7 @@ export function planWater({ track, theme, height, waterY = -1e9 }) {
     // not behind the pits or the stands
     const s = i * track.ds, home = Math.min(s, track.length - s); if (home < 330) continue;
     const x = track.px[i] + track.nx[i] * side * off, z = track.pz[i] + track.nz[i] * side * off;
-    if (clear(x, z) < r * 1.55 + 12 || ponds.some((p) => Math.hypot(p.x - x, p.z - z) < 170)) continue;
+    if (clear(x, z) < r * 1.55 + 12 || ponds.some((p) => Math.hypot(p.x - x, p.z - z) < 170) || avoid(x, z)) continue;
     let lo = 1e9, hi = -1e9; for (let k = 0; k < 12; k++) { const h = height(x + Math.cos(k * 0.5236) * r * 1.3, z + Math.sin(k * 0.5236) * r * 1.3); lo = Math.min(lo, h); hi = Math.max(hi, h); }
     if (hi - lo > 5 || lo < waterY + 3) continue;
     ponds.push({ x, z, r, level: lo - 0.25, squash: R.range(0.7, 1), yaw: R.next() * 3.14 });
@@ -29,7 +30,7 @@ export function planWater({ track, theme, height, waterY = -1e9 }) {
         // turn towards lower ground, with a meander
         const h0 = height(x + Math.cos(a - 0.5) * 9, z + Math.sin(a - 0.5) * 9), h1 = height(x + Math.cos(a + 0.5) * 9, z + Math.sin(a + 0.5) * 9); a += Math.max(-0.16, Math.min(0.16, (h0 - h1) * 0.12)) + (noise2(l * 0.03, k * 7.1, 5) - 0.5) * 0.24;
         x += Math.cos(a) * 5; z += Math.sin(a) * 5; const h = height(x, z);
-        if (clear(x, z) < 11 || h < waterY + 1.2 || h > y + 1.0 || ponds.some((q) => q !== p && Math.hypot(q.x - x, q.z - z) < q.r * 1.6)) break;
+        if (clear(x, z) < 11 || avoid(x, z) || h < waterY + 1.2 || h > y + 1.0 || ponds.some((q) => q !== p && Math.hypot(q.x - x, q.z - z) < q.r * 1.6)) break;
         y = Math.min(y - 0.012, h); pts.push({ x, z, dx: Math.cos(a), dz: Math.sin(a), w: 1.5 + 0.7 * noise2(l * 0.05, k, 9) });
       }
       if (!best || pts.length > best.length) best = pts;

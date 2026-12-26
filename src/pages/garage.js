@@ -3,7 +3,7 @@
 import { load, save, currentSetup, defaultSetup } from '../core/store.js';
 import { CARS, LIVERY_COLORS, G, AIR_DENSITY } from '../core/data.js';
 import { buildParams, Vehicle } from '../core/vehicle.js';
-import { mountNav, $, $$, h, esc, kv, toast, segmented } from '../ui/ui.js';
+import { mountNav, $, h, esc, kv, toast, segmented } from '../ui/ui.js';
 import { PAINT_FINISHES, PAINT_PRESETS } from '../render/carPaint.js';
 import { SUPERCAR_ID } from '../render/supercar.js';
 import { Showroom } from '../ui/showroom.js';

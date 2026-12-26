@@ -11,6 +11,7 @@
 import * as THREE from 'three';
 import { bake } from './bake.js';
 import { patch, after, swap, worldPos, FRAME } from './patch.js';
+import { INDOOR_PARS, indoorUniforms, indoorOn } from '../structures/indoor.js';
 
 const DETAIL = 1.6, MACRO = 24;
 
@@ -70,7 +71,9 @@ export function roadMaterial(mat, renderer, { steps = 0, half = 0, age = 0.5, we
     Object.assign(sh.uniforms, { uRoadD: { value: T.detail }, uRoadM: { value: T.macro }, uRoad: { value: new THREE.Vector4(half, age, tone, scale) }, ...(ripples && { uRip: ripples.map, uRipRect: ripples.rect }) });
     worldPos(sh);
     sh.vertexShader = 'varying vec2 vRoad;\n' + after(sh.vertexShader, '#include <uv_vertex>', 'vRoad = uv;');
-    let f = `varying vec2 vRoad; uniform sampler2D uRoadD, uRoadM; uniform vec4 uRoad;
+    const dry = wet && indoorOn(); if (dry) Object.assign(sh.uniforms, indoorUniforms);
+    let f = `${dry ? INDOOR_PARS : ''}
+varying vec2 vRoad; uniform sampler2D uRoadD, uRoadM; uniform vec4 uRoad;
 ${ripples ? 'uniform sampler2D uRip; uniform vec4 uRipRect;' : ''}
 ${FRAME}
 float hrH( vec2 p ) { vec3 q = fract( p.xyx * 0.1031 ); q += dot( q, q.yzx + 33.33 ); return fract( ( q.x + q.y ) * q.z ); }
@@ -113,7 +116,7 @@ float hrDepth( vec2 p, vec2 gx, vec2 gy, float edge, out vec4 M, out vec4 D ) {
 	float hrPuddle = 0.0;
 	${wet ? `{ // water stands in the hollows; the rest is a thin film
 		float low = hrN( hrP * vec2( 0.42, 0.16 ) + 3.0 ) * 0.65 + hrN( hrP * vec2( 1.3, 0.5 ) ) * 0.35 + hrZ * 6.0 - 0.04 * hrD.r + hrEdge * 0.10;
-		hrPuddle = smoothstep( 0.60, 0.70, low ); diffuseColor.rgb *= mix( 0.62, 0.36, hrPuddle ); }` : ''}`);
+		float hrRain = ${dry ? 'smoothstep( 0.15, 0.6, indoor( vHrWorld ).x )' : '1.0'}; hrPuddle = smoothstep( 0.60, 0.70, low ) * hrRain; diffuseColor.rgb *= mix( 1.0, mix( 0.62, 0.36, hrPuddle ), hrRain ); }` : ''}`);
     f = after(f, '#include <roughnessmap_fragment>', `
 	roughnessFactor = ${wet ? 'mix( mix( 0.46, 0.34, 1.0 - hrD.r ), 0.035, hrPuddle )' : 'clamp( 0.97 - 0.12 * hrD.r * hrFine - 0.10 * hrM.b - 0.45 * hrM.a * uRoad.y - 0.10 * hrWear, 0.35, 1.0 )'};`);
     f = after(f, '#include <normal_fragment_maps>', `
@@ -174,16 +177,16 @@ function turfTexture(renderer) {
 
 // Open ground: grass at two scales, bare earth on slopes and in worn spots.
 export function groundMaterial(mat, renderer, { dirt = 0x6b5a42, rock = 0x77716a, city = false, beach = null } = {}) {
-  const T = roadTextures(renderer), d = new THREE.Color(dirt), k = new THREE.Color(rock), lawn = city ? null : turfTexture(renderer);
+  const T = roadTextures(renderer), d = new THREE.Color(dirt), k = new THREE.Color(rock), lawn = turfTexture(renderer);
   return patch(mat, `ground-${city ? 1 : 0}${beach === null ? '' : 'b'}`, (sh) => {
     Object.assign(sh.uniforms, { uRoadD: { value: T.detail }, uRoadM: { value: T.macro }, uDirt: { value: d }, uRock: { value: k }, ...(lawn && { uTurf: { value: lawn } }) });
     worldPos(sh);
     sh.vertexShader = 'varying vec3 vGrN;\n' + after(sh.vertexShader, '#include <begin_vertex>', 'vGrN = normal;');
-    let f = `varying vec3 vGrN; uniform sampler2D uRoadD, uRoadM${city ? '' : ', uTurf'}; uniform vec3 uDirt, uRock;\n` + sh.fragmentShader;
+    let f = `varying vec3 vGrN; uniform sampler2D uRoadD, uRoadM, uTurf; uniform vec3 uDirt, uRock;\n` + sh.fragmentShader;
     f = swap(f, '#include <map_fragment>', `
 	vec4 grA = texture2D( map, vMapUv ), grB = texture2D( map, vMapUv.yx * 0.173 + 0.31 ); vec2 grW = vHrWorld.xz;
 	vec4 grM = texture2D( uRoadM, grW / 61.0 ), grM2 = texture2D( uRoadM, grW.yx / 17.0 ); vec4 grD = texture2D( uRoadD, grW / 1.9 );
-	${city ? '' : `float grF = 1.0 - smoothstep( 14.0, 60.0, length( vViewPosition ) ); vec4 grT = mix( texture2D( uTurf, grW / 2.3 ), texture2D( uTurf, grW.yx / 3.7 + 0.4 ), 0.4 ); grA.rgb = mix( grA.rgb, vec3( 0.054, 0.090, 0.030 ) * ( grT.r * 1.75 + 0.10 ), 0.85 * grF + 0.1 );`}
+	${city ? `float grF = 1.0 - smoothstep( 14.0, 60.0, length( vViewPosition ) ), grV = smoothstep( 0.42, 0.58, vColor.a + ( grM2.g - 0.5 ) * 0.5 ); vec4 grT = texture2D( uTurf, grW / 2.3 ); grA.rgb = mix( grA.rgb, vec3( 0.050, 0.086, 0.030 ) * mix( 1.0, grT.r * 1.75 + 0.10, grF ) * 6.0, grV );` : `float grF = 1.0 - smoothstep( 14.0, 60.0, length( vViewPosition ) ); vec4 grT = mix( texture2D( uTurf, grW / 2.3 ), texture2D( uTurf, grW.yx / 3.7 + 0.4 ), 0.4 ); grA.rgb = mix( grA.rgb, vec3( 0.054, 0.090, 0.030 ) * ( grT.r * 1.75 + 0.10 ), 0.85 * grF + 0.1 );`}
 	vec3 grC = grA.rgb * ( 0.55 + 0.45 * grB.rgb / max( dot( grB.rgb, vec3( 0.333 ) ), 0.02 ) ) * ( 0.72 + 0.56 * grM.g );
 	${city ? '' : `float grS = 1.0 - normalize( vGrN ).y, grE = smoothstep( 0.60, 0.74, grM.g * 0.55 + grM2.g * 0.5 + grS * 0.8 );
 	grC = mix( grC, uDirt * ( 0.45 + 0.8 * grD.g ), grE * 0.8 ); grC = mix( grC, uRock * ( 0.4 + 0.9 * grD.g ) * ( 0.7 + 0.5 * grM2.g ), smoothstep( 0.24, 0.42, grS + ( grM2.g - 0.5 ) * 0.2 ) );`}

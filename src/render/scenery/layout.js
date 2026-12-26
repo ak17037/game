@@ -4,9 +4,11 @@
 // (expand.js), so this stays small and the same for a given track every time.
 import { PIT, pitUnits, standUnits } from '../venue.js';
 import { CHUNK } from './config.js';
-import { Rng, hash, noise2 } from './rng.js';
+import { Rng, hash, noise2 } from '../../core/rng.js';
+import { WORLD_SEED, stream, streamSeed, cityCharacter } from '../../core/seed.js';
 import { LandMap, FREE, CIRCUIT, PAVED, STRUCTURE, LOT, OPEN, SPOT } from './ground.js';
-import { DISTRICTS, MIX, PAINT, CARS, CONTAINERS, FABRIC } from './districts.js';
+import { DISTRICTS, MIX, CARS, CONTAINERS, FABRIC, facades } from './districts.js';
+import { CityPlan } from './city.js';
 import { billboardCell, BILLBOARDS, signCell } from './atlasMap.js';
 
 export const STRIDE = 15; // p, x, y, z, yaw, sx, sy, sz, slopeX, slopeZ, r, g, b, cellU, cellV
@@ -18,10 +20,12 @@ export const PROM = { walk0: 1.6, walk1: 5.0, edge: 5.3 };
 export const LANE = { half: 3.1, walk: 4.8, edge: 5.0 }; // side streets, from their centre
 
 export class Layout {
-  constructor({ track, ground, theme, protos, waterY = -1e9, seed = 7, lamps = [], water = null }) {
-    Object.assign(this, { track, ground, theme, waterY, protos, lamps, water });
-    this.seed = hash(seed, track.def.id.length * 131 + track.def.id.charCodeAt(0));
-    this.rng = new Rng(this.seed);
+  constructor({ track, ground, theme, protos, waterY = -1e9, seed = WORLD_SEED, lamps = [], water = null, hill = null, base = null }) {
+    Object.assign(this, { track, ground, theme, waterY, protos, lamps, water, hill, base });
+    // every subject draws from its own stream, so changing one leaves the others alone
+    this.worldSeed = seed; const id = track.def.id; this.seed = streamSeed(seed, id);
+    this.rs = Object.fromEntries(['streets', 'props', 'plots', 'trees', 'boards', 'open'].map((n) => [n, stream(seed, `${id}/${n}`)]));
+    this.noise = streamSeed(seed, 'noise') & 4095; this.paint = facades(theme, cityCharacter(seed).palette); this.heights = theme === 'city' ? cityCharacter(seed).height : 0.4;
     this.index = new Map(protos.map((p, i) => [p.id, i]));
     this.byTag = new Map();
     protos.forEach((p, i) => { for (const t of p.tags || []) { if (!this.byTag.has(t)) this.byTag.set(t, []); this.byTag.get(t).push(i); } });
@@ -30,12 +34,15 @@ export class Layout {
     this.spec = DISTRICTS[theme] || DISTRICTS.coast;
     this.smoothBarriers();
     this.reserve();
+    this.city = theme === 'city' ? new CityPlan(this) : null;
     this.zones = { 1: this.zoneList(1), [-1]: this.zoneList(-1) };
-    this.sideStreets();
+    if (!this.city) this.sideStreets(); else this.lanes = [];
     this.frontStreets();
+    if (this.city) { this.city.streetsOut(); this.city.parks(); }
     this.billboards();
     this.openGround();
     this.rows();
+    if (this.city) this.city.build();
     this.landmarks();
     this.outskirts();
   }
@@ -70,7 +77,8 @@ export class Layout {
       for (let i = 0; i < N; i++) { let s = 0; for (let k = -8; k <= 8; k++) s += m[(i + k + N) % N]; o[i] = Math.max(a[i], s / 17); }
       return o;
     };
-    this.edge = { 1: soft(t.barL), [-1]: soft(t.barR) };
+    const outer = (side) => Float32Array.from({ length: N }, (_, i) => t.outer(i, side));
+    this.edge = { 1: soft(outer(1)), [-1]: soft(outer(-1)) };
   }
   // point `off` metres outside the barrier at sample i
   out(i, side, off) {
@@ -102,6 +110,7 @@ export class Layout {
   // ------------------------------------------------------------ things that already exist
   reserve() {
     this.wetland();
+    this.tunnels();
     const t = this.track, L = this.land, idx = (s) => t.wrap(Math.round(t.wrapS(s) / t.ds));
     const rectAt = (s, lat, along, deep, v) => { const p = t.pointAt(s, lat); L.stampRect(p.x, p.z, p.heading, deep, along, v, true); };
     // grandstands on the left of the main straight, pit building and paddock on the right
@@ -118,11 +127,39 @@ export class Layout {
       const s = mid - 138 + k * 12, p = t.pointAt(s, -(t.halfW + 44));
       if (L.at(p.x, p.z) !== FREE || !garages.some((u) => Math.abs(u.s - s) < PIT.unit) || this.ground.height(p.x, p.z) < this.waterY + 1.4) continue;
       this.add('slabAsphalt', p.x, p.z, p.heading, { dy: 0.05, sx: 17, sz: 12.1, ...this.tilt(p.x, p.z, p.heading) });
-      const van = this.rng.chance(0.55);
-      if (van) for (const o of [-3.2, 0, 3.2]) { const q = t.pointAt(s + o, -(t.halfW + 41)); this.add('van', q.x, q.z, p.heading, { dy: 0.06, color: this.rng.pick(CARS) }); }
-      else { const q = t.pointAt(s, -(t.halfW + 45)); this.add('containers', q.x, q.z, p.heading, { dy: 0.08, color: this.rng.pick(CONTAINERS), sy: 1.25 }); }
+      const van = this.rs.props.chance(0.55);
+      if (van) for (const o of [-3.2, 0, 3.2]) { const q = t.pointAt(s + o, -(t.halfW + 41)); this.add('van', q.x, q.z, p.heading, { dy: 0.06, color: this.rs.props.pick(CARS) }); }
+      else { const q = t.pointAt(s, -(t.halfW + 45)); this.add('containers', q.x, q.z, p.heading, { dy: 0.08, color: this.rs.props.pick(CONTAINERS), sy: 1.25 }); }
     }
     for (const u of garages) { const p = t.pointAt(u.s, -(t.halfW + 43)); L.stampRect(p.x, p.z, p.heading, 20, PIT.unit + 1, OPEN); }
+  }
+  // Tunnels: nothing may stand in the hill's own patch of land except what is put there
+  // here. Woods grow over hill tunnels, a garden deck lies on the ones in town.
+  tunnels() {
+    const t = this.track, L = this.land, H = this.hill;
+    for (const n of t.tunnels || []) {
+      const R = stream(this.seed, 'tunnel-top', n.index), open = !['mountain', 'short'].includes(n.style), W = open ? n.half + 1.2 : n.wall + 21, lead = open ? 11 : 20;
+      for (let s = n.from - lead; s <= n.to + lead; s += 3) { const p = t.pointAt(s); L.stampRect(p.x, p.z, p.heading, W * 2, 4.6, CIRCUIT, true); }
+      if (open) {
+        const deck = n.crown + 0.9, X = n.half - 2.6;
+        for (let s = n.from + 5; s < n.to - 4; s += R.range(4.5, 7)) for (const side of [1, -1]) {
+          const p = t.pointAt(s, side * R.range(X - 1.6, X)), y = p.y + deck, roll = R.next(), yaw = p.heading + (side > 0 ? -Math.PI / 2 : Math.PI / 2);
+          if (roll < 0.3) this.add('planter', p.x, p.z, yaw, { y }); else if (roll < 0.52) { const q = R.range(0.42, 0.6); this.add('planter', p.x, p.z, yaw, { y }); const list = this.byTag.get('street') || this.byTag.get('garden'); this.add(list[R.int(list.length)], p.x, p.z, R.next() * 6.28, { y: y + 0.3, sx: q, sy: q, sz: q, color: this.leafTint(R, p.x, p.z) }); }
+          else if (roll < 0.72) this.add('bushA', p.x, p.z, R.next() * 6.28, { y: y - 0.05, color: this.leafTint(R, p.x, p.z) }); else if (roll < 0.86) this.add('bench', p.x, p.z, yaw + Math.PI, { y });
+        }
+        for (let s = n.from + 12; s < n.to - 8; s += 24) { const p = t.pointAt(s, 0); this.add('lampClassic', p.x, p.z, p.heading, { y: p.y + deck }); }
+      } else if (H) {
+        const wild = this.byTag.get(this.theme === 'forest' ? 'wild' : 'park') || this.byTag.get('street');
+        for (let s = n.from + 2; s < n.to - 2; s += 3.4) for (let l = -W + 2; l < W - 1; l += 3.6) {
+          const lat = l + R.range(-1.4, 1.4), at = s + R.range(-1.4, 1.4), p = t.pointAt(at, lat), e = Math.min(at - n.from, n.to - at), roll = R.next(); if (e < 1.5) continue;
+          const y = this.base(p.x, p.z) + H.rise(n, e, lat, p.x, p.z) - 0.12, tint = this.leafTint(R, p.x, p.z), q = R.range(0.6, 1.1);
+          if (roll < (this.theme === 'forest' ? 0.42 : 0.26) && e > 5) this.add(wild[R.int(wild.length)], p.x, p.z, R.next() * 6.28, { y, sx: q, sy: q * R.range(0.9, 1.15), sz: q, color: tint });
+          else if (roll < 0.62) this.add('bushB', p.x, p.z, R.next() * 6.28, { y, sx: q, sy: q, sz: q, color: tint });
+          else if (roll < 0.70) { const v = R.range(0.8, 1.15); this.add(R.pick(['boulderA', 'boulderB', 'boulderC', 'rockA', 'rockB']), p.x, p.z, R.next() * 6.28, { y: y - 0.1, sx: q, sy: q, sz: q, color: [v, v, v] }); }
+          else if (roll < 0.86) this.add('tallGrass', p.x, p.z, R.next() * 6.28, { y, color: tint });
+        }
+      }
+    }
   }
   // Ponds and streams keep their land; stones and reeds line the banks.
   wetland() {
@@ -185,10 +222,12 @@ export class Layout {
 
   // ------------------------------------------------------------ districts along the track
   zoneList(side) {
-    const t = this.track, R = this.rng, out = []; let s = side > 0 ? 40 : 90, prev = '';
+    const t = this.track, R = this.rs.streets, out = []; let s = side > 0 ? 40 : 90, prev = '';
     const end = s + t.length;
     while (s < end - 40) {
-      let type; do type = R.weighted(MIX[this.theme] || MIX.coast); while (type === prev);
+      let type; const at = this.city && t.pointAt(s + 80, side * 45);
+      if (at) { type = this.city.district(at.x, at.z); if (type === prev || R.chance(0.22)) type = R.weighted(MIX.city); if (!this.spec[type]) type = 'blocks'; }
+      else do type = R.weighted(MIX[this.theme] || MIX.coast); while (type === prev);
       // one filling station and one car park per stretch, not a row of them
       if ((type === 'fuel' || type === 'carpark') && out.slice(-6).some((z) => z.type === type)) continue;
       const len = Math.min(end - s, type === 'fuel' || type === 'carpark' ? R.range(80, 110) : R.range(120, 230));
@@ -202,7 +241,7 @@ export class Layout {
 
   // Streets leading away from the circuit at the edges of districts.
   sideStreets() {
-    const t = this.track, R = this.rng, L = this.land, g = this.ground;
+    const t = this.track, R = this.rs.streets, L = this.land, g = this.ground;
     this.lanes = [];
     this.each((z, next, side) => {
       if (z.spec.street === 'none' && next.spec.street === 'none') return;
@@ -233,7 +272,7 @@ export class Layout {
   }
 
   dressLane(pts, spec) {
-    const R = this.rng, a = pts[0], end = pts[pts.length - 1];
+    const R = this.rs.props, a = pts[0], end = pts[pts.length - 1];
     const yawIn = Math.atan2(-a.tx, -a.tz);
     // junction: crossing, signals or a give-way sign
     this.add('zebra', a.x + a.tx * 3, a.z + a.tz * 3, Math.atan2(a.nx, a.nz), { dy: 0.09, sx: 3, sz: 6, ...this.tilt(a.x + a.tx * 3, a.z + a.tz * 3, Math.atan2(a.nx, a.nz)) });
@@ -248,18 +287,18 @@ export class Layout {
     if (spec.poles) this.powerLine((s) => { const p = Layout.along(pts, s); return [p.x + p.nx * 4.6, p.z + p.nz * 4.6, p.tx, p.tz]; }, 6, L);
   }
 
-  car(x, z, tx, tz, dy = 0.06) {
-    const R = this.rng, yaw = Math.atan2(-tz, tx) + (R.chance(0.35) ? Math.PI : 0) + R.range(-0.03, 0.03);
+  car(x, z, tx, tz, dy = 0.06, R = this.rs.props) {
+    const yaw = Math.atan2(-tz, tx) + (R.chance(0.35) ? Math.PI : 0) + R.range(-0.03, 0.03);
     this.add(R.weighted([['hatch', 4], ['sedan', 3], ['suv', 3], ['van', 1.2]]), x, z, yaw, { dy, color: R.pick(CARS), slopeX: this.tilt(x, z, yaw, 2).slopeX });
   }
 
-  powerLine(at, s0, s1) {
+  powerLine(at, s0, s1, R = this.rs.props) {
     let prev = null;
     for (let s = s0; s <= s1; s += 34) {
       const [x, z, tx, tz] = at(s);
       if (this.land.at(x, z) === CIRCUIT || this.land.at(x, z) === STRUCTURE) { prev = null; continue; }
       const y = this.ground.height(x, z), yaw = Math.atan2(-tz, tx);
-      this.add(this.rng.chance(0.2) ? 'utilityBox' : 'utility', x, z, yaw, { y });
+      this.add(R.chance(0.2) ? 'utilityBox' : 'utility', x, z, yaw, { y });
       if (prev) { const d = Math.hypot(x - prev[0], z - prev[1]); if (d < 48) this.span('cable', prev[0], prev[1], x, z, { ya: prev[2] + 9.02, yb: y + 9.02, sy: 0.6 + d * 0.016 }); }
       prev = [x, z, y];
     }
@@ -267,7 +306,7 @@ export class Layout {
 
   // Service roads and promenades that run along the circuit.
   frontStreets() {
-    const t = this.track, R = this.rng, L = this.land;
+    const t = this.track, R = this.rs.streets, L = this.land;
     const dry = (x, z) => { const u = L.at(x, z); return (u === FREE || u === SPOT) && this.ground.height(x, z) > this.waterY + 1.4; };
     for (const side of [1, -1]) {
       // neighbouring districts with the same kind of street share one road
@@ -300,7 +339,7 @@ export class Layout {
   nearCam(x, z, d = 15) { for (const l of this.lamps) if ((l.x - x) ** 2 + (l.z - z) ** 2 < 64) return true; for (const c of this.cams) if ((c[0] - x) ** 2 + (c[1] - z) ** 2 < d * d) return true; return false; }
 
   dressStreet(r, side, group) {
-    const t = this.track, R = this.rng, service = group.street === 'service', ds = t.ds;
+    const t = this.track, R = this.rs.props, service = group.street === 'service', ds = t.ds;
     const at = (d, off) => { const i = r[Math.min(r.length - 1, Math.max(0, Math.round(d / ds)))], [x, z] = this.out(i, side, off); return [x, z, t.nx[i] * side, t.nz[i] * side, t.tx[i], t.tz[i], i]; };
     const zoneAt = (i) => { const s = i * ds; for (const z of group.zones) { let d = s - t.wrapS(z.s0); if (d < 0) d += t.length; if (d < z.s1 - z.s0) return z.spec; } return group.zones[0].spec; };
     const len = r.length * ds, clear = (x, z) => { const u = this.land.at(x, z); return u !== STRUCTURE && u !== LOT && u !== SPOT; };
@@ -348,31 +387,32 @@ export class Layout {
 
   // Country stretches: a fence and nothing else between the barrier and the land.
   verge(z) {
-    const [i0, n] = this.span01(z), R = this.rng, id = R.pick(z.spec.fence || ['logRail']), p = this.protos[this.index.get(id)];
+    const [i0, n] = this.span01(z), R = this.rs.props, id = R.pick(z.spec.fence || ['logRail']), p = this.protos[this.index.get(id)];
     if (!p) return;
     for (const run of this.line(z.side, 2.6, i0, n)) {
-      const L = run[run.length - 1].s, color = id === 'hedge' ? [0.62, 0.7, 0.56] : R.pick(PAINT[this.theme]);
+      const L = run[run.length - 1].s, color = id === 'hedge' ? [0.62, 0.7, 0.56] : R.pick(this.paint);
       for (let s = 0; s + p.w < L; s += p.w) { const a = Layout.along(run, s), b = Layout.along(run, s + p.w); if (this.land.at((a.x + b.x) / 2, (a.z + b.z) / 2) !== FREE || R.chance(0.02)) continue; this.span(id, a.x, a.z, b.x, b.z, { color }); }
     }
     if (z.spec.poles) for (const run of this.line(z.side, 5, i0, n)) this.powerLine((s) => { const a = Layout.along(run, s); return [a.x, a.z, a.tx, a.tz]; }, 3, run[run.length - 1].s);
     for (const run of this.line(z.side, 2.6, i0, n)) for (const q of run) this.land.stampRect(q.x, q.z, 0, 1, 1, LOT);
   }
 
-  tree(tag, x, z, R, dy = 0, smin = 0.75) {
+  tree(tag, x, z, _, dy = 0, smin = 0.75) {
+    const R = this.rs.trees;
     const list = this.byTag.get(tag) || this.byTag.get('garden') || this.byTag.get('street'); if (!list) return;
     // one species per stretch of street reads as planted, a mix reads as wild
     const p = list[hash(Math.floor(x / 110), Math.floor(z / 110), this.seed) % list.length], s = R.range(smin, 1.12);
     this.add(p, x, z, R.range(0, 6.28), { dy, sx: s, sy: s * R.range(0.92, 1.1), sz: s, color: this.leafTint(R, x, z) });
   }
   leafTint(R, x, z) {
-    const w = noise2(x / 60, z / 60, 5), v = 0.52 + R.next() * 0.2;
+    const w = noise2(x / 60, z / 60, 5 + this.noise), v = 0.52 + R.next() * 0.2;
     if (this.theme === 'forest' && w > 0.62 && R.chance(0.3)) return [v * 1.75, v * 1.12, v * 0.42]; // a few turning leaves
     return [v * (0.9 + w * 0.28), v * (0.97 + w * 0.06), v * (0.78 + R.next() * 0.2)];
   }
 
   // Billboards stand behind the street and face the traffic coming towards them.
   billboards() {
-    const t = this.track, R = this.rng;
+    const t = this.track, R = this.rs.boards;
     for (let s = 95, k = 0; s < t.length - 60; s += R.range(105, 190), k++) {
       const side = R.chance(0.5) ? 1 : -1, i = t.wrap(Math.round(s / t.ds)), z = this.zones[side].find((q) => { let d = s - t.wrapS(q.s0); if (d < 0) d += t.length; return d < q.s1 - q.s0; });
       const [x, zz] = this.out(i, side, this.frontage((z || this.zones[side][0]).spec) + 2.6);
@@ -388,7 +428,7 @@ export class Layout {
   openGround() {
     this.each((z, next, side) => {
       const kind = z.spec.open; if (!kind || kind === 'wild') return;
-      const [i0, n] = this.span01(z), R = this.rng, W = kind === 'carpark' ? 20 : 16, D = kind === 'carpark' ? 17 : 15;
+      const [i0, n] = this.span01(z), R = this.rs.open, W = kind === 'carpark' ? 20 : 16, D = kind === 'carpark' ? 17 : 15;
       for (let row = 0; row < (kind === 'carpark' ? 2 : 3); row++) for (const run of this.line(side, this.frontage(z.spec) + 0.8 + row * D + D / 2, i0, n)) {
         for (let s = W / 2; s < run[run.length - 1].s - W / 2; s += W) {
           const p = Layout.along(run, s), yaw = Math.atan2(-p.nx, -p.nz);
@@ -427,11 +467,11 @@ export class Layout {
     const bx = fx + ox * (setback + (pr.front || 0) + pr.d / 2), bz = fz + oz * (setback + (pr.front || 0) + pr.d / 2);
     // seat it on the slope: walls reach 2.6 m below the floor
     const c = Math.cos(yaw), s = Math.sin(yaw); let lo = 1e9, hi = -1e9;
-    for (const [i, j] of [[-1, -1], [1, -1], [1, 1], [-1, 1], [0, 1]]) { const lx = i * pr.w / 2, lz = j * pr.d / 2, h = this.ground.height(bx + lx * c + lz * s, bz - lx * s + lz * c); lo = Math.min(lo, h); hi = Math.max(hi, h); }
+    for (const [i, j] of [[-1, -1], [1, -1], [1, 1], [-1, 1], [0, 1], [0, 0]]) { const lx = i * pr.w / 2, lz = j * pr.d / 2, h = this.ground.height(bx + lx * c + lz * s, bz - lx * s + lz * c); lo = Math.min(lo, h); hi = Math.max(hi, h); }
     if (hi - lo > 3 || lo < this.waterY + 1.6) return false;
     const front = this.ground.height(fx + ox * setback, fz + oz * setback), y = Math.min(lo + 2.3, Math.max(hi - 0.7, front)) + 0.06;
     this.land.stampRect(cx, cz, yaw, pr.w + gap, depth, LOT);
-    this.chunkAt(bx, bz).lots.push({ p, x: bx, y, z: bz, yaw, w: pr.w + gap, setback, front: pr.front || 0, spec, id: ++this.lots, tint: R.pick(PAINT[this.theme]) });
+    this.chunkAt(bx, bz).lots.push({ p, x: bx, y, z: bz, yaw, w: pr.w + gap, setback, front: pr.front || 0, spec, id: ++this.lots, tint: R.pick(this.paint), tall: ['tower', 'apartment', 'office'].some((q) => (pr.tags || []).includes(q)) ? 0.82 + R.next() * (0.2 + 0.32 * this.heights) : 1 });
     return true;
   }
 
@@ -459,7 +499,7 @@ export class Layout {
   }
 
   rows() {
-    const R = this.rng;
+    const R = this.rs.plots;
     // side streets first: their corners face two ways
     for (const lane of this.lanes) {
       const spec = lane.zone.spec; if (!spec.lots.length) continue;
@@ -486,23 +526,23 @@ export class Layout {
 
   // Beyond the streets: town blocks in the city, clusters on the hills elsewhere.
   outskirts() {
-    const L = this.land, R = this.rng, city = this.theme === 'city', step = city ? 36 : 19, lim = city ? 520 : 560;
+    const L = this.land, R = this.rs.plots, city = this.theme === 'city', step = city ? 36 : 19, lim = city ? 520 : 560;
     const towns = city ? this.spec.blocks : this.theme === 'forest' ? this.spec.village : this.spec.residential, tall = this.spec.downtown;
     const b = this.track.bounds;
     for (let gx = b.minX - lim; gx < b.maxX + lim; gx += step) for (let gz = b.minZ - lim; gz < b.maxZ + lim; gz += step) {
       const d = L.distance(gx, gz); if (d < 40 || d > lim) continue;
-      const m = noise2(gx / 210, gz / 210, this.seed & 1023), lean = city ? 1 : this.theme === 'forest' ? m - 0.68 - d * 0.0002 : m - 0.5 - d * 0.0003;
+      const m = noise2(gx / 210, gz / 210, this.noise), lean = city ? 1 : this.theme === 'forest' ? m - 0.68 - d * 0.0002 : m - 0.5 - d * 0.0003;
       if (lean <= 0 || !R.chance(city ? 0.86 : 0.9)) continue;
       // streets of a cluster share one direction
-      const yaw = city ? (R.chance(0.5) ? 0 : Math.PI / 2) + (R.chance(0.5) ? Math.PI : 0) : Math.round(noise2(gx / 420, gz / 420, 9) * 5) * 0.4 + (Math.round(gz / step) % 2 ? Math.PI : 0);
-      const spec = city && noise2(gx / 260, gz / 260, 3) > 0.45 ? tall : towns, p = this.pickProto(spec, R); if (p < 0) continue;
+      const yaw = city ? (R.chance(0.5) ? 0 : Math.PI / 2) + (R.chance(0.5) ? Math.PI : 0) : Math.round(noise2(gx / 420, gz / 420, this.noise + 9) * 5) * 0.4 + (Math.round(gz / step) % 2 ? Math.PI : 0);
+      const spec = city ? this.spec[this.city.district(gx, gz)] || towns : towns, p = spec.lots.length ? this.pickProto(spec, R) : -1; if (p < 0) continue;
       const j = city ? 2 : 2.4;
       this.plot(p, gx + R.range(-j, j), gz + R.range(-j, j), -Math.sin(yaw), -Math.cos(yaw), { ...spec, yard: city ? 'none' : 'far', fence: null }, R, 0.5, 1.5);
     }
   }
 
   landmarks() {
-    const L = this.land, R = this.rng, b = this.track.bounds, t = this.track;
+    const L = this.land, R = this.rs.boards, b = this.track.bounds, t = this.track;
     const seek = (id, dMin, dMax, tries = 220) => {
       const p = this.index.get(id); if (p === undefined) return;
       for (let k = 0; k < tries; k++) {

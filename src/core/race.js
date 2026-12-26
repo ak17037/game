@@ -1,8 +1,8 @@
 // Race control: grid, start lights, timing & scoring, sectors, flags, track
 // limits, penalties, DRS, slipstream, pit stops and final classification.
 import { Vehicle } from './vehicle.js';
-import { AIDriver, speedProfile } from './ai.js';
-import { DRIVERS, LIVERY_COLORS, CARS, WEATHER, DIFFICULTY, COMPOUNDS, HANDLING } from './data.js';
+import { AIDriver } from './ai.js';
+import { DRIVERS, LIVERY_COLORS, WEATHER, DIFFICULTY, COMPOUNDS, HANDLING } from './data.js';
 
 const clamp = (v, a, b) => (v < a ? a : v > b ? b : v);
 export const PHYS_DT = 1 / 240;

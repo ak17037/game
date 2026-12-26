@@ -208,7 +208,7 @@ void main(){
 // Edge smoothing, bloom and sun shafts, then tone mapping and colour grading.
 export const GRADE = HEAD + HASH + `
 uniform sampler2D tColor, tBloom, tRays; uniform vec2 uPx;
-uniform float uSpeed, uVignette, uTime, uFlash, uExposure, uContrast, uSaturation, uSharpen, uAA, uBloom, uRays, uClear;
+uniform float uSpeed, uVignette, uTime, uFlash, uExposure, uContrast, uSaturation, uSharpen, uAA, uBloom, uRays, uClear, uAdapt;
 uniform vec3 uFlashColor, uBalance, uShadowTint, uHighTint, uRayColor;
 // ACES fitted (Stephen Hill), as used by three.js
 vec3 RRTAndODTFit(vec3 v){ vec3 a = v * (v + 0.0245786) - 0.000090537; vec3 b = v * (0.983729 * v + 0.4329510) + 0.238081; return a / b; }
@@ -248,7 +248,7 @@ void main(){
   if (uBloom > 0.0) col += textureLod(tBloom, vUv, 0.0).rgb * uBloom;
   if (uRays > 0.0) col += textureLod(tRays, vUv, 0.0).rgb * uRayColor * uRays;
   col = mix(col, uFlashColor, uFlash * smoothstep(0.25, 0.8, r));
-  vec3 rgb = aces(col * uBalance * (uExposure / 0.6));
+  vec3 rgb = aces(col * uBalance * (uExposure * uAdapt / 0.6));
   float l = dot(rgb, vec3(0.2126, 0.7152, 0.0722));
   rgb = max(mix(vec3(l), rgb, uSaturation), 0.0);
   rgb = toSRGB(clamp(rgb, 0.0, 1.0));

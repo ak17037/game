@@ -34,7 +34,7 @@ export class Input {
   action(code) {
     const map = {
       KeyE: 'shiftUp', ShiftRight: 'shiftUp', KeyQ: 'shiftDown', ControlRight: 'shiftDown', ShiftLeft: 'shiftUp', ControlLeft: 'shiftDown',
-      KeyC: 'camera', Escape: 'pause', KeyP: 'pit', KeyR: 'reset', KeyF: 'drs', KeyM: 'mute', Tab: 'tower', KeyH: 'help', KeyV: 'camera', KeyI: 'stats', KeyO: 'photo',
+      KeyC: 'camera', Escape: 'pause', KeyP: 'pit', KeyR: 'reset', KeyF: 'drs', KeyM: 'mute', Tab: 'tower', KeyH: 'help', KeyV: 'camera', KeyI: 'stats', KeyO: 'photo', KeyN: 'music',
     };
     if (map[code]) this.emit(map[code]);
   }

@@ -17,8 +17,8 @@ export class CarMotion {
     });
   }
   // model: a car from carModel.js or supercar.js
-  add(model, car) {
-    const list = model.motionShapes ? model.motionShapes() : shapesOf(model); void car;
+  add(model) {
+    const list = model.motionShapes ? model.motionShapes() : shapesOf(model);
     const it = { model, meshes: [], near: false };
     for (const s of list) {
       const m = new THREE.Mesh(s.geo, this.mat); m.matrixAutoUpdate = false; m.matrixWorldAutoUpdate = false; m.frustumCulled = false; m.visible = false;

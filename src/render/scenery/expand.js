@@ -2,10 +2,10 @@
 // and picture offsets in flat typed arrays. Called when a chunk comes into
 // range; the arrays go back to a pool when it leaves.
 import { CHUNK, GRASS_CHUNK } from './config.js';
-import { Rng, hash, noise2 } from './rng.js';
+import { Rng, hash, noise2 } from '../../core/rng.js';
 import { FREE, CIRCUIT, OPEN } from './ground.js';
 import { SURF } from '../../core/track.js';
-import { PAINT, CARS, CONTAINERS } from './districts.js';
+import { CARS, CONTAINERS } from './districts.js';
 import { impostorCell, shopCell, SHOP_SIGNS } from './atlasMap.js';
 import { STRIDE } from './layout.js';
 
@@ -35,11 +35,12 @@ export class InstanceBuffer {
   }
 }
 
+let NS = 0; // moves every noise pattern with the world seed
 const R = new Rng(1), LR = new Rng(1), WHITE = [1, 1, 1];
 
 export class Expander {
   constructor(layout, budget, groveId) {
-    this.L = layout; this.budget = budget; this.groveId = groveId;
+    NS = layout.noise; this.L = layout; this.budget = budget; this.groveId = groveId;
     this.radius = layout.protos.map((p) => Math.hypot(p.w, p.d + (p.front || 0) * 2, p.h) / 2);
     this.trees = layout.protos.map((p, i) => [p, i]).filter(([p]) => p.kind === 'tree');
     this.wild = this.pool({ coast: ['wild', 'park'], forest: ['wild'], city: ['park', 'garden'] }[layout.theme] || ['park']);
@@ -69,10 +70,11 @@ export class Expander {
   }
 
   // ------------------------------------------------------------ one plot
+  lotTint(l, r = LR.seed(hash(this.L.seed, l.id))) { const v = 0.5 + r.next() * 0.14; return [l.tint[0] * v, l.tint[1] * v, l.tint[2] * v]; }
   lot(l, out, dens) {
     const L = this.L, pr = L.protos[l.p], r = LR.seed(hash(L.seed, l.id)), g = L.ground, c = Math.cos(l.yaw), s = Math.sin(l.yaw);
-    const v = 0.5 + r.next() * 0.14, tint = [l.tint[0] * v, l.tint[1] * v, l.tint[2] * v];
-    this.put(out, l.p, l.x, l.y, l.z, l.yaw, 1, 1, 1, 0, 0, tint, ...shopCell(r.int(SHOP_SIGNS)));
+    const tint = this.lotTint(l, r);
+    this.put(out, l.p, l.x, l.y, l.z, l.yaw, 1, l.tall || 1, 1, 0, 0, tint, ...shopCell(r.int(SHOP_SIGNS)));
     const spec = l.spec, yard = spec.yard; if (yard === 'none') return;
     const X = (lx, lz) => l.x + lx * c + lz * s, Z = (lx, lz) => l.z - lx * s + lz * c;
     const item = (id, lx, lz, yaw = 0, o = {}) => { const p = L.index.get(id); if (p === undefined) return; const x = X(lx, lz), z = Z(lx, lz); this.put(out, p, x, g.height(x, z) + (o.dy || 0), z, l.yaw + yaw, o.sx || 1, o.sy || 1, o.sz || 1, o.slopeX || 0, o.slopeZ || 0, o.color || [1, 1, 1], o.cu || 0, o.cv || 0); };
@@ -129,7 +131,7 @@ export class Expander {
       const x = x0 + (i + r.next()) * q, z = z0 + (j + r.next()) * q, roll = r.next(), kind = r.next(), size = r.next();
       if (land.at(x, z) !== FREE) continue;
       const d = land.distance(x, z); if (d > FAR) continue;
-      const w = noise2(x / 115, z / 115, 11);
+      const w = noise2(x / 115, z / 115, 11 + NS);
       let p = forest ? (w > 0.3 ? 0.92 : 0.42) : theme === 'city' ? 0.2 : w > 0.6 ? 0.88 : w > 0.44 ? 0.5 : 0.24;
       if (roll > p * Math.min(1, dens) * (d > 150 ? 0.7 : 1)) continue;
       const y = g.height(x, z); if (y < sea || L.nearCam(x, z, 13)) continue;
@@ -157,12 +159,12 @@ export class Expander {
         const x = x0 + (i + r.next()) * k, z = z0 + (j + r.next()) * k, roll = r.next(), pick = r.next(), q = r.next();
         if (land.at(x, z) !== FREE || land.distance(x, z) > 200) continue;
         const y = g.height(x, z); if (y < sea - 0.6) continue;
-        const slope = Math.hypot(g.height(x + 3, z) - y, g.height(x, z + 3) - y) / 3, c = noise2(x / 26, z / 26, 41), stony = Math.max(0, c - 0.60) * 1.5 + Math.max(0, slope - 0.16) * 1.4;
+        const slope = Math.hypot(g.height(x + 3, z) - y, g.height(x, z + 3) - y) / 3, c = noise2(x / 26, z / 26, 41 + NS), stony = Math.max(0, c - 0.60) * 1.5 + Math.max(0, slope - 0.16) * 1.4;
         if (roll < stony * wild * Math.min(1.2, dens)) {
           const big = pick < 0.24 && land.discFree(x, z, 2.2), list = big ? this.boulders : this.rocks, s = big ? 0.45 + q * 0.95 : 0.55 + q * 0.9, v = 0.78 + r.next() * 0.42, warm = 0.94 + r.next() * 0.1;
           this.put(out, list[Math.floor(q * 7.3 * list.length) % list.length], x, y - (big ? 0.12 : 0.05) * s, z, pick * 40, s, s * (0.75 + roll), s * (0.8 + q * 0.4), 0, 0, [v, v * warm, v * warm * 0.97]);
         } else if (forest && roll > 0.975 && land.discFree(x, z, 2)) this.put(out, this.logs[pick < 0.6 ? 0 : 1], x, y, z, q * 6.283, 1, 1, 1, 0, 0, WHITE);
-        else if (roll > 0.42 && theme !== 'city' && noise2(x / 38, z / 38, 53) > 0.52 && land.discFree(x, z, 1)) { const s = 0.7 + q * 0.6; this.put(out, this.meadow, x, y - 0.05, z, pick * 40, s, s * (0.7 + 0.5 * pick), s, 0, 0, L.leafTint(r, x, z)); }
+        else if (roll > 0.42 && theme !== 'city' && noise2(x / 38, z / 38, 53 + NS) > 0.52 && land.discFree(x, z, 1)) { const s = 0.7 + q * 0.6; this.put(out, this.meadow, x, y - 0.05, z, pick * 40, s, s * (0.7 + 0.5 * pick), s, 0, 0, L.leafTint(r, x, z)); }
       }
     }
     // far woodland: stands of trees rather than single ones
@@ -171,7 +173,7 @@ export class Expander {
       for (let j = 0; j < m; j++) for (let i = 0; i < m; i++) {
         const x = x0 + (i + 0.2 + r.next() * 0.6) * k, z = z0 + (j + 0.2 + r.next() * 0.6) * k, roll = r.next(), pick = r.next();
         if (land.distance(x, z) < FAR || !land.inside(x, z, 20)) continue;
-        const w = noise2(x / 190, z / 190, 17), p = forest ? (w > 0.25 ? 0.95 : 0.5) : theme === 'city' ? 0.12 : w > 0.5 ? 0.85 : 0.22;
+        const w = noise2(x / 190, z / 190, 17 + NS), p = forest ? (w > 0.25 ? 0.95 : 0.5) : theme === 'city' ? 0.12 : w > 0.5 ? 0.85 : 0.22;
         if (roll > p || !land.discFree(x, z, 9)) continue;
         const y = Math.min(g.height(x - 9, z), g.height(x + 9, z), g.height(x, z - 9), g.height(x, z + 9)); if (y < sea) continue;
         const list = this.wild, t = L.protos[list[Math.floor(pick * list.length)]], cell = impostorCell(t.impostor), s = 22 + pick * 8;
@@ -197,7 +199,7 @@ export class Expander {
     const share = (L.theme === 'city' ? 0.16 : 0.5) * dens;
     for (let j = 0; j < n; j++) for (let i = 0; i < n; i++) {
       const x = x0 + (i + r.next()) * k, z = z0 + (j + r.next()) * k, roll = r.next(), t = r.next();
-      const w = noise2(x / 9, z / 9, 23);
+      const w = noise2(x / 9, z / 9, 23 + NS);
       if (roll > share * (0.45 + w * 1.1)) continue;
       const use = land.at(x, z); let low = 1;
       if (use !== FREE) { if (use !== CIRCUIT || !this.verge(x, z)) continue; low = 0.62; }
@@ -211,7 +213,7 @@ export class Expander {
     for (let j = 0; j < m; j++) for (let i = 0; i < m; i++) {
       const x = x0 + (i + r.next()) * q, z = z0 + (j + r.next()) * q, roll = r.next(), t = r.next(), u = r.next(), use = land.at(x, z); if (use !== FREE && use !== OPEN) continue;
       const y = g.height(x, z); if (y < L.waterY + 1) continue;
-      const wood = noise2(x / 115, z / 115, 11), bare = noise2(x / 14, z / 14, 61), sx = (g.height(x + 1, z) - y), sz = (g.height(x, z + 1) - y), D = Math.min(1.2, dens);
+      const wood = noise2(x / 115, z / 115, 11 + NS), bare = noise2(x / 14, z / 14, 61 + NS), sx = (g.height(x + 1, z) - y), sz = (g.height(x, z + 1) - y), D = Math.min(1.2, dens);
       let id = -1, c = WHITE, s = 0.7 + t * 0.7;
       if (roll < (wood > 0.42 ? 0.40 : 0.10) * D) { id = this.litter.leaf; const v = 0.30 + u * 0.34; c = autumn || u > 0.35 ? [v * 1.75, v * 0.86, v * 0.42] : [v * 1.25, v * 0.95, v * 0.5]; }
       else if (roll < 0.56 * D && bare > 0.55) { id = this.litter.pebble; const v = 0.75 + u * 0.5; c = [v, v * 0.98, v * 0.94]; }

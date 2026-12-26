@@ -1,6 +1,6 @@
 // Circuit environment builder.
 import * as THREE from 'three';
-import { mergeByMaterial } from './merge.js';
+import { StaticBatches } from './batcher.js';
 import * as T from './textures.js';
 import { SURF } from '../core/track.js';
 import { Scenery, GroundGrid } from './scenery/index.js';
@@ -8,6 +8,12 @@ import { roadMaterial, paintMaterial, stoneMaterial, groundMaterial } from './su
 import { lampLit } from './surface/lampMap.js';
 import { planWater } from './water/plan.js';
 import { PIT, pitUnits, standUnits } from './venue.js';
+import { WORLD_SEED, stream } from '../core/seed.js';
+import { Districts } from './scenery/city.js';
+import { Tunnels } from './structures/tunnels.js';
+import { TunnelLand } from './structures/land.js';
+import { indoorLit, indoorOn } from './structures/indoor.js';
+import { trimMaterial, trimBands } from './structures/trimMaterial.js';
 import { WaterSystem } from './water/water.js';
 
 const sm = (a, b, x) => { const t = Math.max(0, Math.min(1, (x - a) / (b - a))); return t * t * (3 - 2 * t); };
@@ -80,10 +86,17 @@ function strip(track, i0, count, cols, fn, { vScale = 4, closed = false } = {}) 
 
 function flatStrip(track, i0, count, cols, fn, opts) { fn.flat = true; return strip(track, i0, count, cols, fn, opts); }
 
+// Long strips are built in sections of about 100 m, so each can be culled and thinned
+// out on its own. make(i0, count, offset) returns the geometry of one section.
+const PIECE = 48;
+function sections(track, i0, count, make) { const out = []; for (let k = 0; k < count; k += PIECE) out.push(make(track.wrap(i0 + k), Math.min(PIECE, count - k), k)); return out; }
+// everything except the inside of tunnels
+const outdoors = (track) => runs(track.N, (i) => !track.tunnel[i]);
+
 // Async so the page can paint and respond between the heavy sections
 // (procedural textures, terrain, stands): no single long main-thread task.
 export async function buildWorld(scene, track, opts) {
-  const { theme, night, wet, quality, renderer, features: q } = opts;
+  const { theme, night, wet, quality, renderer, features: q, kit, seed } = opts;
   const pause = opts.pause || (() => Promise.resolve());
   const hi = quality === 'high' || quality === 'ultra';
   const ultra = quality === 'ultra';
@@ -100,31 +113,40 @@ export async function buildWorld(scene, track, opts) {
   const landFn = (x, z) => {
     let h = track.terrainHeight(x, z);
     if (coast) h -= sm(seaX + 80, seaX - 160, x) * 14;
-    if (city) { const g = track.globalNearest(x, z, 2); h = (g.i >= 0 ? track.py[g.i] : 0) - 0.08; if (z < b.minZ - 90) h -= sm(b.minZ - 90, b.minZ - 140, z) * 6; }
+    if (city) {
+      const g = track.globalNearest(x, z, 2), road = (g.i >= 0 ? track.py[g.i] : 0) - 0.08, land = track.def.elevation;
+      // a generated town lies on its own rolling ground, level with the road beside it
+      h = land ? road + (land(x, z) - 0.08 - road) * sm(track.halfW + 26, track.halfW + 90, g.d) : road;
+      if (z < b.minZ - 90) h -= sm(b.minZ - 90, b.minZ - 140, z) * 6; }
     return h;
   };
   // ponds and streams are planned first: a pond needs its hollow in the terrain mesh
-  const wetland = planWater({ track, theme, height: landFn, waterY });
-  const heightFn = (x, z) => wetland.carve(landFn(x, z), x, z);
+  track.hillPhase = seed === WORLD_SEED ? 0 : stream(seed, 'terrain').next() * 6.283;
+  const hill = new TunnelLand(track);
+  const wetland = planWater({ track, theme, height: landFn, waterY, seed, avoid: (x, z) => hill.find(x, z) !== null });
+  const baseFn = (x, z) => wetland.carve(landFn(x, z), x, z), heightFn = (x, z) => baseFn(x, z) + hill.add(x, z);
+  // tunnels first: their light map has to exist before any material asks for it
+  const tunnels = out.tunnels = new Tunnels({ track, kit, seed, night, wet, noSun: !night && (!wet || !opts.shadows?.castShadow), detail: ultra ? 190 : hi ? 150 : 95 });
+  scene.add(tunnels.group);
   const size = b.size + 1600;
   const seg = ultra ? 360 : hi ? 280 : 180;
   const tg = new THREE.PlaneGeometry(size, size, seg, seg);
   tg.rotateX(-Math.PI / 2);
   tg.translate(b.cx, 0, b.cz);
   const tp = tg.getAttribute('position');
-  const tcol = new Float32Array(tp.count * 3);
-  for (let i = 0; i < tp.count; i++) {
-    const x = tp.getX(i), z = tp.getZ(i);
-    const h = heightFn(x, z);
-    tp.setY(i, h);
+  const quarters = city ? new Districts(track, seed) : null, CC = city ? 4 : 3, tcol = new Float32Array(tp.count * CC);
+  const tint = (x, z) => {
     const v = 0.82 + Math.sin(x * 0.013 + Math.cos(z * 0.011) * 2) * 0.1 + Math.sin(x * 0.051 - z * 0.043) * 0.05;
     let r = v, g = v, bb = v;
         if (forest) { r *= 0.85; bb *= 0.9; }
-    tcol[i * 3] = r; tcol[i * 3 + 1] = g; tcol[i * 3 + 2] = bb;
+    return quarters ? [r, g, bb, quarters.lawn(x, z)] : [r, g, bb]; // in town the fourth value is the share of lawn
+  };
+  for (let i = 0; i < tp.count; i++) {
+    const x = tp.getX(i), z = tp.getZ(i); tp.setY(i, heightFn(x, z)); tcol.set(tint(x, z), i * CC);
     if ((i & 1023) === 1023) await pause(); // the height lookup is the slow part
   }
-  tg.setAttribute('color', new THREE.BufferAttribute(tcol, 3));
-  tg.computeVertexNormals();
+  tg.setAttribute('color', new THREE.BufferAttribute(tcol, CC));
+  tg.computeVertexNormals(); hill.cut(tg);
   await pause('terrain mesh');
   const grassTex = city ? T.concrete() : T.grass();
   const rep = size / (city ? 10 : 7);
@@ -136,7 +158,9 @@ export async function buildWorld(scene, track, opts) {
   groundMaterial(tmat, renderer, { city, beach: coast ? waterY : null, dirt: coast ? 0x8a7350 : 0x5d4c38, rock: coast ? 0x8d8069 : 0x6b6963 });
   const terrain = new THREE.Mesh(tg, tmat);
   terrain.receiveShadow = true; terrain.renderOrder = 10; // last: most of it lies hidden under road and scenery
-  root.add(terrain);
+  root.add(terrain); out.fixed = new Set([terrain]);
+  const tx0 = b.cx - size / 2, tz0 = b.cz - size / 2;
+  for (const g of hill.patches(baseFn, (x, z) => [(x - tx0) / size, 1 - (z - tz0) / size], tint)) { const m = new THREE.Mesh(g, tmat); m.receiveShadow = m.castShadow = true; m.renderOrder = 10; root.add(m); out.fixed.add(m); }
 
   // water: the sea or harbour, then ponds and streams
   const heights = new Float32Array(tp.count);
@@ -156,23 +180,22 @@ export async function buildWorld(scene, track, opts) {
   // braking zones are darker (rubber), the racing line is rubbered in
   const decel = new Float32Array(N);
   if (track.corners) for (const c of track.corners) for (let k = 0; k < 60; k++) decel[track.wrap(c.entry - k)] = Math.max(decel[track.wrap(c.entry - k)], 1 - k / 60);
-  const COLS = 10;
-  const roadGeo = flatStrip(track, 0, N, COLS, (i, f) => {
+  const roadCols = () => (i, f) => {
     const lat = -hw + f * 2 * hw;
     const d = lat - track.lineOff[i];
     const rubber = Math.exp(-(d * d) / 1.6) * (0.22 + decel[i] * 0.18) + Math.exp(-((Math.abs(lat) - hw) ** 2) / 0.3) * 0.08;
     return { lat, u: lat / 4, shade: 1 - rubber };
-  });
-  const road = new THREE.Mesh(roadGeo, roadMat);
-  road.receiveShadow = true; road.renderOrder = -1;
-  root.add(road);
-  water.wetRoad(roadGeo); out.road = road;
+  };
+  const film = [];
+  for (const g of sections(track, 0, N, (i0, n) => { const a = flatStrip(track, i0, n, 10, roadCols()); a.userData.far = flatStrip(track, i0, n, 4, roadCols()); return a; })) {
+    const m = new THREE.Mesh(g, roadMat); m.userData.far = g.userData.far; m.receiveShadow = true; m.renderOrder = -1; root.add(m); film.push(g);
+  }
+  water.wetRoad(film); out.road = new THREE.Mesh(film[0], roadMat);
 
   // white edge lines
   const lineMat = paintMaterial(new THREE.MeshStandardMaterial({ color: 0xe9e9e4, roughness: wet ? 0.35 : 0.65, polygonOffset: true, polygonOffsetFactor: -3 }), renderer, { wear: 0.35 });
   for (const side of [1, -1]) {
-    const g = flatStrip(track, 0, N, 1, (i, f) => ({ lat: side * (hw - 0.05 - f * 0.22), dy: 0.003 }));
-    const m = new THREE.Mesh(g, lineMat); m.receiveShadow = true; root.add(m);
+    for (const g of sections(track, 0, N, (i0, n) => flatStrip(track, i0, n, 1, (i, f) => ({ lat: side * (hw - 0.05 - f * 0.22), dy: 0.003 })))) { const m = new THREE.Mesh(g, lineMat); m.receiveShadow = true; root.add(m); }
   }
 
   await pause('road');
@@ -182,11 +205,10 @@ export async function buildWorld(scene, track, opts) {
   for (const side of [1, -1]) {
     const arr = side > 0 ? track.kerbL : track.kerbR;
     for (const [i0, len] of runs(N, (i) => arr[i])) {
-      const g = flatStrip(track, i0, len, 4, (i, f, r) => {
-        const edge = Math.min(1, Math.min(r, len - r) / 2);
+      for (const g of sections(track, i0, len, (a, n, off) => flatStrip(track, a, n, 4, (i, f, r) => {
+        const edge = Math.min(1, Math.min(r + off, len - r - off) / 2);
         return { lat: side * (hw + f * 1.3), dy: 0.004 + Math.sin(f * Math.PI * 0.9) * 0.05 * edge, u: f };
-      }, { vScale: 4 });
-      const m = new THREE.Mesh(g, kerbMat); m.receiveShadow = true; m.castShadow = false; root.add(m);
+      }, { vScale: 4 }))) { const m = new THREE.Mesh(g, kerbMat); m.receiveShadow = true; root.add(m); }
     }
   }
   // painted apron (asphalt) beyond the line where there is no kerb, plus street run-off
@@ -195,12 +217,11 @@ export async function buildWorld(scene, track, opts) {
     const kerb = side > 0 ? track.kerbL : track.kerbR;
     const runArr = side > 0 ? track.runL : track.runR;
     const bar = side > 0 ? track.barL : track.barR;
-    const g = flatStrip(track, 0, N, 2, (i, f) => {
+    for (const g of sections(track, 0, N, (i0, n) => flatStrip(track, i0, n, 2, (i, f) => {
       const inner = hw + (kerb[i] ? 1.3 : 0);
-      const outer = runArr[i] === SURF.RUNOFF ? Math.max(inner + 0.4, bar[i] - 0.2) : hw + 1.8;
+      const outer = track.tunnel[i] ? bar[i] + 0.15 : runArr[i] === SURF.RUNOFF ? Math.max(inner + 0.4, bar[i] - 0.2) : hw + 1.8;
       return { lat: side * (inner + f * (outer - inner)), dy: -0.004, u: side * (inner + f * (outer - inner)) / 4 };
-    });
-    const m = new THREE.Mesh(g, apronMat); m.receiveShadow = true; m.renderOrder = 6; root.add(m);
+    }))) { const m = new THREE.Mesh(g, apronMat); m.receiveShadow = true; m.renderOrder = 6; root.add(m); }
   }
   await pause('kerbs');
   // gravel traps
@@ -230,11 +251,18 @@ export async function buildWorld(scene, track, opts) {
   startLine.rotation.y = s0.heading;
   startLine.receiveShadow = true;
   root.add(startLine);
+  // grid boxes: a line across the front and two short ones back along the car
+  const boxes = { p: [], i: [] };
   for (let k = 0; k < 12; k++) {
-    const s = -10 - k * 8, lat = (k % 2 === 0 ? 1 : -1) * hw * 0.38;
-    const g = flatStrip(track, track.wrap(Math.round(track.wrapS(s + 2.5) / ds)), 1, 1, (i, f) => ({ lat: lat - 1.1 + f * 2.2, dy: 0.005 }));
-    root.add(new THREE.Mesh(g, lineMat));
+    const s = -10 - k * 8 + 2.7, lat = (k % 2 === 0 ? 1 : -1) * hw * 0.38;
+    for (const [l0, l1, back] of [[-1.25, 1.25, 0.16], [-1.25, -1.13, 1.7], [1.13, 1.25, 1.7]]) {
+      const n = boxes.p.length / 3; for (const [d, l] of [[s, l0], [s, l1], [s - back, l1], [s - back, l0]]) { const a = track.pointAt(track.wrapS(d), lat + l); boxes.p.push(a.x, a.y + 0.008, a.z); }
+      boxes.i.push(n, n + 2, n + 1, n, n + 3, n + 2);
+    }
   }
+  const boxGeo = new THREE.BufferGeometry(); boxGeo.setAttribute('position', new THREE.Float32BufferAttribute(boxes.p, 3)); boxGeo.setAttribute('uv', new THREE.Float32BufferAttribute(new Float32Array(boxes.p.length / 3 * 2), 2)); boxGeo.setIndex(boxes.i); boxGeo.computeVertexNormals();
+  const boxUp = boxGeo.attributes.normal; if (boxUp.getY(0) < 0) { for (let k = 0; k < boxes.i.length; k += 3) [boxes.i[k], boxes.i[k + 1]] = [boxes.i[k + 1], boxes.i[k]]; boxGeo.setIndex(boxes.i); boxGeo.computeVertexNormals(); }
+  root.add(new THREE.Mesh(boxGeo, lineMat));
   // pit lane asphalt
   const pit = track.pit;
   const pi0 = track.wrap(Math.round(track.wrapS(pit.entry) / ds));
@@ -269,7 +297,7 @@ export async function buildWorld(scene, track, opts) {
   await pause('pit building');
 
   // ------------------------------------------------------------ barriers
-  buildBarriers(root, track, theme, hi, renderer);
+  buildBarriers(root, track, theme, hi, renderer, kit, wet);
   await pause('barriers');
   // start gantry with lights
   out.startLights = buildGantry(root, track);
@@ -287,13 +315,16 @@ export async function buildWorld(scene, track, opts) {
   // with GPU instancing. It stands on the terrain mesh built above.
   out.scenery = await Scenery.create({
     scene, renderer, track, theme, night, wet, quality, settings: opts.settings || {}, pause, lamps: out.lamps, ground, waterY, water: wetland,
-    shadows: opts.shadows, relief: q.relief, wind: opts.wind, reflective: opts.reflective,
+    shadows: opts.shadows, relief: q.relief, wind: opts.wind, reflective: opts.reflective, seed, tunnels, hill, base: baseFn, ao: opts.ao,
   });
   // lamp light on everything that belongs to the circuit
   if (night) root.traverse((o) => { if (o.isMesh) for (const m of [].concat(o.material)) lampLit(m); });
+  if (indoorOn()) { const noSun = !night && (!wet || !opts.shadows?.castShadow); for (const r of [root, out.scenery.roads]) r.traverse((o) => { if (o.isMesh) for (const m of [].concat(o.material)) indoorLit(m, { noSun }); }); indoorLit(roadMat, { noSun }); }
 
   out.heightFn = heightFn;
-  mergeByMaterial(root);
+  // ground under a camera: the road while it is inside a tunnel, not the hill above
+  out.groundAt = (x, z, y) => (hill.under(x, z, y) ? baseFn(x, z) : heightFn(x, z));
+  out.batches = new StaticBatches(root, out.fixed);
   return out;
 }
 
@@ -342,12 +373,18 @@ function buildPitBuilding(root, track, night, renderer) {
   }
 }
 
-function buildBarriers(root, track, theme, hi, renderer) {
+let adMaterial = null;
+const ads = () => adMaterial ??= new THREE.MeshStandardMaterial({ map: T.adBoards(), roughness: 0.55, emissive: 0xffffff, emissiveMap: T.adBoards(), emissiveIntensity: 0.06 });
+const numberMats = new Map(); // braking boards share one material per number
+const numberMat = (d) => { if (!numberMats.has(d)) numberMats.set(d, new THREE.MeshStandardMaterial({ map: T.boardNumber(d), roughness: 0.6 })); return numberMats.get(d); };
+
+function buildBarriers(root, track, theme, hi, renderer, kit, wet) {
   const N = track.N, hw = track.halfW;
   const conc = T.concrete();
   // galvanised steel: dull and weathered, it should not mirror the low sun
   const armco = stoneMaterial(new THREE.MeshStandardMaterial({ color: 0xb4b9bf, metalness: 0.5, roughness: 0.6 }), renderer, { cracks: false, strength: 0.6 });
   const wallMat = stoneMaterial(new THREE.MeshStandardMaterial({ map: conc.map, normalMap: conc.normalMap, color: theme === 'city' ? 0xc4c4c0 : 0xb8bbbd, roughness: 0.9 }), renderer);
+  const concrete = kit ? trimMaterial(kit, wet ? { roughness: 0.75 } : {}) : null, shadowed = (m) => { m.castShadow = m.receiveShadow = true; return m; };
   const fenceTex = T.fenceTexture();
   fenceTex.repeat.set(1, 1);
   const fenceMat = new THREE.MeshStandardMaterial({ map: fenceTex, alphaTest: 0.4, transparent: false, side: THREE.DoubleSide, metalness: 0.6, roughness: 0.5 });
@@ -360,26 +397,22 @@ function buildBarriers(root, track, theme, hi, renderer) {
     const latAt = (i) => face(i) + side * (theme !== 'city' && runArr[i] === SURF.GRAVEL ? 0.72 : 0.06);
     if (theme === 'city') {
       // concrete wall with a cap + catch fence
-      const g = strip(track, 0, N, 3, (i, f) => {
-        const L = face(i);
-        const pts = [[L, -0.2], [L, 1.1], [L + side * 0.45, 1.1], [L + side * 0.45, -0.2]];
-        const q = pts[Math.round(f * 3)];
-        return { lat: q[0], dy: q[1], u: f };
-      }, { vScale: 6 });
-      const m = new THREE.Mesh(g, wallMat); m.castShadow = true; m.receiveShadow = true; root.add(m);
-      const fg = strip(track, 0, N, 1, (i, f) => ({ lat: face(i) + side * 0.2, dy: 1.1 + f * 3.2, u: f * 3.2 / 1.2 }), { vScale: 1.2 });
-      root.add(new THREE.Mesh(fg, fenceMat));
+      for (const [a, n] of outdoors(track)) for (const [i0, len] of sections(track, a, n, (p, q) => [p, q])) {
+        if (concrete) root.add(shadowed(new THREE.Mesh(trimBands(track, i0, len, side, face, [[0, -0.2, 0, 0.36, 'concrete'], [0, 0.36, 0, 1.1, 'concrete'], [0, 1.1, 0.45, 1.1, 'curb'], [0.45, 1.1, 0.45, 0.36, 'concrete'], [0.45, 0.36, 0.45, -0.2, 'concrete']]), concrete)));
+        else root.add(shadowed(new THREE.Mesh(strip(track, i0, len, 3, (i, f) => { const L = face(i), pts = [[L, -0.2], [L, 1.1], [L + side * 0.45, 1.1], [L + side * 0.45, -0.2]], q = pts[Math.round(f * 3)]; return { lat: q[0], dy: q[1], u: f }; }, { vScale: 6 }), wallMat)));
+        root.add(new THREE.Mesh(strip(track, i0, len, 1, (i, f) => ({ lat: face(i) + side * 0.2, dy: 1.1 + f * 3.2, u: f * 3.2 / 1.2 }), { vScale: 1.2 }), fenceMat));
+      }
     } else {
       // armco: two steel rails + posts
       for (const hgt of [0.45, 0.75]) {
-        const g = strip(track, 0, N, 1, (i, f) => ({ lat: latAt(i), dy: hgt - 0.15 + f * 0.3, u: f }), { vScale: 4 });
-        const m = new THREE.Mesh(g, armco); m.castShadow = true; m.receiveShadow = true;
-        m.material.side = THREE.DoubleSide; root.add(m);
+        armco.side = THREE.DoubleSide;
+        for (const [a, n] of outdoors(track)) for (const g of sections(track, a, n, (i0, len) => strip(track, i0, len, 1, (i, f) => ({ lat: latAt(i), dy: hgt - 0.15 + f * 0.3, u: f }), { vScale: 4 }))) root.add(shadowed(new THREE.Mesh(g, armco)));
       }
       const posts = new THREE.InstancedMesh(new THREE.BoxGeometry(0.12, 1.0, 0.12), armco, Math.ceil(N / 2));
       const M = new THREE.Matrix4();
       let n = 0;
       for (let i = 0; i < N; i += 2) {
+        if (track.tunnel[i]) continue;
         const L = latAt(i) + side * 0.15;
         M.makeTranslation(track.px[i] + track.nx[i] * L, track.py[i] + 0.4, track.pz[i] + track.nz[i] * L);
         posts.setMatrixAt(n++, M);
@@ -393,7 +426,7 @@ function buildBarriers(root, track, theme, hi, renderer) {
       const tyres = new THREE.InstancedMesh(tyreGeo, tyreMat, cnt);
       let t = 0;
       for (let i = 0; i < N; i++) {
-        if (runArr[i] !== SURF.GRAVEL || i % 1) continue;
+        if (runArr[i] !== SURF.GRAVEL || track.tunnel[i]) continue;
         for (let row = 0; row < 3 && t < cnt; row++) {
           const L = face(i) + side * 0.34;
           M.makeTranslation(track.px[i] + track.nx[i] * L, track.py[i] + 0.13 + row * 0.26, track.pz[i] + track.nz[i] * L);
@@ -402,17 +435,17 @@ function buildBarriers(root, track, theme, hi, renderer) {
       }
       tyres.count = t; tyres.castShadow = hi; tyres.receiveShadow = true; root.add(tyres);
       // white band (conveyor belt facing) on top
-      const belt = strip(track, 0, N, 1, (i, f) => ({ lat: face(i) + side * 0.015, dy: runArr[i] === SURF.GRAVEL ? 0.05 + f * 0.75 : 0.0 + f * 0.001, u: f }), { vScale: 4 });
-      const bm = new THREE.Mesh(belt, bandMat); bm.material.side = THREE.DoubleSide; root.add(bm);
+      bandMat.side = THREE.DoubleSide;
+      for (const [a, n] of runs(N, (i) => runArr[i] === SURF.GRAVEL && !track.tunnel[i])) for (const g of sections(track, a, n, (i0, len) => strip(track, i0, len, 1, (i, f) => ({ lat: face(i) + side * 0.015, dy: 0.05 + f * 0.75, u: f }), { vScale: 4 }))) root.add(new THREE.Mesh(g, bandMat));
     }
     // advertising boards along the straights
-    const adGeo = new THREE.PlaneGeometry(7.6, 0.95);
+    const adMat = ads();
     for (const st of track.straights || []) {
       for (let s = st.from + 30; s < st.from + st.len - 30; s += 9) {
         const i = track.wrap(Math.round(track.wrapS(s) / track.ds));
-        if (side < 0 && track.pitWall[i]) continue;
+        if ((side < 0 && track.pitWall[i]) || track.tunnel[track.wrap(i - 5)] || track.tunnel[track.wrap(i + 5)]) continue;
         const k = Math.floor(s / 9) % T.BRANDS.length;
-        const m = new THREE.Mesh(adGeo, new THREE.MeshStandardMaterial({ map: T.adBoard(k), roughness: 0.55, emissive: 0xffffff, emissiveMap: T.adBoard(k), emissiveIntensity: 0.06 }));
+        const m = new THREE.Mesh(T.adPlane(7.6, 0.95, k), adMat);
         const L = face(i) + side * 0.03;
         place(m, track, s, L, theme === 'city' ? 0.55 : 0.6, side > 0 ? -Math.PI / 2 : Math.PI / 2);
         root.add(m);
@@ -430,7 +463,7 @@ function buildGantry(root, track) {
     const p = new THREE.Mesh(new THREE.BoxGeometry(0.6, 8, 0.6), steel); p.position.set(x, 4, 0); p.castShadow = true; g.add(p);
   }
   const beam = new THREE.Mesh(new THREE.BoxGeometry(span, 1.4, 0.8), steel); beam.position.set(0, 7.6, 0); beam.castShadow = true; g.add(beam);
-  const ad = new THREE.Mesh(new THREE.PlaneGeometry(span - 1, 1.1), new THREE.MeshStandardMaterial({ map: T.adBoard(4), roughness: 0.5 }));
+  const ad = new THREE.Mesh(T.adPlane(span - 1, 1.1, 4), ads());
   ad.position.set(0, 7.6, -0.42); ad.rotation.y = Math.PI; g.add(ad);
   const lights = [];
   const housing = new THREE.MeshStandardMaterial({ color: 0x0b0c0e, roughness: 0.6 });
@@ -501,6 +534,7 @@ function buildMarshals(root, track) {
   for (let s = 140; s < L - 60; s += 260) {
     const i = track.wrap(Math.round(s / track.ds));
     const side = track.curv[i] > 0 ? -1 : 1; // outside of the bend
+    if (track.tunnel[i]) continue;
     const bar = side > 0 ? track.barL[i] : track.barR[i];
     const g = new THREE.Group();
     const h = new THREE.Mesh(new THREE.BoxGeometry(1.6, 2.2, 1.6), hut); h.position.y = 1.1; h.castShadow = true; g.add(h);
@@ -523,8 +557,9 @@ function buildBoards(root, track) {
       const s = c.entryS - d;
       const i = track.wrap(Math.round(track.wrapS(s) / track.ds));
       const bar = side > 0 ? track.barL[i] : track.barR[i];
+      if (track.tunnel[i]) continue;
       const g = new THREE.Group();
-      const board = new THREE.Mesh(new THREE.PlaneGeometry(0.9, 1.1), new THREE.MeshStandardMaterial({ map: T.boardNumber(String(d)), roughness: 0.6 }));
+      const board = new THREE.Mesh(new THREE.PlaneGeometry(0.9, 1.1), numberMat(String(d)));
       board.position.y = 1.25; board.rotation.y = Math.PI; g.add(board);
       const leg = new THREE.Mesh(new THREE.BoxGeometry(0.08, 0.7, 0.08), legMat); leg.position.y = 0.35; g.add(leg);
       place(g, track, s, side * Math.min(bar - 0.6, track.halfW + 4), 0, 0);
@@ -545,6 +580,7 @@ function buildLamps(root, track, night) {
   for (let s = 0; s < L; s += 42) {
     const side = k++ % 2 ? 1 : -1;
     const i = track.wrap(Math.round(s / track.ds));
+    if (track.tunnel[track.wrap(i - 4)] || track.tunnel[track.wrap(i + 4)]) continue;
     const bar = side > 0 ? track.barL[i] : track.barR[i];
     const lat = side * (Math.min(bar, track.halfW + 12) + 0.8);
     const g = new THREE.Group();

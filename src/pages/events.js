@@ -1,7 +1,8 @@
 // Event setup: mode, circuit, race length, field, conditions and rules.
 import { load, save, currentCar, formatTime, recordKey } from '../core/store.js';
-import { TRACKS, MODES, WEATHER, TIMES, DIFFICULTY, POINTS } from '../core/data.js';
-import { mountNav, $, $$, h, esc, segmented, toggle, slider, field, kv, hiDPI, toast } from '../ui/ui.js';
+import { TRACKS, MODES, WEATHER, TIMES, DIFFICULTY, POINTS, setWorldSeed } from '../core/data.js';
+import { cityName, cityCharacter, cleanSeed } from '../core/seed.js';
+import { mountNav, $, h, esc, segmented, toggle, slider, field, kv, hiDPI, toast } from '../ui/ui.js';
 import { getTrack, drawTrackMap } from '../ui/trackmap.js';
 import { page } from '../core/pages.js';
 
@@ -19,7 +20,8 @@ app.innerHTML = `
   <div class="split">
     <div class="grid">
       <section class="card"><div class="card-title"><h2>Format</h2></div><div class="tiles" id="modes"></div></section>
-      <section class="card"><div class="card-title"><h2>Circuit</h2><span class="mute" id="trackNote"></span></div><div class="tiles" id="tracks"></div></section>
+      <section class="card"><div class="card-title"><h2>Circuit</h2><span class="mute" id="trackNote"></span></div><div class="tiles" id="tracks"></div>
+        <div class="field seed-field"><div class="field-label"><span>World seed</span><b id="seedName"></b></div><div class="row" style="gap:8px"><input id="seed" class="input" inputmode="numeric" autocomplete="off" aria-label="World seed"><button class="btn small" id="seedNew" type="button">New city</button></div><div class="hint">One number lays out everything: the generated street circuit, and the streets, buildings, trees and hills around every other track. The same number always gives the same world. Lap records of the generated circuit are kept per seed.</div></div></section>
       <section class="card"><div class="card-title"><h2>Field &amp; length</h2></div><div class="grid cols-2" id="field"></div></section>
       <section class="card"><div class="card-title"><h2>Conditions</h2></div><div id="cond"></div></section>
     </div>
@@ -48,6 +50,8 @@ for (const m of Object.values(MODES)) {
 
 // ---- tracks
 const tracksEl = $('#tracks');
+function renderTracks() {
+  tracksEl.innerHTML = '';
 for (const def of TRACKS) {
   const tr = getTrack(def.id);
   const rec = d.profile.records[recordKey(def.id, car.id)];
@@ -61,6 +65,14 @@ for (const def of TRACKS) {
   });
   tracksEl.append(t);
 }
+}
+renderTracks();
+const seedIn = $('#seed');
+const showSeed = () => { seedIn.value = ev.seed; $('#seedName').textContent = `${cityName(ev.seed)} · ${cityCharacter(ev.seed).name}`; };
+const useSeed = (v) => { ev.seed = setWorldSeed(cleanSeed(v)); showSeed(); renderTracks(); persist(); };
+seedIn.addEventListener('change', () => useSeed(seedIn.value));
+$('#seedNew').addEventListener('click', () => { ev.trackId = 'seedline'; useSeed(1 + Math.floor(Math.random() * 999999)); });
+showSeed();
 
 // ---- field
 function renderField() {
@@ -115,12 +127,13 @@ function renderSummary() {
     ${kv([
       ['Circuit', ev.mode === 'championship' ? 'Suncoast → Ironwood → Harbour' : def.name],
       ['Car', `${car.name} (${car.class})`],
+      ['World seed', String(ev.seed)],
       ['Distance', ev.mode === 'championship' ? '3 rounds' : `${laps} lap${laps > 1 ? "s" : ""} · ${dist.toFixed(1)} km`],
       ['Field', ev.mode === 'timetrial' ? 'Solo' : `${ev.opponents + 1} cars · ${DIFFICULTY[ev.difficulty].name}`],
       ['Conditions', `${WEATHER[ev.weather].name} · ${time}`],
       ['Rules', Object.entries(R).filter(([, v]) => v).length + ' of ' + Object.keys(R).length + ' active'],
     ])}`;
-  $('#trackNote').textContent = ev.mode === 'championship' ? 'Championship visits all three circuits' : '';
+  $('#trackNote').textContent = ev.mode === 'championship' ? 'Championship visits the three permanent circuits' : '';
 }
 renderSummary();
 
@@ -143,7 +156,7 @@ function renderChamp() {
 
 $('#go').addEventListener('click', () => {
   if (ev.mode === 'championship' && (!d.championship || d.championship.round >= d.championship.tracks.length)) {
-    d.championship = { round: 0, tracks: TRACKS.map((t) => t.id), standings: {}, results: [], started: Date.now() };
+    d.championship = { round: 0, tracks: TRACKS.filter((t) => !t.generated).map((t) => t.id), standings: {}, results: [], started: Date.now() };
   }
   save(d);
   location.href = page('race');

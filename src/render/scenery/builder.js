@@ -18,7 +18,7 @@ export function hex(h) {
 
 export class Geo {
   constructor() {
-    this.p = []; this.n = []; this.u = []; this.c = []; this.f = []; this.i = [];
+    this.p = []; this.n = []; this.u = []; this.c = []; this.f = []; this.i = []; this.k = [];
     this.color = [1, 1, 1]; this.tint = 0; this.cell = 0; this.seed = 0;
     this.lo = 1; this.hi = 1; // shading at the bottom and top edge of a quad
     this.tx = 0; this.ty = 0; this.tz = 0; this.cs = 1; this.sn = 0;
@@ -35,7 +35,7 @@ export class Geo {
     this.n.push(n[0] * cs + n[2] * sn, n[1], -n[0] * sn + n[2] * cs);
     this.u.push(u, v);
     this.c.push(this.color[0] * k, this.color[1] * k, this.color[2] * k);
-    this.f.push(this.tint, this.cell, flagZ);
+    this.f.push(this.tint, this.cell, flagZ); this.k.push(k);
     return this.p.length / 3 - 1;
   }
 
@@ -148,7 +148,7 @@ export class Geo {
     g.setAttribute('normal', new THREE.BufferAttribute(nrm, 3, true));
     g.setAttribute('uv', new THREE.Float32BufferAttribute(this.u, 2));
     g.setAttribute('color', new THREE.BufferAttribute(col, 3, true));
-    g.setAttribute('aFlag', new THREE.Float32BufferAttribute(this.f, 3));
+    g.setAttribute('aFlag', new THREE.Float32BufferAttribute(this.f, 3)); g.userData.shade = this.k;
     g.setIndex(this.i);
     return g;
   }

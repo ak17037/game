@@ -23,8 +23,9 @@ export class CameraRig {
       const i = track.wrap(Math.round(s / track.ds));
       const side = track.curv[i] > 0 ? -1 : 1;
       const bar = side > 0 ? track.barL[i] : track.barR[i];
-      const p = track.pointAt(s, side * (bar + 6));
-      this.tv.push({ s, pos: new THREE.Vector3(p.x, p.y + 4.5 + Math.random() * 3, p.z) });
+      // inside a tunnel the camera hangs over the walkway instead of standing outside
+      const inside = track.tunnel?.[i], p = track.pointAt(s, side * (inside ? bar + 0.7 : bar + 6));
+      this.tv.push({ s, pos: new THREE.Vector3(p.x, p.y + (inside ? 3 : 4.5 + Math.random() * 3), p.z) });
     }
   }
 
@@ -51,12 +52,14 @@ export class CameraRig {
       const d = dist + Math.min(1.2, speed * 0.012);
       const want = new THREE.Vector3(pose.x - Math.sin(this.yaw) * d, pose.y + h + v.susp.heave, pose.z - Math.cos(this.yaw) * d);
       this.pos.x = damp(this.pos.x, want.x, 18, dt); this.pos.z = damp(this.pos.z, want.z, 18, dt); this.pos.y = damp(this.pos.y, want.y, 6, dt);
-      const ground = (opts.groundAt ? opts.groundAt(this.pos.x, this.pos.z) : pose.y) + 0.6;
+      const ground = (opts.groundAt ? opts.groundAt(this.pos.x, this.pos.z, this.pos.y) : pose.y) + 0.6;
       if (this.pos.y < ground) this.pos.y = ground;
       // a car stuck against a barrier: stay on the circuit's side of it, looking down,
       // instead of ending up inside a grandstand
       const t = this.track, q = t.project(this.pos.x, this.pos.z, v.q.i ?? -1, this.q ??= {}), lim = (q.lat > 0 ? t.barL : t.barR)[q.i] - 0.4, over = Math.abs(q.lat) - lim;
       if (over > 0) { const k = Math.sign(q.lat) * over; this.pos.x -= t.nx[q.i] * k; this.pos.z -= t.nz[q.i] * k; this.pos.y = Math.max(this.pos.y, pose.y + h + Math.min(1.6, over * 0.5)); }
+      // under a tunnel ceiling the camera stays below it, lamps and fans included
+      const top = t.tunnel ? q.y + t.ceiling(q.i, q.lat) - 1.15 : Infinity; if (this.pos.y > top) this.pos.y = top;
       this.look.set(pose.x + Math.sin(this.yaw) * 4, pose.y + 0.9, pose.z + Math.cos(this.yaw) * 4);
       cam.position.copy(this.pos);
       cam.position.y += shake(1); cam.position.x += shake(2) * 0.5;

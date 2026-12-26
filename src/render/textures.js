@@ -192,45 +192,34 @@ export function carbon() {
   return t;
 }
 
-export function tyreSidewall() {
-  if (cache.has('sidewall')) return cache.get('sidewall');
-  const c = canvas(512, 64), ctx = c.getContext('2d');
-  ctx.fillStyle = '#18191b'; ctx.fillRect(0, 0, 512, 64);
-  ctx.fillStyle = '#d9d9d6';
-  ctx.font = 'bold 30px Arial Narrow, Arial, sans-serif';
-  ctx.textBaseline = 'middle';
-  for (let k = 0; k < 2; k++) ctx.fillText('NORDTYRE  RACING SLICK', 20 + k * 256, 34, 220);
-  const t = toTexture(c);
-  cache.set('sidewall', t);
-  return t;
-}
-
 // Sponsor boards for barriers and gantries (fictional brands).
 export const BRANDS = [
   ['VELOCE', '#ff3b2f', '#ffffff'], ['ORBIT FUEL', '#ffd23f', '#111418'], ['NORDTYRE', '#111418', '#ffffff'],
   ['HELIX', '#2f6bff', '#ffffff'], ['APEX TIMING', '#ffffff', '#111418'], ['KESTREL', '#38e07b', '#0b1410'], ['LUMEN', '#6a2bd6', '#ffffff'],
 ];
-export function adBoard(i) {
-  const key = 'ad' + i;
-  if (cache.has(key)) return cache.get(key);
-  const [name, bg, fg] = BRANDS[i % BRANDS.length];
-  const c = canvas(512, 64), ctx = c.getContext('2d');
-  ctx.fillStyle = bg; ctx.fillRect(0, 0, 512, 64);
-  ctx.fillStyle = fg; ctx.font = '900 44px Bahnschrift, Arial Narrow, Arial, sans-serif'; ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
-  ctx.fillText(name, 128, 34, 230); ctx.fillText(name, 384, 34, 230);
-  const t = toTexture(c);
-  cache.set(key, t);
-  return t;
+// Every advertisement in one picture, one row each; adRow gives the v range of a row.
+export function adBoards() {
+  if (cache.has('ads')) return cache.get('ads');
+  const c = canvas(512, 512), ctx = c.getContext('2d');
+  BRANDS.forEach(([name, bg, fg], i) => {
+    ctx.fillStyle = bg; ctx.fillRect(0, i * 64, 512, 64);
+    ctx.fillStyle = fg; ctx.font = '900 44px Bahnschrift, Arial Narrow, Arial, sans-serif'; ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+    ctx.fillText(name, 128, i * 64 + 34, 230); ctx.fillText(name, 384, i * 64 + 34, 230);
+  });
+  const t = toTexture(c); cache.set('ads', t); return t;
 }
-
+export const adRow = (i) => { const k = i % BRANDS.length; return [1 - (k * 64 + 62.5) / 512, 1 - (k * 64 + 1.5) / 512]; };
+// a board of w x h metres showing advertisement i
+export function adPlane(w, h, i) { const g = new THREE.PlaneGeometry(w, h), [a, b] = adRow(i), uv = g.attributes.uv; for (let k = 0; k < uv.count; k++) uv.setY(k, a + (b - a) * uv.getY(k)); return g; }
 
 export function boardNumber(text) {
+  if (cache.has(`no${text}`)) return cache.get(`no${text}`);
   const c = canvas(128, 160), ctx = c.getContext('2d');
   ctx.fillStyle = '#f4f4f0'; ctx.fillRect(0, 0, 128, 160);
   ctx.strokeStyle = '#111'; ctx.lineWidth = 8; ctx.strokeRect(4, 4, 120, 152);
   ctx.fillStyle = '#111'; ctx.font = '900 64px Bahnschrift, Arial, sans-serif'; ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
   ctx.fillText(text, 64, 84, 110);
-  return toTexture(c);
+  const t = toTexture(c); cache.set(`no${text}`, t); return t;
 }
 
 export function waterNormal() {

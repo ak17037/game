@@ -1,5 +1,5 @@
 // Career: driver identity, career statistics, personal records and history.
-import { load, save, formatTime } from '../core/store.js';
+import { load, save, formatTime, recordKey } from '../core/store.js';
 import { TRACKS, CARS, trackById, carById, MODES } from '../core/data.js';
 import { mountNav, $, h, esc, dateStr, ordinal, toast } from '../ui/ui.js';
 import { page } from '../core/pages.js';
@@ -28,7 +28,7 @@ app.innerHTML = `
     <div class="grid">
       <section class="card"><div class="card-title"><h2>Personal records</h2></div>
         <table class="data"><thead><tr><th>Circuit</th>${CARS.map((c) => `<th class="num">${esc(c.name)}</th>`).join('')}</tr></thead><tbody>
-        ${TRACKS.map((t) => `<tr><td><a href="${page('tracks')}?id=${t.id}">${esc(t.name)}</a></td>${CARS.map((c) => { const r = P.records[`${t.id}|${c.id}`]; return `<td class="num mono">${r ? formatTime(r.time) : '<span class="mute">—</span>'}</td>`; }).join('')}</tr>`).join('')}
+        ${TRACKS.map((t) => `<tr><td><a href="${page('tracks')}?id=${t.id}">${esc(t.name)}</a></td>${CARS.map((c) => { const r = P.records[recordKey(t.id, c.id)]; return `<td class="num mono">${r ? formatTime(r.time) : '<span class="mute">—</span>'}</td>`; }).join('')}</tr>`).join('')}
         </tbody></table></section>
       <section class="card"><div class="card-title"><h2>Recent sessions</h2></div>
         ${P.history.length ? `<table class="data"><thead><tr><th>Date</th><th>Event</th><th>Circuit</th><th>Car</th><th class="num">Result</th><th class="num">Best lap</th></tr></thead><tbody>

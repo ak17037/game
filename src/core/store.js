@@ -1,5 +1,6 @@
 // Persistent save game in localStorage. Every page reads and writes through here.
-import { CARS, TRACKS, TIMES, WEATHER, MODES, DIFFICULTY, carById, trackById } from './data.js';
+import { CARS, TRACKS, TIMES, WEATHER, MODES, DIFFICULTY, carById, trackById, setWorldSeed, getWorldSeed } from './data.js';
+import { WORLD_SEED, cleanSeed } from './seed.js';
 
 const KEY = 'horizon-run-save-v2';
 
@@ -29,14 +30,14 @@ function defaults() {
     profile: { name: 'Driver', code: 'YOU', number: 17, created: Date.now(), races: 0, wins: 0, podiums: 0, poles: 0, fastestLaps: 0, distance: 0, penalties: 0, records: {}, history: [] },
     garage: { carId: 'nightfall', colors },
     setups,
-    event: { mode: 'grandprix', trackId: 'suncoast', laps: 5, opponents: 7, difficulty: 'club', aiPace: 0, catchup: 'light', weather: 'dry', time: 'golden', startPos: 'back', rules: { damage: true, tyreWear: true, fuel: true, penalties: true, flags: true, drs: true, ghost: true } },
+    event: { mode: 'grandprix', trackId: 'suncoast', seed: WORLD_SEED, laps: 5, opponents: 7, difficulty: 'club', aiPace: 0, catchup: 'light', weather: 'dry', time: 'golden', startPos: 'back', rules: { damage: true, tyreWear: true, fuel: true, penalties: true, flags: true, drs: true, ghost: true } },
     championship: null,
     settings: {
       quality: 'auto', gpu: 'auto', ao: true, gfxRev: 2, dynamicRes: true, resolution: 1, shadows: true, bloom: true, motionBlur: false, particles: true,
       reflections: true, mirrors: true, rays: true, haze: true, objectBlur: true, dof: true,
       camera: 'chase', fov: 62, shake: 0.6, units: 'kmh',
       physics: 'simple', handling: 'sport', abs: true, tc: true, stability: true, steeringAid: true, autoGears: true, racingLine: 'braking', autoDrs: false,
-      volume: 0.8, engineVolume: 0.9, sfxVolume: 0.8, showFps: false, showStats: false, sceneryDensity: 'normal', sceneryDistance: 'normal', sensitivity: 1, deadzone: 0.08, steerCurve: 1.5, rumble: true, bindings: {},
+      volume: 0.8, engineVolume: 0.9, sfxVolume: 0.8, musicVolume: 0.45, showFps: false, showStats: false, sceneryDensity: 'normal', sceneryDistance: 'normal', sensitivity: 1, deadzone: 0.08, steerCurve: 1.5, rumble: true, bindings: {},
     },
     lastResult: null,
     ghosts: {},
@@ -59,6 +60,7 @@ function sanitize(d) {
   const ok = (v, table) => Object.prototype.hasOwnProperty.call(table, v);
   if (!ok(ev.mode, MODES)) ev.mode = base.event.mode;
   if (!TRACKS.some((t) => t.id === ev.trackId)) ev.trackId = base.event.trackId;
+  ev.seed = setWorldSeed(cleanSeed(ev.seed));
   if (!ok(ev.weather, WEATHER)) ev.weather = base.event.weather;
   if (ev.time !== 'auto' && !ok(ev.time, TIMES)) ev.time = base.event.time;
   if (!ok(ev.difficulty, DIFFICULTY)) ev.difficulty = base.event.difficulty;
@@ -107,9 +109,9 @@ export function resetAll() { cache = defaults(); save(cache); return cache; }
 
 export const currentCar = () => carById(load().garage.carId);
 export const currentSetup = () => { const d = load(); const car = currentCar(); return { ...defaultSetup(car), ...(d.setups[car.id] || {}) }; };
-export const currentTrack = () => trackById(load().event.trackId);
 
-export function recordKey(trackId, carId) { return `${trackId}|${carId}`; }
+// a seeded circuit is a different circuit for every seed
+export function recordKey(trackId, carId) { return `${trackId}${trackById(trackId).generated ? `:${getWorldSeed()}` : ''}|${carId}`; }
 
 export function formatTime(t, plus = false) {
   if (t == null || !isFinite(t)) return '--:--.---';

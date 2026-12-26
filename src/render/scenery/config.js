@@ -13,6 +13,10 @@ export const SCENERY_PRESETS = {
   ultra:  { distance: 1100, density: 1.3,  lod0: 170, lod1: 480, grass: 80, atlas: 2048, sway: true },
 };
 
+// cards: where pictures replace geometry, as a share of the scenery distance; town: how far the
+// town's buildings are shown as pictures beyond the loaded chunks (m); skyline: towers past that
+export const CARDS = { low: { from: 0.55, town: 1000, skyline: 90 }, medium: { from: 0.55, town: 1700, skyline: 220 }, high: { from: 0.62, town: 2400, skyline: 380 }, ultra: { from: 0.66, town: 3000, skyline: 560 } };
+
 export const DENSITY = { low: 0.6, normal: 1, high: 1.35 };
 export const DISTANCE = { near: 0.65, normal: 1, far: 1.4 };
 
@@ -49,6 +53,6 @@ export function sceneryBudget(quality, settings = {}) {
     density: Math.min(1.6, p.density * dk),
     distance: Math.round(p.distance * rk),
     lod0: p.lod0 * Math.sqrt(rk), lod1: p.lod1 * Math.sqrt(rk),
-    quality,
+    quality, cards: CARDS[quality] || CARDS.medium,
   };
 }

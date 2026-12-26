@@ -24,6 +24,7 @@ export class Pipeline {
   constructor(renderer, features) {
     this.renderer = renderer; this.f = { samples: 0, ao: 0, mist: true, bloomDiv: 2, bloomLevels: 5, rays: 0, dofTaps: 24, velocity: false, haze: false, ...features };
     this.w = this.h = 1; this.pr = 1; this.on = { ao: !!this.f.ao, bloom: !!this.f.bloomDiv, rays: !!this.f.rays, velocity: !!this.f.velocity, haze: !!this.f.haze, dof: false, mist: !!this.f.mist };
+    this.adapt = 1; this.sky = 1; // exposure adaptation, and how much open sky is over the camera
     this.dof = { focus: 10, aperture: 0, near: 1, radius: 14 };
     this.quad = new FullScreenQuad(); this.late = []; this.rt = {}; this.mat = {}; this.look = null;
     this.cam = new THREE.Vector4(); this.view2world = new THREE.Matrix4(); this.prevVP = new THREE.Matrix4(); this.vp = new THREE.Matrix4(); this.first = true;
@@ -66,7 +67,7 @@ export class Pipeline {
     this.lensU = { ...cam(), ...dof(), tColor: U(null), uPx: U(v2()), uTime: U(0), tHaze: U(null), uHot: U(new THREE.Vector3()), tDof: U(null), tVel: U(null), uWorld2Prev: U(this.prevVP), uCamPos: U(new THREE.Vector3()), uShutter: U(new THREE.Vector2(0.45, 0.035)) };
     this.lens = new Map();
     this.shader('grade', S.GRADE, {
-      tColor: U(null), tBloom: U(null), tRays: U(null), uPx: U(v2()), uSpeed: U(0), uVignette: U(0.22), uTime: U(0), uFlash: U(0), uExposure: U(1), uContrast: U(1.1), uSaturation: U(1.1), uSharpen: U(0.25), uAA: U(0), uBloom: U(0), uRays: U(0), uClear: U(0),
+      tColor: U(null), tBloom: U(null), tRays: U(null), uPx: U(v2()), uSpeed: U(0), uVignette: U(0.22), uTime: U(0), uFlash: U(0), uExposure: U(1), uContrast: U(1.1), uSaturation: U(1.1), uSharpen: U(0.25), uAA: U(0), uBloom: U(0), uRays: U(0), uClear: U(0), uAdapt: U(1),
       uFlashColor: U(new THREE.Color(1, 0.2, 0.1)), uBalance: U(new THREE.Vector3(1, 1, 1)), uShadowTint: U(new THREE.Vector3(1, 1, 1)), uHighTint: U(new THREE.Vector3(1, 1, 1)), uRayColor: U(this.sunColor),
     });
     this.grade.uAA.value = this.f.samples ? 0 : 1;
@@ -105,7 +106,7 @@ export class Pipeline {
     // ---- resolve
     const lit = this.need('lit', 1, HDR), R = M.resolve.uniforms;
     if (F.ao) { if (on.ao) { const t = this.need('ao', 2, { format: THREE.RGFormat, type: THREE.HalfFloatType, filter: THREE.NearestFilter }); this.px(M.ao.uniforms.uPx, this.scene); this.pass('ao', t); R.tAO.value = t.texture; this.px(R.uAOPx, t); } R.uAOAmount.value = on.ao ? 0.85 : 0; if (!on.ao && !R.tAO.value) R.tAO.value = this.scene.texture; }
-    R.tColor.value = this.scene.texture; R.uCamPos.value.copy(camera.position); R.uMist.value.z = this.ground; R.uMist.value.w = this.time;
+    R.tColor.value = this.scene.texture; R.uCamPos.value.copy(camera.position); R.uMist.value.z = this.ground; R.uMist.value.w = this.time; if (R.uMist.value.x !== this.mistNow) this.mist0 = R.uMist.value.x; R.uMist.value.x = this.mistNow = this.mist0 * this.sky;
     this.pass('resolve', lit);
 
     // ---- water, steam, smoke: drawn over the resolved picture without a depth
@@ -161,7 +162,7 @@ export class Pipeline {
     G.uRays.value = rays; if (!G.tRays.value) G.tRays.value = lit.texture;
 
     // ---- develop
-    G.tColor.value = out.texture; this.px(G.uPx, out); G.uSpeed.value = vel ? 0 : o.speedBlur || 0; G.uFlash.value = o.flash || 0; G.uTime.value = (this.time * 7) % 100;
+    G.uAdapt.value = this.adapt; G.tColor.value = out.texture; this.px(G.uPx, out); G.uSpeed.value = vel ? 0 : o.speedBlur || 0; G.uFlash.value = o.flash || 0; G.uTime.value = (this.time * 7) % 100;
     this.pass('grade', o.output || null);
     r.autoClear = auto; this.prevVP.copy(this.vp);
   }

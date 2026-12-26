@@ -3,7 +3,7 @@
 // is lit like one soft volume instead of a pile of flat cards.
 import { Geo } from './builder.js';
 import { L, leaf, impostorCell } from './atlasMap.js';
-import { Rng } from './rng.js';
+import { Rng } from '../../core/rng.js';
 
 const GREEN = [1, 1, 1];
 

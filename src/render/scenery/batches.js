@@ -5,10 +5,10 @@
 import * as THREE from 'three';
 
 export class Batch {
-  constructor(geometry, material, { cells = false, name = '', cap = 32 } = {}) {
+  constructor(geometry, material, { cells = false, lod = false, name = '', cap = 32 } = {}) {
     // a shallow copy shares the vertex buffers but can carry its own instance attribute
-    this.cells = cells;
-    if (cells) { const g = new THREE.BufferGeometry(); for (const k in geometry.attributes) g.setAttribute(k, geometry.attributes[k]); g.setIndex(geometry.index); geometry = g; this.ownGeometry = g; }
+    this.cells = cells; this.fades = lod;
+    if (cells || lod) { const g = new THREE.BufferGeometry(); for (const k in geometry.attributes) g.setAttribute(k, geometry.attributes[k]); g.setIndex(geometry.index); geometry = g; this.ownGeometry = g; }
     const mesh = this.mesh = new THREE.InstancedMesh(geometry, material, 1);
     mesh.name = name; mesh.frustumCulled = false; mesh.matrixAutoUpdate = false; mesh.count = 0; mesh.visible = false;
     this.tris = (geometry.index ? geometry.index.count : geometry.attributes.position.count) / 3;
@@ -17,7 +17,7 @@ export class Batch {
 
   // Doubling keeps the number of reallocations over a whole race in single figures.
   grow(cap) {
-    const m = this.mesh, oldM = this.cap ? this.mat : null, oldC = this.col, oldU = this.uv;
+    const m = this.mesh, oldM = this.cap ? this.mat : null, oldC = this.col, oldU = this.uv, oldL = this.lod;
     m.dispose(); // frees the GPU copies of the old instance buffers
     this.cap = cap; this.mat = new Float32Array(cap * 16); this.col = new Float32Array(cap * 3);
     if (oldM) { this.mat.set(oldM); this.col.set(oldC); }
@@ -27,6 +27,11 @@ export class Batch {
       const g = m.geometry; if (g.attributes.aCell) g.dispose();
       this.uv = new Float32Array(cap * 2); if (oldU) this.uv.set(oldU);
       g.setAttribute('aCell', new THREE.InstancedBufferAttribute(this.uv, 2).setUsage(THREE.DynamicDrawUsage));
+    }
+    if (this.fades) {
+      const g = m.geometry; if (g.attributes.aLod && !this.cells) g.dispose();
+      this.lod = new Float32Array(cap * 2); if (oldL) this.lod.set(oldL);
+      g.setAttribute('aLod', new THREE.InstancedBufferAttribute(this.lod, 2).setUsage(THREE.DynamicDrawUsage));
     }
   }
 
@@ -41,6 +46,7 @@ export class Batch {
     a[o + 8] = m[q + 6] * sz; a[o + 9] = m[q + 7] * sz; a[o + 10] = m[q + 8] * sz; a[o + 11] = 0;
     a[o + 12] = m[q + 9]; a[o + 13] = m[q + 10] + lift; a[o + 14] = m[q + 11]; a[o + 15] = 1;
     const c = this.col, s = src.c; c[i * 3] = s[k * 3]; c[i * 3 + 1] = s[k * 3 + 1]; c[i * 3 + 2] = s[k * 3 + 2];
+    if (this.fades) this.lod[i * 2 + 1] = 0;
     return i;
   }
 
@@ -50,6 +56,7 @@ export class Batch {
     if (!n) return;
     upload(m.instanceMatrix, n * 16); upload(m.instanceColor, n * 3);
     if (this.cells) upload(m.geometry.attributes.aCell, n * 2);
+    if (this.fades) upload(m.geometry.attributes.aLod, n * 2);
   }
 
   dispose() { this.mesh.removeFromParent(); this.mesh.dispose(); if (this.ownGeometry) this.ownGeometry.dispose(); }

@@ -3,6 +3,7 @@
 // so that three.js can frustum-cull them.
 import * as THREE from 'three';
 import { SERVICE, PROM, LANE } from './layout.js';
+import { STREET } from './city.js';
 import { stoneMaterial } from '../surface/road.js';
 import { lampLit } from '../surface/lampMap.js';
 
@@ -26,11 +27,13 @@ const profile = {
   ],
 };
 
+profile.avenue = profile.lane.map((b) => { const w = (o) => Math.sign(o) * (Math.abs(o) <= LANE.half + 0.01 ? STREET.avenue.half : STREET.avenue.walk); const q = b.slice(); q[0] = w(b[0]); q[3] = w(b[3]); return q; });
+
 export function buildRoads(layout, texture, { renderer, wet = false, night = false } = {}) {
   const regions = new Map(), g = layout.ground, ds = layout.track.ds;
   const region = (x, z) => { const k = `${Math.floor(x / REGION)},${Math.floor(z / REGION)}`; if (!regions.has(k)) regions.set(k, { p: [], n: [], u: [], i: [] }); return regions.get(k); };
   for (const r of layout.ribbons) {
-    const lane = r.type === 'lane', step = lane ? 1 : 2, unit = lane ? 4 : ds;
+    const lane = r.type === 'lane' || r.type === 'avenue', step = lane ? 1 : 2, unit = lane ? 4 : ds;
     // along the circuit the offsets start at the barrier, on the correct side of it
     const at = lane ? (p, o) => [p.x + p.nx * o, p.z + p.nz * o] : (p, o) => layout.out(p.i, r.side, o);
     const left = lane || r.side > 0;

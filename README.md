@@ -51,9 +51,47 @@ frame-rate guard, which sheds effects when frames run long and gives them back w
 | Asphalt, turf, stone, paint; lamp light at night | `surface/` |
 | Sea, ponds, streams, puddles and the ripple simulation | `water/` |
 | Car reflections and door mirrors | `reflections.js` |
-| Steam, dust, heat haze, soft particles | `atmosphere.js`, `effects.js` |
+| Steam, dust, heat haze | `atmosphere.js` |
+| Smoke, sparks, spray, drops, debris: pooled particles | `pool.js` |
 | Motion vectors of cars and wheels | `motion.js` |
 | Streets, buildings, plants, rocks and litter, placed around the track | `scenery/` |
+| Tunnels: modules, light, portals | `structures/` |
+| Static parts of the circuit, batched by material and place | `batcher.js` |
+| Compact vertex formats | `pack.js` |
+| Distant race cars as pictures | `carPictures.js` |
+
+### The world comes from one number
+
+`WORLD_SEED` in `src/core/seed.js` (or the World seed field on the Race page, or `race.html?seed=42`)
+decides the generated street circuit, the city plan, every building, tree and hill, and the music.
+Each system draws from its own stream, `stream(seed, 'name')`, so changing one does not move the
+others. World code must not call `Math.random()`.
+
+What is drawn each frame is narrowed down in steps: region, then 96 m tile, then object, each tested
+against the view, the tunnel portals and a skyline of what nearer buildings and hills hide. What is
+left is drawn at one of several levels of detail that dissolve into each other, down to pictures.
+Press `I` in a race for the numbers.
+
+### World assets
+
+The tunnel kit, trim sheet and baked ambient light are made by Blender from code:
+
+```
+blender -b --factory-startup -P tools/world/build.py -- trim 2048     # trim sheet: colour, normal, roughness and AO
+blender -b --factory-startup -P tools/world/build.py -- tunnel 200    # tunnel modules and their light map
+node tools/world/protos.mjs dump                    # hand the procedural buildings to Blender
+blender -b --factory-startup -P tools/world/build.py -- light 256     # ambient light per vertex
+node tools/world/protos.mjs pack
+node tools/world/check.mjs --seed 17037 42          # repeatable? anything on the road or floating?
+```
+
+Run the three light steps again after changing a building or street-furniture model; until then the
+changed model falls back to its painted shading.
+
+### Sound
+
+`src/game/audio.js` computes every sound (engines, tyres, wind, impacts, surroundings) and
+`src/game/music.js` composes the music from the seed. There are no audio files.
 
 It is visual only: collisions, grip and suspension come from `src/core`. Press `O` in a race for
 photo mode.

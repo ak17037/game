@@ -3,9 +3,9 @@
 import * as THREE from 'three';
 import { Geo } from './builder.js';
 import { C, cell, L, leaf } from './atlasMap.js';
-import { Rng } from './rng.js';
+import { Rng } from '../../core/rng.js';
 
-const lods = (fn) => [0, 1].map((lod) => { const g = new Geo(); fn(g, lod); return g.build(); });
+const lods = (fn, n = 2) => Array.from({ length: n }, (_, k) => k).map((lod) => { const g = new Geo(); fn(g, lod); return g.build(); });
 const ROCK = cell(C.stucco), WOOD = cell(C.planks), GREEN = [1, 1, 1];
 
 // A broken stone: a ball cut by random planes, with flat facets, darker towards
@@ -33,8 +33,8 @@ function stone(g, R, cx, cy, cz, rx, ry, rz, detail, base) {
 
 export function naturePrototypes(theme) {
   const grey = theme === 'coast' ? [0.40, 0.34, 0.26] : theme === 'forest' ? [0.23, 0.235, 0.22] : [0.28, 0.275, 0.265];
-  const P = (id, kind, w, h, tags, fn, extra = {}) => ({ id, kind, tags, w, d: w, h, lods: lods(fn), ...extra });
-  const boulder = (seed, w, h) => (g, lod) => { g.tint = 1; const R = new Rng(seed); stone(g, R, 0, h * 0.34, 0, w * 0.5, h * 0.66, w * 0.42, lod ? 1 : 3, grey); if (!lod) stone(g, R, w * 0.42, h * 0.10, w * 0.22, w * 0.2, h * 0.22, w * 0.17, 1, grey); };
+  const P = (id, kind, w, h, tags, fn, extra = {}) => ({ id, kind, tags, w, d: w, h, lods: lods(fn, kind === 'rock' ? 3 : 2), ...extra }); // stones get a third, bare silhouette for the distance
+  const boulder = (seed, w, h) => (g, lod) => { g.tint = 1; const R = new Rng(seed); stone(g, R, 0, h * 0.34, 0, w * 0.5, h * 0.66, w * 0.42, lod === 2 ? 0 : lod ? 1 : 3, grey); if (!lod) stone(g, R, w * 0.42, h * 0.10, w * 0.22, w * 0.2, h * 0.22, w * 0.17, 1, grey); };
   const list = [
     P('boulderA', 'rock', 2.6, 1.7, ['boulder'], boulder(3, 2.6, 1.7)), P('boulderB', 'rock', 3.4, 1.5, ['boulder'], boulder(11, 3.4, 1.5)), P('boulderC', 'rock', 1.9, 2.1, ['boulder'], boulder(23, 1.9, 2.1)),
     P('rockA', 'rock', 1.0, 0.6, ['rock'], (g, lod) => { g.tint = 1; const R = new Rng(5); stone(g, R, 0, 0.16, 0, 0.5, 0.34, 0.4, lod ? 0 : 1, grey); }),

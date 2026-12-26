@@ -4,6 +4,9 @@
 //   expand.js     turns a chunk's plan into instance data (when it comes near)
 //   chunks.js     loads and unloads chunks around the camera
 //   batches.js    one InstancedMesh per prototype and level of detail
+//   horizon.js    occlusion: what the skyline around the camera hides
+//   impostors.js  pictures of buildings and vehicles for the distance
+//   bakedLight.js ambient light baked in Blender for buildings and furniture
 //   this file     picks what is visible, at which detail, and refills the batches
 //
 // It is scenery only: collisions still come from the track's own barrier lines,
@@ -22,8 +25,14 @@ import { TileLayer } from './chunks.js';
 import { Batch } from './batches.js';
 import { naturePrototypes } from './nature.js';
 import { buildLampMap } from '../surface/lampMap.js';
+import { PIT, pitUnits, standUnits } from '../venue.js';
 import { buildRoads } from './roads.js';
 import { buildDistant } from './distant.js';
+import { Horizon, solidHeight } from './horizon.js';
+import { Impostors } from './impostors.js';
+import { InstanceBuffer } from './expand.js';
+import { pack } from '../pack.js';
+import { applyBake } from './bakedLight.js';
 
 export { GroundGrid } from './ground.js';
 
@@ -50,6 +59,8 @@ export class Scenery {
     const trees = treePrototypes(theme);
     bakeImpostors(renderer, this.foliage, trees.map((t) => ({ geometry: t.lods[0], width: t.w, height: t.h }))); await pause('scenery: tree pictures');
     const protos = this.protos = [...buildingPrototypes(theme), ...trees, ...plantPrototypes(theme), ...naturePrototypes(theme), ...streetPrototypes(theme)];
+    this.bakedShare = applyBake(protos, this.o.ao, theme); // before packing: it changes the vertex colours
+    for (const p of protos) for (const g of p.lods) pack(g);
     await pause('scenery: prototypes');
 
     // ---- batches: two detail levels each, plus shapes shared at long range
@@ -58,14 +69,22 @@ export class Scenery {
     // camera draws: they are hidden except while a shadow or reflection is rendered
     const extra = (geo, m, name, opt) => { const b = batch(geo, m, name, opt); this.batches.pop(); b.mesh.castShadow = true; b.mesh.receiveShadow = false; b.hidden = true; if (m === mat.leafy) b.mesh.customDepthMaterial = mat.leafyDepth; return b; };
     const farB = {}; for (const k in far) farB[k] = batch(far[k], mat.solid, `far-${k}`, { receive: false });
-    this.impostors = batch(impostorGeometry(), mat.leafy, 'far-tree', { cells: true, cap: 512, receive: false });
+    this.impostors = batch(impostorGeometry(), mat.leafy, 'far-tree', { cells: true, cap: 512, receive: false, lod: true });
     this.groves = batch(groveGeometry(), mat.leafy, 'far-grove', { cells: true, cap: 256, receive: false });
     this.slots = protos.map((p) => {
       const foliageMat = p.leafy !== undefined, m = foliageMat ? mat.leafy : mat.solid, cells = ['sign', 'billboard', 'building'].includes(p.kind);
-      const mk = (g, l) => batch(g, m, `${p.id}-${l}`, { cells, cap: 16, receive: p.kind !== 'grass' && p.kind !== 'litter' || B.quality !== 'medium' });
-      return { p, near: mk(p.lods[0], 0), mid: mk(p.lods[1], 1), far: p.far && farB[p.far.shape] ? farB[p.far.shape] : null, m, cells };
+      const mk = (g, l) => batch(g, m, `${p.id}-${l}`, { cells, cap: 16, lod: foliageMat, receive: p.kind !== 'grass' && p.kind !== 'litter' || B.quality !== 'medium' });
+      return { p, near: mk(p.lods[0], 0), mid: mk(p.lods[1], 1), far: p.far && farB[p.far.shape] ? farB[p.far.shape] : null, m, cells, low: p.lods[2] ? batch(p.lods[2], m, `${p.id}-2`, { cap: 16 }) : null, fade: {} };
     });
     this.groveId = protos.length;
+    // dissolving twins of solid batches, made when something first needs one
+    this.fadeOf = (s, key, geo, cells) => s.fade[key] ??= batch(geo, mat.solidFade, `${s.p.id}-${key}-fade`, { cells, cap: 8, lod: true });
+    // pictures for the distance
+    const pictured = protos.map((p, i) => [p, i]).filter(([p]) => (p.kind === 'building' && !(p.tags || []).includes('port')) || p.kind === 'car');
+    this.cards = new Impostors(renderer, pictured.map(([p]) => ({ geometry: p.lods[0], w: p.w, d: p.d, h: p.h })), { map: this.city.map, glow: this.city.glow, night });
+    this.cardOf = new Int16Array(protos.length).fill(-1); pictured.forEach(([, i], n) => { this.cardOf[i] = n; });
+    this.cardBatch = new Batch(this.cards.geometry, this.cards.material, { cells: true, name: 'pictures', cap: 1024 }); this.cardBatch.mesh.receiveShadow = false; this.group.add(this.cardBatch.mesh); this.batches.push(this.cardBatch);
+    await pause('scenery: pictures');
 
     // ---- casters. Near the car things cast with their real, simplified shape
     // (leaves included); far away trees and houses are plain blocks and balls
@@ -81,20 +100,43 @@ export class Scenery {
     await pause('scenery: batches');
 
     // ---- the town plan, streets and horizon
-    this.layout = new Layout({ track, ground, theme, protos, waterY: this.o.waterY ?? -1e9, lamps: this.o.lamps, water: this.o.water }); await pause('scenery: layout');
+    this.layout = new Layout({ track, ground, theme, protos, waterY: this.o.waterY ?? -1e9, lamps: this.o.lamps, water: this.o.water, seed: this.o.seed, hill: this.o.hill, base: this.o.base }); await pause('scenery: layout');
     this.street = buildStreetTexture(); this.roads = buildRoads(this.layout, this.street, { renderer, wet, night }); this.group.add(this.roads); await pause('scenery: streets');
     if (night) {
       const b = track.bounds, lights = this.layout.lights();
       for (const l of this.o.lamps || []) lights.push({ x: l.x, z: l.z, r: 27, c: [3.1, 2.4, 1.6] });
       this.lampMap = buildLampMap(renderer, lights, { cx: b.cx, cz: b.cz, size: b.size + 900 }, B.quality === 'low' ? 512 : 1024); this.lampCount = lights.length;
     }
-    this.distant = buildDistant({ track, theme, ground, solid: mat.solid, farShapes: far, night }); this.group.add(this.distant.group);
+    const towers = protos.map((p, i) => [p, i]).filter(([p]) => (p.tags || []).some((t) => ['tower', 'office', 'apartment'].includes(t))).map(([, i]) => i);
+    this.distant = buildDistant({ track, theme, ground, seed: this.o.seed, cards: { count: B.cards.skyline, towers } }); this.group.add(this.distant.group);
+
+    // ---- the whole town as pictures, by chunk, for everything beyond the loaded area
+    this.town = []; { const X = new Expander(this.layout, B, this.groveId);
+      for (const c of this.layout.chunks.values()) { const list = c.lots.filter((l) => this.cardOf[l.p] >= 0); if (!list.length) continue; const src = new InstanceBuffer(list.length); let top = -1e9; for (const l of list) { const t = X.lotTint(l), h = protos[l.p].h * (l.tall || 1); src.push(l.p, l.x, l.y, l.z, l.yaw, 1, l.tall || 1, 1, 0, 0, t[0], t[1], t[2], 0, 0, 1); top = Math.max(top, l.y + h); } this.town.push({ key: TileLayer.key(c.cx, c.cz), x: (c.cx + 0.5) * CHUNK, z: (c.cz + 0.5) * CHUNK, top, src }); } }
+    this.horizon = new Horizon(); this.occluders = this.solids();
 
     // ---- streaming
     const land = this.layout.land, ex = this.expander = new Expander(this.layout, B, this.groveId), gy = (x, z) => ground.height(x, z);
     this.tiles = new TileLayer({ size: CHUNK, radius: B.distance, fill: (x, z, out) => ex.chunk(x, z, out), groundY: gy, inside: (x, z) => land.inside(x, z, -CHUNK / 2) });
     this.lawn = new TileLayer({ size: GRASS_CHUNK, radius: B.grass, fill: (x, z, out) => ex.grass(x, z, out, B.density), groundY: gy, inside: (x, z) => land.inside(x, z) });
     this.lawnReach = B.grass;
+    const H = protos.map((p) => p.h); this.tiles.measure = (b, y) => { let t = y; for (let i = 0; i < b.n; i++) if (b.p[i] !== this.groveId) t = Math.max(t, b.m[i * 12 + 10] + H[b.p[i]] * b.m[i * 12 + 4]); else t = Math.max(t, b.m[i * 12 + 10] + 24); return t; };
+  }
+
+  // solid blocks of the circuit itself: pit garages, stands, tunnels in the open
+  solids() {
+    const t = this.o.track, out = [], put = (s, lat, hw, hd, top) => { const p = t.pointAt(s, lat); out.push([p.x, p.z, hw, hd, Math.cos(p.heading), Math.sin(p.heading), p.y + top]); };
+    for (const u of pitUnits(t)) put(u.s, -(t.halfW + 24.5), 7.8, PIT.unit / 2, 9);
+    for (const u of standUnits(t)) put(u.s, u.lat + 13, 0.3, u.len / 2, 10.5);
+    for (const n of t.tunnels) if (!['mountain', 'short'].includes(n.style)) for (let s = n.from + 8; s < n.to - 6; s += 16) { put(s, 0, n.half - 0.2, 8, n.crown + 0.9); out[out.length - 1][7] = n; }
+    return out;
+  }
+  // A tunnel is no solid block for a camera inside it or in front of a portal: the
+  // world shows at the other end.
+  looksInto(n, c) {
+    const t = this.o.track, q = t.project(c.x, c.z, -1, this.near0 ??= {}); if (t.tunnel[q.i] && t.tunnels[t.tunnel[q.i] - 1] === n) return true;
+    for (const [s, m] of [[n.from, -1], [n.to, 1]]) { const p = t.pointAt(s), dx = c.x - p.x, dz = c.z - p.z, ahead = (dx * Math.sin(p.heading) + dz * Math.cos(p.heading)) * m; if (ahead > -2 && ahead * 1.8 > Math.hypot(dx, dz) - n.half * 1.8) return true; }
+    return false;
   }
 
   // Everything around the starting position is generated behind the loading screen.
@@ -108,13 +150,14 @@ export class Scenery {
 
   // per-prototype squared LOD and draw distances for the inner loop
   compileTables() {
-    const B = this.budget, q = this.reduction, n = this.protos.length, T = this.table = { near: new Float64Array(n), mid: new Float64Array(n), far: new Float64Array(n), cast: new Uint8Array(n), kind: [] };
+    const B = this.budget, q = this.reduction, n = this.protos.length, T = this.table = { near: new Float64Array(n), mid: new Float64Array(n), far: new Float64Array(n), card: new Float64Array(n), solid: new Float32Array(n), big: new Uint8Array(n), thin: new Uint8Array(n), cast: new Uint8Array(n), kind: [] };
     this.protos.forEach((p, i) => {
       const k = KINDS[p.kind] || KINDS.prop, big = p.kind === 'building' || p.kind === 'tree' ? Math.max(p.w, p.h * 0.8) * 0.9 : 0;
       T.near[i] = (B.lod0 * q * k.lod + big) ** 2; T.mid[i] = (B.lod1 * q * k.lod + big) ** 2;
       let far = p.kind === 'grass' ? B.grass : p.kind === 'litter' ? B.grass * 0.7 : Math.max(Math.min(k.min, B.distance), B.distance * k.far) * (k.far >= 0.9 ? 1 : q);
       if (p.h > 45) far *= 1.6; // towers stay on the skyline
-      T.far[i] = far * far; T.kind[i] = p.kind;
+      T.far[i] = far * far; T.kind[i] = p.kind; T.solid[i] = solidHeight(p); T.big[i] = ['building', 'tree', 'car', 'billboard'].includes(p.kind) ? 1 : 0; T.thin[i] = p.kind === 'grass' || p.kind === 'litter' ? 1 : 0;
+      T.card[i] = this.cardOf[i] < 0 ? 1e12 : p.kind === 'car' ? Math.max(T.mid[i], 130 ** 2) : Math.max(T.mid[i] * 1.3, (B.distance * B.cards.from) ** 2);
       // 1: near and far, 2: near only, 0: never
       T.cast[i] = p.kind === 'building' || p.kind === 'tree' ? 1 : ['cable', 'slab', 'grass', 'litter'].includes(p.kind) ? 0 : 2;
     });
@@ -124,7 +167,9 @@ export class Scenery {
   // Used by the frame-rate guard: shorten the detail ranges (0.4 - 1).
   reduce(f) { this.reduction = f; this.lawnReach = this.budget.grass * (f < 0.7 ? 0 : f); this.compileTables(); this.tiles.setRadius(this.budget.distance * Math.max(0.7, f)); this.lawn.setRadius(this.lawnReach); this.tiles.cx = this.lawn.cx = NaN; this.dirty = true; }
 
-  update(camera, focus, dt) {
+  // tunnels: what is visible through their portals (structures/tunnels.js)
+  update(camera, focus, dt, tunnels = null) {
+    const inside = tunnels?.wedges ? 1 : 0; if (inside !== this.wasInside) { this.wasInside = inside; this.dirty = true; } this.tunnels = inside ? tunnels : null;
     const c = camera.position, L = this.last;
     this.time += dt; this.mat.uniforms.uWind.value.w = this.time % 3600;
     if (dt > 0) { this.vel.set((focus.x - L.sx) / dt, 0, (focus.z - L.sz) / dt); if (this.vel.lengthSq() > 14400) this.vel.set(0, 0, 0); }
@@ -142,50 +187,86 @@ export class Scenery {
   }
 
   refill(camera, focus) {
-    const t0 = performance.now(), S = this.stats, V = this.view;
+    const t0 = performance.now(), S = this.stats, V = this.view, c = camera.position, H = this.horizon, ground = this.o.ground;
     // a slightly wider view than the camera's, so nothing is missing before the next refill
     V.fov = Math.min(150, camera.fov + 7); V.aspect = camera.aspect * 1.06; V.near = camera.near; V.far = camera.far; V.updateProjectionMatrix();
     this.pv.multiplyMatrices(V.projectionMatrix, camera.matrixWorldInverse.copy(camera.matrixWorld).invert());
     this.frustum.setFromProjectionMatrix(this.pv);
     const P = this.planes; for (let k = 0; k < 4; k++) { const p = this.frustum.planes[k]; P[k * 4] = p.normal.x; P[k * 4 + 1] = p.normal.y; P[k * 4 + 2] = p.normal.z; P[k * 4 + 3] = p.constant + 4; }
     for (const b of this.batches) b.begin();
-    const zoom = Math.tan(THREE.MathUtils.degToRad(camera.fov) / 2) / FOV_REF, z2 = Math.min(1, zoom * zoom);
-    S.visibleChunks = this.collect(this.tiles, camera.position, z2);
-    if (this.lawnReach) this.collect(this.lawn, camera.position, 1);
+    const zoom = Math.tan(THREE.MathUtils.degToRad(camera.fov) / 2) / FOV_REF, z2 = Math.min(1, zoom * zoom); this.mat.uniforms.uLodZoom.value = Math.sqrt(z2);
+    // the skyline starts with the land and the circuit's own buildings
+    H.begin(c.x, c.y, c.z); const through = this.o.track.tunnels.filter((n) => { const p = this.o.track.pointAt((n.from + n.to) / 2, 0, this.mid0 ??= {}); return Math.hypot(p.x - c.x, p.z - c.z) < n.to - n.from + 260 && this.looksInto(n, c); });
+    if (this.o.theme !== 'city' && !through.length) H.land((x, z) => ground.height(x, z), 620); for (const o of this.occluders) if ((o[0] - c.x) ** 2 + (o[1] - c.z) ** 2 < 90000 && !through.includes(o[7])) H.box(...o);
+    S.hiddenTiles = S.hidden = 0; S.regions = this.tiles.regions.size;
+    S.visibleChunks = this.collect(this.tiles, c, z2);
+    if (this.lawnReach) this.collect(this.lawn, c, 1);
+    this.skyline(c);
     this.surround(camera, focus);
     let drawn = 0, tris = 0, used = 0;
     for (const b of this.batches) { b.end(); if (b.n) { drawn += b.n; tris += b.n * b.tris; used++; } }
-    // streets are plain meshes: three.js culls them by view, this hides far ones
-    const far = this.budget.distance; for (const m of this.roads.children) { const s = m.geometry.boundingSphere, d = Math.hypot(s.center.x - camera.position.x, s.center.z - camera.position.z) - s.radius; m.visible = d < far; }
-    S.chunks = this.tiles.active.length; S.loaded = this.tiles.instances + this.lawn.instances; S.drawn = drawn; S.triangles = tris; S.batches = used; S.refillMs += (performance.now() - t0 - S.refillMs) * 0.1;
+    // streets are plain meshes: three.js culls them by view, this hides far ones and
+    // those that are out of sight
+    const far = this.budget.distance; for (const m of this.roads.children) { const s = m.geometry.boundingSphere, d = Math.hypot(s.center.x - c.x, s.center.z - c.z) - s.radius; m.visible = d < far && (!this.tunnels || this.tunnels.sees(s.center.x, s.center.z, s.radius)); }
+    S.chunks = this.tiles.active.length; S.loaded = this.tiles.instances + this.lawn.instances; S.drawn = drawn; S.triangles = tris; S.batches = used; S.cards = this.cardBatch.n; S.refillMs += (performance.now() - t0 - S.refillMs) * 0.1;
   }
 
+  // Region, then tile, then object: each step asks the view, the tunnel portals and
+  // the skyline, nearest first, so near buildings hide what stands behind them.
   collect(layer, cam, zoom2) {
-    const P = this.planes, T = this.table, slots = this.slots, grove = this.groveId, cx = cam.x, cy = cam.y, cz = cam.z; let seen = 0;
-    const R = layer.half + 14;
-    for (const t of layer.active) {
-      const b = t.buf; if (!b.n) continue;
-      // whole-chunk test against the four side planes
-      let vis = true, whole = true;
+    const P = this.planes, T = this.table, slots = this.slots, grove = this.groveId, cx = cam.x, cy = cam.y, cz = cam.z, H = this.horizon, S = this.stats, tun = this.tunnels, order = this.order ??= [], fades = this.budget.quality !== 'low'; let seen = 0;
+    const R = layer.half + 14, out = (x, y, z, r) => P[0] * x + P[1] * y + P[2] * z + P[3] < -r || P[4] * x + P[5] * y + P[6] * z + P[7] < -r || P[8] * x + P[9] * y + P[10] * z + P[11] < -r || P[12] * x + P[13] * y + P[14] * z + P[15] < -r;
+    order.length = 0;
+    for (const g of layer.regions.values()) { if (out(g.x, cy, g.z, g.r + 60)) continue; for (const t of g.tiles) { if (!t.buf.n) continue; t.d = (t.x - cx) ** 2 + (t.z - cz) ** 2; order.push(t); } }
+    order.sort((a, b) => a.d - b.d);
+    for (const t of order) {
+      const b = t.buf; let vis = true, whole = true;
       for (let k = 0; k < 16; k += 4) { const d = P[k] * t.x + P[k + 1] * (t.y + 12) + P[k + 2] * t.z + P[k + 3]; if (d < -R - 30) { vis = false; break; } if (d < R + 30) whole = false; }
-      if (!vis) continue; seen++;
-      const m = b.m, id = b.p, rad = b.r;
+      if (!vis) continue;
+      if ((tun && !tun.sees(t.x, t.z, R)) || H.hides(t.x, t.z, layer.half, t.top)) { S.hiddenTiles++; S.hidden += b.n; continue; }
+      seen++;
+      const m = b.m, id = b.p, rad = b.r, near = t.d < 110000;
       for (let i = 0; i < b.n; i++) {
         const o = i * 12, x = m[o + 9], y = m[o + 10], z = m[o + 11], p = id[i];
         const dx = x - cx, dy = y - cy, dz = z - cz, d2 = dx * dx + dz * dz + dy * dy;
         const far = p === grove ? T.grove : T.far[p]; if (d2 > far) continue;
-        if (!whole) { const r = rad[i]; if (P[0] * x + P[1] * y + P[2] * z + P[3] < -r || P[4] * x + P[5] * y + P[6] * z + P[7] < -r || P[8] * x + P[9] * y + P[10] * z + P[11] < -r || P[12] * x + P[13] * y + P[14] * z + P[15] < -r) continue; }
+        // turf gets thinner with distance and hands over to the painted ground
+        if (T.thin[p] && d2 > far * 0.12 && (i * 0.61803) % 1 < 0.72 * Math.sqrt(d2 / far) - 0.2) continue;
+        if (!whole && out(x, y, z, rad[i])) continue;
         // things rise out of the ground over the last stretch instead of popping up
         let grow = 1; const edge = far * 0.8; if (d2 > edge) { grow = 1 - (d2 - edge) / (far - edge); grow = 0.02 + 0.98 * grow; }
-        if (p === grove) { cell(this.groves, this.groves.push(b, i, 1, grow, 1), b, i); continue; }
+        if (p === grove) { if (H.hides(x, z, rad[i], y + 24)) { S.hidden++; continue; } cell(this.groves, this.groves.push(b, i, 1, grow, 1), b, i); continue; }
         const s = slots[p], pr = s.p, e = d2 * zoom2;
-        if (e < T.near[p]) { const q = s.near.push(b, i, 1, grow, 1); if (s.near.cells) cell(s.near, q, b, i); }
-        else if (e < T.mid[p] || (!s.far && pr.kind !== 'tree')) { const q = s.mid.push(b, i, 1, grow, 1); if (s.mid.cells) cell(s.mid, q, b, i); }
+        if (T.big[p] && d2 > 900) { if (H.hides(x, z, pr.kind === 'building' ? Math.hypot(pr.w, pr.d) / 2 : rad[i], y + pr.h * m[o + 4]) || (tun && !tun.sees(x, z, rad[i]))) { S.hidden++; continue; } }
+        if (near && T.solid[p]) { const l = Math.hypot(m[o], m[o + 2]); H.box(x, z, pr.w * 0.47, pr.d * 0.47, m[o] / l, -m[o + 2] / l, y + T.solid[p] * m[o + 4]); }
+        const n0 = T.near[p], n1 = T.mid[p], leafy = s.m === this.mat.leafy, band = fades && (pr.kind === 'building' || pr.kind === 'tree');
+        if (band && e > n0 * 0.80 && e < n0 * 1.23) { const at = Math.sqrt(n0); this.dissolve(leafy ? s.near : this.fadeOf(s, 'near', pr.lods[0], s.cells), b, i, 1, grow, 1, at, -1); this.dissolve(leafy ? s.mid : this.fadeOf(s, 'mid', pr.lods[1], s.cells), b, i, 1, grow, 1, at, 1); continue; }
+        if (e < n0) { const q = s.near.push(b, i, 1, grow, 1); if (s.near.cells) cell(s.near, q, b, i); continue; }
+        if (band && e > n1 * 0.80 && e < n1 * 1.23) {
+          const at = Math.sqrt(n1); this.dissolve(leafy ? s.mid : this.fadeOf(s, 'mid', pr.lods[1], s.cells), b, i, 1, grow, 1, at, -1);
+          if (leafy) { const I = this.impostors, q = this.dissolve(I, b, i, pr.w, pr.h * grow, pr.w, at, 1); I.uv[q * 2] = pr.cell[0]; I.uv[q * 2 + 1] = pr.cell[1]; }
+          else if (s.far) this.dissolve(this.fadeOf(s, 'far', this.far[pr.far.shape], false), b, i, pr.far.w, pr.far.h * grow, pr.far.d, at, 1);
+          continue;
+        }
+        if (e > T.card[p]) { this.card(b, i, p, grow); continue; }
+        if (e < n1 || (!s.far && !s.low && pr.kind !== 'tree')) { const q = s.mid.push(b, i, 1, grow, 1); if (s.mid.cells) cell(s.mid, q, b, i); }
+        else if (s.low) s.low.push(b, i, 1, grow, 1);
         else if (pr.kind === 'tree') { const I = this.impostors, q = I.push(b, i, pr.w, pr.h * grow, pr.w); I.uv[q * 2] = pr.cell[0]; I.uv[q * 2 + 1] = pr.cell[1]; }
         else s.far.push(b, i, pr.far.w, pr.far.h * grow, pr.far.d);
       }
     }
     return seen;
+  }
+
+  dissolve(batch, b, i, sx, sy, sz, at, dir) { const q = batch.push(b, i, sx, sy, sz); batch.lod[q * 2] = at; batch.lod[q * 2 + 1] = dir; if (batch.cells) cell(batch, q, b, i); return q; }
+  card(b, i, p, grow = 1) { const n = this.cardOf[p], C = this.cardBatch, [w, h] = this.cards.size(n), [u, v] = this.cards.cell(n), q = C.push(b, i, w, h * grow, 1); C.uv[q * 2] = u; C.uv[q * 2 + 1] = v; }
+
+  // buildings of chunks that are not loaded, and the towers beyond the map
+  skyline(cam) {
+    const P = this.planes, H = this.horizon, tun = this.tunnels, reach = this.budget.cards.town, loaded = this.tiles.byKey, r = CHUNK * 0.75 + 20;
+    const out = (x, y, z, q) => { for (let k = 0; k < 16; k += 4) if (P[k] * x + P[k + 1] * y + P[k + 2] * z + P[k + 3] < -q) return true; return false; };
+    for (const c of this.town) { if (loaded.has(c.key) || (c.x - cam.x) ** 2 + (c.z - cam.z) ** 2 > reach * reach || out(c.x, c.top - 20, c.z, r + 20) || (tun && !tun.sees(c.x, c.z, r)) || H.hides(c.x, c.z, r, c.top)) continue; for (let i = 0; i < c.src.n; i++) this.card(c.src, i, c.src.p[i]); }
+    const T = this.distant.towers; if (T) for (let i = 0; i < T.n; i++) { const o = i * 12, x = T.m[o + 9], y = T.m[o + 10], z = T.m[o + 11]; if (out(x, y + 30, z, 70) || (tun && !tun.sees(x, z, 30)) || H.hides(x, z, 24, y + this.protos[T.p[i]].h * T.m[o + 4])) continue; this.card(T, i, T.p[i]); }
   }
 
   // Everything around the car, whichever way the camera looks: shadow casters by
@@ -236,11 +317,11 @@ export class Scenery {
   // free every GPU resource (leaving the race)
   dispose() {
     this.tiles.clear(); this.lawn.clear();
-    for (const b of [...this.batches, ...this.distant.batches, ...this.casters.near, ...Object.values(this.standIn), this.roundTrees]) b.dispose();
+    for (const b of [...this.batches, ...this.casters.near, ...Object.values(this.standIn), this.roundTrees]) b.dispose();
     this.lampMap?.dispose();
     for (const p of this.protos) p.lods.forEach((g) => g.dispose()); for (const k in this.far) this.far[k].dispose();
     this.group.traverse((o) => { if (o.isMesh && !o.isInstancedMesh) { o.geometry.dispose(); o.material.dispose(); } });
-    this.mat.dispose(); this.city.map.dispose(); this.city.glow?.dispose(); this.foliage.dispose(); this.street.dispose();
+    this.mat.dispose(); this.cards.dispose(); this.city.map.dispose(); this.city.glow?.dispose(); this.foliage.dispose(); this.street.dispose();
     this.group.removeFromParent();
   }
 }

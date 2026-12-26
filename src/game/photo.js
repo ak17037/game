@@ -74,7 +74,8 @@ export class PhotoMode {
       const y = mv.y; mv.y = 0; mv.applyEuler(c.rotation); mv.y += y; this.pos.addScaledVector(mv.normalize(), dt * (K.has('ShiftLeft') || K.has('ShiftRight') ? 16 : 4));
       // stay near the car and above the ground: only the area around it is loaded
       const t = this.target(), dx = this.pos.x - t.x, dz = this.pos.z - t.z, d = Math.hypot(dx, dz), R = 140; if (d > R) { this.pos.x = t.x + dx / d * R; this.pos.z = t.z + dz / d * R; }
-      this.pos.y = clamp(this.pos.y, this.groundAt(this.pos.x, this.pos.z) + 0.12, t.y + 70);
+      this.pos.y = clamp(this.pos.y, this.groundAt(this.pos.x, this.pos.z, this.pos.y) + 0.12, t.y + 70);
+      this.keepIn?.(this.pos);
     }
     c.position.copy(this.pos); if (c.fov !== s.fov) { c.fov = s.fov; c.updateProjectionMatrix(); } c.updateMatrixWorld();
     if (s.auto) { const d = this.v.copy(this.target()).applyMatrix4(c.matrixWorldInverse.copy(c.matrixWorld).invert()), z = Math.max(0.5, -d.z - 0.7); if (Math.abs(z - s.focus) > 0.02) { s.focus = z; this.sync(); } }

@@ -1,8 +1,7 @@
 // Procedural race car: a lofted body built from cross-section keyframes with
 // real wheel-arch cut-outs, plus wheels, brakes, aero parts and lights.
 import * as THREE from 'three';
-import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
-import { DRACOLoader } from 'three/addons/loaders/DRACOLoader.js';
+import { modelLoader, assetBase } from './loader.js';
 import { mergeByMaterial } from './merge.js';
 import { livery, carbon, radial, numberPlate } from './textures.js';
 import { SUPERCAR_ID, loadSupercar, supercarReady, buildSupercar } from './supercar.js';
@@ -431,23 +430,9 @@ function buildProcedural(car, colors, number, opts = {}) {
 // procedural body above is used instead.
 // ---------------------------------------------------------------------------
 const cache = new Map();
-let loader = null;
-
-function assetBase() {
-  const s = document.currentScript?.src || [...document.scripts].map((x) => x.src).find((x) => /\/dist\/[^/]+\.js/.test(x)) || location.href;
-  return new URL('../assets/', s.replace(/\/dist\/[^/]*$/, '/dist/x')).href;
-}
-
 export function loadCarModels(ids) {
   if (location.protocol === 'file:') return Promise.resolve(false);
-  const base = assetBase();
-  if (!loader) {
-    const draco = new DRACOLoader();
-    draco.setDecoderPath(base + 'draco/');
-    draco.setDecoderConfig({ type: 'wasm' });
-    loader = new GLTFLoader();
-    loader.setDRACOLoader(draco);
-  }
+  const base = assetBase(), loader = modelLoader();
   const jobs = [...new Set(ids)].filter((id) => !cache.has(id)).map((id) => {
     // the hypercar has its own detailed model; the simple one below is its fallback
     const special = id === SUPERCAR_ID ? loadSupercar(loader, base) : Promise.resolve(false);

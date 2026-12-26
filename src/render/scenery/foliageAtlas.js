@@ -2,7 +2,7 @@
 // picture of every full-detail tree for use at long range (LOD2).
 import * as THREE from 'three';
 import { L } from './atlasMap.js';
-import { Rng } from './rng.js';
+import { Rng } from '../../core/rng.js';
 
 const S = 256, W = 2048, H = 1024;
 

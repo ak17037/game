@@ -53,7 +53,7 @@ export class Environment {
     renderer.setPixelRatio(this.basePR * this.scale);
     renderer.outputColorSpace = THREE.SRGBColorSpace;
     renderer.info.autoReset = false; // totals cover every pass of a frame, see render()
-    this.frameInfo = { calls: 0, triangles: 0 };
+    this.frameInfo = { calls: 0, triangles: 0, reflectCalls: 0, reflectMs: 0, cpuMs: 0 };
     renderer.toneMapping = THREE.NoToneMapping; // done by the pipeline's last step
     const time = TIMES[cfg.time] || TIMES.golden;
     const weather = WEATHER[cfg.weather] || WEATHER.dry;
@@ -376,10 +376,12 @@ export class Environment {
     this.frameNo++;
     this.renderer.info.reset();
     this.beginGpuTimer();
+    const I = this.frameInfo, R = this.renderer.info.render, t0 = performance.now();
     if (this.reflections) this.reflections.update(this, camera, fx);
+    I.reflectCalls = R.calls; I.reflectMs += (performance.now() - t0 - I.reflectMs) * 0.1;
     this.shadows.arm();
     this.pipeline.render(this.scene, camera, fx);
-    this.frameInfo.calls = this.renderer.info.render.calls; this.frameInfo.triangles = this.renderer.info.render.triangles;
+    I.calls = R.calls; I.triangles = R.triangles; I.cpuMs += (performance.now() - t0 - I.cpuMs) * 0.1;
     this.endGpuTimer();
   }
 }

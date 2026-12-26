@@ -37,6 +37,10 @@ export const DISTRICTS = {
     blocks:      Z({ lots: [['apartment', 5], ['mixed', 3], ['row', 1.5], ['office', 1]], gap: [1.5, 4], setback: [1.5, 3], rows: 3, treeEvery: 15, props: ['bin', 'hydrant', 'bench', 'mailbox'] }),
     retail:      Z({ lots: [['commercial', 5], ['shop', 2]], gap: [3, 6], setback: [2, 5], rows: 1, back: 'blocks', yard: 'parking' }),
     docks:       Z({ lots: [['warehouse', 5], ['industrial', 1.6]], gap: [4, 8], setback: [2, 5], rows: 2, yard: 'works', fence: ['chain'], poles: true, tree: null, props: ['bollard', 'pallets', 'bin'] }),
+    houses:      Z({ lots: [['row', 5], ['house', 2], ['shop', 0.5]], street: 'service', gap: [0, 2.5], setback: [1.6, 3], rows: 2, yard: 'garden', fence: ['railing', 'picket', 'hedge'], poles: true, parked: 0.6, tree: 'garden', treeEvery: 17 }),
+    gardens:     Z({ lots: [['house', 5], ['villa', 2.4]], street: 'service', gap: [4, 7], setback: [4, 7], rows: 2, yard: 'garden', fence: ['hedge', 'picket', 'stoneWall'], parked: 0.4, tree: 'garden', treeEvery: 12, lamp: 'lampClassic' }),
+    outskirts:   Z({ lots: [['warehouse', 3], ['commercial', 2], ['petrol', 0.4], ['restaurant', 0.8]], gap: [8, 16], setback: [6, 12], rows: 1, yard: 'parking', poles: true, treeEvery: 24, parked: 0.2, props: ['bin', 'hydrant'] }),
+    park:        Z({ lots: [], rows: 0, open: 'park', street: 'prom', treeEvery: 9, lamp: 'lampClassic', props: ['bench', 'bin'] }),
     fuel:        Z({ first: 'petrol', lots: [['shop', 3], ['restaurant', 1.5], ['mixed', 1]], gap: [1, 3], setback: [0.6, 1.4], rows: 2, back: 'blocks' }),
     plaza:       Z({ lots: [], rows: 0, open: 'park', fence: ['railing'], street: 'prom', treeEvery: 9, props: ['bench', 'planter', 'flag', 'bin'] }),
     carpark:     Z({ lots: [], rows: 0, open: 'carpark' }),
@@ -59,3 +63,7 @@ export const PAINT = {
 export const CARS = [0xe8eaeb, 0xb8bdc1, 0x5c6166, 0x1d2023, 0x8f1f1c, 0x1f3f6d, 0x2f5a47, 0xc9b48a, 0xd96f24, 0x3f7fa8, 0xf0f0ec, 0x74797d].map(rgb);
 export const CONTAINERS = [0xa8402c, 0x2d5f86, 0x3b6b4c, 0xc98a2c, 0x7d7f82, 0x8a2f3b, 0xd8d5cc].map(rgb);
 export const FABRIC = [0xd8462f, 0xf1ead8, 0x2d6f86, 0xe2a63a, 0x3c7a55].map(rgb);
+
+// Four families of facade colours; a seed picks one, a district leans to one end of it.
+const FAMILY = [null, [0xe9c7a6, 0xd99f78, 0xc9836a, 0xe8d8b8, 0xb9785e, 0xf0e2cc, 0xd8b48a, 0xc99a6a], [0xe6e8e8, 0xcdd4d8, 0xb4bec4, 0xdfe3df, 0x9fadb5, 0xeef0ee, 0xc4cbc8, 0x8c9aa3], [0xf0d9a8, 0xa9c4c9, 0xe5b7a4, 0xb9cba8, 0xeae0cf, 0xd3b6c4, 0xf3e7d2, 0x9db6c4]].map((l) => l && l.map(rgb));
+export const facades = (theme, k) => FAMILY[k] || PAINT[theme];

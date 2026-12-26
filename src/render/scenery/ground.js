@@ -45,7 +45,7 @@ export class LandMap {
     const t = this.track;
     for (let i = 0; i < t.N; i++) {
       const k = (i + 1) % t.N, steps = 2 + Math.ceil(Math.abs(t.curv[i]) * 80); // finer in tight bends, where the outside fans out
-      const bl = Math.max(t.barL[i], t.barL[k]) + extra, br = Math.max(t.barR[i], t.barR[k]) + extra;
+      const bl = Math.max(t.outer(i, 1), t.outer(k, 1)) + extra, br = Math.max(t.outer(i, -1), t.outer(k, -1)) + extra;
       for (let q = 0; q < steps; q++) {
         const f = q / steps, x = t.px[i] + (t.px[k] - t.px[i]) * f, z = t.pz[i] + (t.pz[k] - t.pz[i]) * f;
         const nx = t.nx[i] + (t.nx[k] - t.nx[i]) * f, nz = t.nz[i] + (t.nz[k] - t.nz[i]) * f;

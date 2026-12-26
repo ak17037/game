@@ -24,6 +24,17 @@ function catmull(p0, p1, p2, p3, t, out) {
   return out;
 }
 
+// Cross-section of a tunnel in metres from the edge of the asphalt: barrier face,
+// inner wall behind the walkway, thickness of the lining; taper: approach length.
+export const TUNNEL = { face: 2.3, wall: 3.9, shell: 0.9, taper: 46 };
+// spring: height where walls end and the ceiling begins; crown: highest point inside
+export const TUNNEL_STYLE = {
+  mountain:  { spring: 3.4, crown: 7.6, arch: true },
+  highway:   { spring: 4.2, crown: 7.0, arch: true },
+  short:     { spring: 3.0, crown: 6.6, arch: true },
+  underpass: { spring: 5.7, crown: 5.7, arch: false },
+};
+
 export class Track {
   constructor(def) {
     this.def = def;
@@ -119,6 +130,7 @@ export class Track {
     this.buildRacingLine();
     this.buildCorners();
     this.buildPit();
+    this.buildTunnels();
   }
 
   buildHash() {
@@ -335,6 +347,25 @@ export class Track {
     }
   }
 
+  // Tunnels are part of the circuit: inside one the barrier line is the tunnel's own
+  // concrete wall, so the physics that stops a car at any barrier also keeps it in.
+  // The wall closes in gradually before each portal.
+  buildTunnels() {
+    const N = this.N, hw = this.halfW, face = hw + TUNNEL.face, inside = this.tunnel = new Uint8Array(N), sky = this.sky = new Float32Array(N).fill(1);
+    this.tunnels = (this.def.tunnels || []).map((d, k) => {
+      const i0 = Math.round(d.from / this.ds), n = Math.round((d.to - d.from) / this.ds / 2) * 2, taper = Math.round(TUNNEL.taper / this.ds);
+      for (let q = -taper; q <= n + taper; q++) {
+        const i = this.wrap(i0 + q), out = q < 0 ? -q : q > n ? q - n : 0, f = smoothstep(0, 1, out / taper);
+        this.barL[i] = Math.min(this.barL[i], face + (this.barL[i] - face) * f); this.barR[i] = Math.min(this.barR[i], face + (this.barR[i] - face) * f);
+        if (out < 8) this.runL[i] = this.runR[i] = SURF.RUNOFF;
+        if (!out) inside[i] = k + 1;
+        // how much of the sky lights the road: daylight reaches a few car lengths in
+        const deep = Math.min(q, n - q) * this.ds; sky[i] = Math.min(sky[i], deep < 0 ? 1 - 0.45 * Math.exp(deep / 5) : 0.55 * Math.exp(-deep / 13));
+      }
+      return { ...d, index: k, i0, n, i1: i0 + n, from: i0 * this.ds, to: (i0 + n) * this.ds, face, wall: hw + TUNNEL.wall, half: hw + TUNNEL.wall + TUNNEL.shell, ...TUNNEL_STYLE[d.style] };
+    });
+  }
+
   // ---------------------------------------------------------------- queries
   wrap(i) { const N = this.N; return ((i % N) + N) % N; }
   wrapS(s) { const L = this.length; return ((s % L) + L) % L; }
@@ -409,9 +440,24 @@ export class Track {
   // What the car hits at sample i on one side: restitution and friction come
   // from it (concrete, steel armco, or a tyre wall in front of a gravel trap).
   barrierKind(i, side) {
-    if (side < 0 && this.pitWall[i]) return 'concrete';
+    if (this.tunnel[i] || (side < 0 && this.pitWall[i])) return 'concrete';
     if (this.street) return 'concrete';
     return (side > 0 ? this.runL[i] : this.runR[i]) === SURF.GRAVEL ? 'tyres' : 'armco';
+  }
+
+  // How far out the circuit's own structures reach at sample i: the barrier, or the
+  // outside of a tunnel and the wing walls at its ends.
+  outer(i, side) {
+    let d = side > 0 ? this.barL[i] : this.barR[i];
+    for (let q = -7; q <= 7; q += 7) { const k = this.tunnel[this.wrap(i + q)]; if (k) d = Math.max(d, this.tunnels[k - 1].half + 0.7); }
+    return d;
+  }
+
+  // Clear height above the road at a lateral offset inside a tunnel (Infinity outside).
+  ceiling(i, lat) {
+    const k = this.tunnel[i]; if (!k) return Infinity;
+    const t = this.tunnels[k - 1]; if (!t.arch) return t.crown;
+    const f = Math.min(1, Math.abs(lat) / t.wall); return t.spring + (t.crown - t.spring) * Math.sqrt(1 - f * f);
   }
 
   // Vertical curvature of the road at distance s (linear interpolation).
@@ -451,7 +497,8 @@ export class Track {
     const base = g.i >= 0 ? this.py[g.i] : 0;
     const d = g.i >= 0 ? g.d : 500;
     const far = smoothstep(this.halfW + 30, this.halfW + 180, d);
-    const hills = (Math.sin(x * 0.0061) * Math.cos(z * 0.0047) * 18 + Math.sin(x * 0.017 + z * 0.011) * 5 + Math.sin(z * 0.0023 + 1) * 10) * (this.def.hills ?? 1);
+    // the world seed shifts the hills beyond the circuit; the road itself never moves
+    const a = this.hillPhase || 0, hills = (Math.sin(x * 0.0061 + a) * Math.cos(z * 0.0047 + a * 1.7) * 18 + Math.sin(x * 0.017 + z * 0.011 + a * 2.3) * 5 + Math.sin(z * 0.0023 + 1 + a) * 10) * (this.def.hills ?? 1);
     const near = d < this.halfW + 2 ? -0.06 : -0.12;
     return base + near + far * hills;
   }

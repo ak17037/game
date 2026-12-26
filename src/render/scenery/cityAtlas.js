@@ -3,7 +3,7 @@
 // colour can tint them. All shop and billboard names are invented.
 import * as THREE from 'three';
 import { C } from './atlasMap.js';
-import { Rng } from './rng.js';
+import { Rng } from '../../core/rng.js';
 
 const S = 256; // one cell, in design units (the canvas is scaled to fit)
 

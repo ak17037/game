@@ -1,7 +1,5 @@
-// Skid marks, tyre smoke / dust / spray particles, sparks and rain.
+// Skid marks and rain. Smoke, dust, spray and sparks live in pool.js.
 import * as THREE from 'three';
-import { smokeSprite } from './textures.js';
-import { softUniforms, SOFT } from './atmosphere.js';
 
 export class SkidMarks {
   constructor(scene, max = 4000) {
@@ -50,87 +48,6 @@ export class SkidMarks {
     this.geo.attributes.position.needsUpdate = true;
     this.geo.attributes.color.needsUpdate = true;
     this.dirty = false;
-  }
-}
-
-const PVS = `
-  attribute float aSize; attribute float aAlpha; attribute vec3 aColor;
-  varying float vAlpha, vZ; varying vec3 vColor; uniform float uScale;
-  void main(){
-    vec4 mv = modelViewMatrix * vec4(position,1.0);
-    float dist = -mv.z; vZ = dist;
-    // fade puffs that drift into the lens instead of letting one sprite fill the screen
-    vAlpha = aAlpha * smoothstep(1.2, 5.0, dist); vColor = aColor;
-    gl_PointSize = min(aSize * uScale / max(0.1, dist), 420.0);
-    gl_Position = projectionMatrix * mv;
-    // a spent puff must not be rasterised at all: hundreds of invisible large sprites
-    // cost more than the rest of the picture
-    if (vAlpha < 0.01) { gl_PointSize = 0.0; gl_Position = vec4(2.0, 2.0, 2.0, 1.0); } }`;
-const PFS = `${SOFT}
-  uniform sampler2D uMap; varying float vAlpha, vZ; varying vec3 vColor;
-  void main(){ vec4 t = texture2D(uMap, gl_PointCoord); float a = t.a * vAlpha; if (a < 0.01) discard;
-    // rounder than a flat sprite: a little darker underneath
-    gl_FragColor = vec4(vColor * (0.82 + 0.3 * (1.0 - gl_PointCoord.y)), a * softEdge(vZ, 0.7)); }`;
-const SFS = `${SOFT}
-  varying float vAlpha, vZ; varying vec3 vColor;
-  void main(){ if (softEdge(vZ, 0.05) <= 0.0) discard; float d = length(gl_PointCoord - 0.5); float a = smoothstep(0.5, 0.0, d); gl_FragColor = vec4(vColor * (1.0 + a), a * vAlpha); }`;
-
-export class Particles {
-  constructor(scene, max, additive = false) {
-    this.max = max;
-    this.p = new Float32Array(max * 3);
-    this.v = new Float32Array(max * 3);
-    this.size = new Float32Array(max);
-    this.alpha = new Float32Array(max);
-    this.color = new Float32Array(max * 3);
-    this.life = new Float32Array(max);
-    this.maxLife = new Float32Array(max);
-    this.grow = new Float32Array(max);
-    this.a0 = new Float32Array(max);
-    const g = new THREE.BufferGeometry();
-    g.setAttribute('position', new THREE.BufferAttribute(this.p, 3).setUsage(THREE.DynamicDrawUsage));
-    g.setAttribute('aSize', new THREE.BufferAttribute(this.size, 1).setUsage(THREE.DynamicDrawUsage));
-    g.setAttribute('aAlpha', new THREE.BufferAttribute(this.alpha, 1).setUsage(THREE.DynamicDrawUsage));
-    g.setAttribute('aColor', new THREE.BufferAttribute(this.color, 3).setUsage(THREE.DynamicDrawUsage));
-    this.geo = g;
-    const mat = new THREE.ShaderMaterial({
-      uniforms: { ...softUniforms, uMap: { value: smokeSprite() }, uScale: { value: 600 } },
-      vertexShader: PVS, fragmentShader: additive ? SFS : PFS,
-      transparent: true, depthTest: false, depthWrite: false, blending: additive ? THREE.AdditiveBlending : THREE.NormalBlending,
-    });
-    this.points = new THREE.Points(g, mat);
-    this.points.frustumCulled = false;
-    this.points.renderOrder = 5;
-    scene.add(this.points);
-    this.head = 0;
-    this.drag = additive ? 0.6 : 1.6;
-    this.gravity = additive ? -9.8 : 0.6;
-  }
-
-  emit(x, y, z, vx, vy, vz, size, life, alpha, r, g, b, grow = 2) {
-    const i = this.head++ % this.max;
-    this.p.set([x, y, z], i * 3); this.v.set([vx, vy, vz], i * 3);
-    this.size[i] = size; this.life[i] = life; this.maxLife[i] = life; this.alpha[i] = alpha; this.a0[i] = alpha; this.grow[i] = grow;
-    this.color.set([r, g, b], i * 3);
-  }
-
-  update(dt, scale) {
-    this.points.material.uniforms.uScale.value = scale;
-    const k = Math.exp(-this.drag * dt); let live = false;
-    for (let i = 0; i < this.max; i++) {
-      if (this.life[i] <= 0) { this.alpha[i] = 0; continue; }
-      this.life[i] -= dt; live = true;
-      const f = Math.max(0, this.life[i] / this.maxLife[i]);
-      this.v[i * 3] *= k; this.v[i * 3 + 1] = this.v[i * 3 + 1] * k + this.gravity * dt; this.v[i * 3 + 2] *= k;
-      this.p[i * 3] += this.v[i * 3] * dt; this.p[i * 3 + 1] += this.v[i * 3 + 1] * dt; this.p[i * 3 + 2] += this.v[i * 3 + 2] * dt;
-      this.size[i] += this.grow[i] * dt;
-      this.alpha[i] = this.a0[i] * f * Math.min(1, (1 - f) * 8);
-    }
-    // nothing in the air: no draw call and no buffer uploads
-    if (!live && !this.busy) { this.points.visible = false; return; }
-    this.busy = live; this.points.visible = true;
-    const a = this.geo.attributes;
-    a.position.needsUpdate = a.aSize.needsUpdate = a.aAlpha.needsUpdate = a.aColor.needsUpdate = true;
   }
 }
 

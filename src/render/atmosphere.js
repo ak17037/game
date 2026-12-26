@@ -13,7 +13,7 @@ float softEdge( float z, float over ) { float d = textureLod( tDepth, gl_FragCoo
 
 export class Steam {
   // sources: [{ x, y, z, kind }]  kind: vent (street), stack (chimney), pond (mist off water)
-  constructor(sources, { puffs = 12, active = 10, night = false } = {}) {
+  constructor(sources, { puffs = 12, active = 10 } = {}) {
     this.sources = sources; this.active = Math.min(active, sources.length); this.puffs = puffs; this.timer = 0;
     const n = Math.max(1, this.active * puffs), g = new THREE.InstancedBufferGeometry(), q = new THREE.PlaneGeometry(1, 1); g.index = q.index; g.setAttribute('position', q.attributes.position); g.setAttribute('uv', q.attributes.uv);
     this.at = new THREE.InstancedBufferAttribute(new Float32Array(n * 4), 4).setUsage(THREE.DynamicDrawUsage); this.kind = new THREE.InstancedBufferAttribute(new Float32Array(n * 4), 4).setUsage(THREE.DynamicDrawUsage);
@@ -37,7 +37,7 @@ export class Steam {
           vec3 s = ( viewMatrix * vec4( uSunDir, 0.0 ) ).xyz; float l = clamp( 0.5 + dot( normalize( vec3( ( vUv - 0.5 ) * 2.0, 0.6 ) ), s ) * 0.6, 0.0, 1.0 );
           gl_FragColor = vec4( mix( uShade, uLight, l ), a ); }`,
     });
-    this.mesh = new THREE.Mesh(g, this.mat); this.mesh.frustumCulled = false; this.mesh.renderOrder = 4; void night;
+    this.mesh = new THREE.Mesh(g, this.mat); this.mesh.frustumCulled = false; this.mesh.renderOrder = 4;
   }
   update(dt, cam) {
     this.mat.uniforms.uTime.value += dt; this.timer -= dt; if (this.timer > 0 || !this.active) return; this.timer = 0.4;

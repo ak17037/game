@@ -95,7 +95,7 @@ ct.append(h(`<div class="keys">
   <div><span>Look back</span><span><kbd>B</kbd> · L3</span></div>
   <div><span>Recover car</span><span><kbd>R</kbd> · Back</span></div>
   <div><span>Standings tower</span><kbd>Tab</kbd></div>
-  <div><span>Mute</span><kbd>M</kbd></div>
+  <div><span>Mute all / music</span><span><kbd>M</kbd> <kbd>N</kbd></span></div>
   <div><span>Photo mode</span><kbd>O</kbd></div>
   <div><span>Rendering statistics</span><kbd>I</kbd></div>
 </div>`));
@@ -194,6 +194,9 @@ const au = $('#audio');
 au.append(slider({ label: 'Master volume', min: 0, max: 1, step: 0.05, value: S.volume, format: (v) => `${Math.round(v * 100)}%`, onInput: set('volume') }).el);
 au.append(slider({ label: 'Engine', min: 0, max: 1, step: 0.05, value: S.engineVolume, format: (v) => `${Math.round(v * 100)}%`, onInput: set('engineVolume') }).el);
 au.append(slider({ label: 'Effects (tyres, wind, impacts)', min: 0, max: 1, step: 0.05, value: S.sfxVolume, format: (v) => `${Math.round(v * 100)}%`, onInput: set('sfxVolume') }).el);
+
+au.append(slider({ label: 'Music', min: 0, max: 1, step: 0.05, value: S.musicVolume ?? 0.45, format: (v) => (v ? `${Math.round(v * 100)}%` : 'Off'), onInput: set('musicVolume') }).el);
+au.append(h('<div class="hint">The music is composed as you race, from the world seed: every seed has its own tempo, key and tune. Press N during a race to switch it.</div>'));
 
 const dt = $('#data');
 dt.append(h('<p class="mute" style="margin-top:0">Progress, setups, records and ghosts are stored in this browser only.</p>'));

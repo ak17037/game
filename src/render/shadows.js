@@ -125,12 +125,12 @@ export class SunCascades {
   // three.js draws shadow maps from inside renderer.render(); hook in there and
   // draw only the cascades that are due, each into its own part of the atlas.
   install(scene) {
-    if (!this.level) return;
+    this.cost = { calls: 0, ms: 0 }; if (!this.level) return;
     const sm = this.renderer.shadowMap, draw = sm.render.bind(sm);
     this.uninstall = () => { sm.render = draw; };
     sm.render = (lights, s, camera) => {
       if (s !== scene || !this.armed) return;
-      this.armed = false;
+      this.armed = false; const info = this.renderer.info.render, c0 = info.calls, t0 = performance.now();
       const L = this.level, all = this.fresh; this.fresh = false; this.frame++;
       for (let i = 0; i < CASCADES; i++) {
         const v = this.views[i], every = i === 0 ? 1 : L.every[i] * this.slow;
@@ -143,6 +143,7 @@ export class SunCascades {
         if (!this.light.shadow.map) { this.light.shadow.map = v.map; for (const w of this.views) w.map = v.map; }
       }
       if (this.onCascade) this.onCascade(-1, null);
+      this.cost.calls = info.calls - c0; this.cost.ms += (performance.now() - t0 - this.cost.ms) * 0.1;
     };
   }
   // the next render of the main scene refreshes the shadows (mirror and
