@@ -1,0 +1,17 @@
+{
+  "name": "horizon-run-desktop",
+  "productName": "Horizon Run",
+  "version": "2.0.0",
+  "description": "Horizon Run as a Windows program, drawn by the fast graphics card",
+  "private": true,
+  "main": "main.cjs",
+  "scripts": {
+    "start": "electron .",
+    "pack": "node pack.mjs"
+  },
+  "license": "ISC",
+  "devDependencies": {
+    "@electron/packager": "^20.3.1",
+    "electron": "^45.8.2"
+  }
+}

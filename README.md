@@ -11,6 +11,18 @@ Open `index.html` in a browser. The bundles in `dist/` are prebuilt, so no serve
 Keys: W/S or arrows to drive, A/D to steer, Space handbrake, E/Q shift, F DRS, P pit,
 C camera, B look back, R recover, Esc pause. A gamepad works as well.
 
+## Windows program
+
+```
+cd desktop
+npm install
+npm run pack      # builds the game, writes desktop/out/Horizon Run-win32-x64/Horizon Run.exe
+```
+
+The program always draws on the fast graphics card; a browser on a laptop with two usually gets
+the slow one. It starts in full screen (F11 or Alt+Enter switches, Alt+F4 quits, `--windowed`
+starts in a window) and keeps its own saved game.
+
 ## Pages
 
 | Page | What it is |
