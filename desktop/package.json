@@ -7,11 +7,13 @@
   "main": "main.cjs",
   "scripts": {
     "start": "electron .",
-    "pack": "node pack.mjs"
+    "pack": "node pack.mjs",
+    "installer": "node pack.mjs && electron-builder --win nsis --config builder.json --prepackaged \"out/Horizon Run-win32-x64\""
   },
   "license": "ISC",
   "devDependencies": {
     "@electron/packager": "^20.3.1",
-    "electron": "^45.8.2"
+    "electron": "^45.8.2",
+    "electron-builder": "^26.18.0"
   }
 }

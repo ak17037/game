@@ -17,6 +17,7 @@ C camera, B look back, R recover, Esc pause. A gamepad works as well.
 cd desktop
 npm install
 npm run pack      # builds the game, writes desktop/out/Horizon Run-win32-x64/Horizon Run.exe
+npm run installer # the same, and one setup file: desktop/out/installer/Horizon-Run-Setup-<version>.exe
 ```
 
 The program always draws on the fast graphics card; a browser on a laptop with two usually gets

@@ -1,0 +1,21 @@
+{
+  "appId": "game.horizonrun.desktop",
+  "productName": "Horizon Run",
+  "electronVersion": "45.8.2",
+  "directories": { "output": "out/installer" },
+  "win": { "target": ["nsis"], "icon": "icon.ico", "signAndEditExecutable": false },
+  "nsis": {
+    "oneClick": false,
+    "perMachine": false,
+    "allowElevation": false,
+    "allowToChangeInstallationDirectory": true,
+    "createDesktopShortcut": "always",
+    "createStartMenuShortcut": true,
+    "shortcutName": "Horizon Run",
+    "installerIcon": "icon.ico",
+    "uninstallerIcon": "icon.ico",
+    "deleteAppDataOnUninstall": false,
+    "artifactName": "Horizon-Run-Setup-${version}.${ext}"
+  },
+  "publish": null
+}
