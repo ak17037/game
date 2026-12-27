@@ -2,6 +2,7 @@
 import * as THREE from 'three';
 import { StaticBatches } from './batcher.js';
 import { groundTiles, instancedTiles } from './tiles.js';
+import { layered } from './surface/layers.js';
 import * as T from './textures.js';
 import { SURF } from '../core/track.js';
 import { Scenery, GroundGrid } from './scenery/index.js';
@@ -320,6 +321,7 @@ export async function buildWorld(scene, track, opts) {
     scene, renderer, track, theme, night, wet, quality, settings: opts.settings || {}, pause, lamps: out.lamps, ground, waterY, water: wetland,
     shadows: opts.shadows, relief: q.relief, wind: opts.wind, reflective: opts.reflective, seed, tunnels, hill, base: baseFn, ao: opts.ao,
   });
+  layered(scene);
   // lamp light on everything that belongs to the circuit
   if (night) root.traverse((o) => { if (o.isMesh) for (const m of [].concat(o.material)) lampLit(m); });
   if (indoorOn()) { const noSun = !night && (!wet || !opts.shadows?.castShadow); for (const r of [root, out.scenery.roads]) r.traverse((o) => { if (o.isMesh) for (const m of [].concat(o.material)) indoorLit(m, { noSun }); }); indoorLit(roadMat, { noSun }); }

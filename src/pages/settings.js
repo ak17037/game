@@ -53,7 +53,7 @@ gfx.append(toggle('Bloom', 'Glow on lights, brake discs and the sun.', S.bloom, 
 gfx.append(toggle('Sun rays', 'Shafts of light through trees and between buildings when the sun is low.', S.rays !== false, set('rays')));
 gfx.append(toggle('Heat haze', 'High and Ultra: shimmer behind exhausts and over hot asphalt.', S.haze !== false, set('haze')));
 gfx.append(toggle('Motion blur', 'High and Ultra: wheels, cars and scenery blur by how they move.', S.objectBlur !== false, set('objectBlur')));
-gfx.append(toggle('Depth of field', 'High and Ultra: a light softening of the distance. Photo mode always has it.', S.dof !== false, set('dof')));
+gfx.append(toggle('Depth of field', 'High and Ultra: the TV camera softens what is out of focus. Photo mode always has it.', S.dof !== false, set('dof')));
 gfx.append(toggle('Speed blur', 'Extra radial blur at the screen edges at high speed.', S.motionBlur, set('motionBlur')));
 gfx.append(toggle('Particles', 'Tyre smoke, dust, spray and sparks.', S.particles, set('particles')));
 

@@ -8,13 +8,13 @@
 // surroundings is pulled back to them, so nothing leaves a trail.
 import * as THREE from 'three';
 
-export const CARS = 4, KEEP = 14; // cars with their own motion; most samples remembered
+export const CARS = 4, KEEP = 48; // cars with their own motion; most samples remembered (while nothing moves)
 
 const halton = (i, b) => { let f = 1, r = 0; while (i > 0) { f /= b; r += f * (i % b); i = Math.floor(i / b); } return r; };
 
-// With LDR defined the pictures are graded already (see `slim` in pipeline.js): plain
-// screen colours need no taming.
 const HEAD = `precision highp float; precision highp int; in vec2 vUv;
+// With LDR defined the pictures are graded already (see slim in pipeline.js): plain
+// screen colours need no taming.
 #ifdef LDR
 vec3 enc(vec3 c){ return vec3(dot(c, vec3(0.25, 0.5, 0.25)), 0.5 * (c.r - c.b), dot(c, vec3(-0.25, 0.5, -0.25))); }
 vec3 rgb(vec3 y){ float t = y.x - y.z; return clamp(vec3(t + y.y, y.x + y.z, t - y.y), 0.0, 1.0); }
@@ -33,37 +33,54 @@ export const GATHER = `${HEAD}layout(location = 0) out highp vec4 outMean; layou
 #ifndef LDR
 layout(location = 2) out highp vec4 outSpread;
 #endif
-uniform sampler2D tColor; uniform highp sampler2D tDepth; uniform vec4 uLow; uniform vec2 uJit; uniform mat4 uReproj;
+uniform sampler2D tColor; uniform highp sampler2D tDepth, tBefore; uniform vec4 uLow; uniform vec2 uJit, uJitBefore; uniform mat4 uReproj;
 uniform int uCars; uniform mat4 uCarIn[${CARS}], uCarOut[${CARS}]; uniform vec3 uCarMid[${CARS}], uCarHalf[${CARS}];
 #define C(X, Y) enc(texelFetch(tColor, clamp(b + ivec2(X, Y), ivec2(0), top), 0).rgb)
 #define D(X, Y) texelFetch(tDepth, clamp(b + ivec2(X, Y), ivec2(0), top), 0).r
 void main(){
   ivec2 b = ivec2(gl_FragCoord.xy), top = ivec2(uLow.xy) - 1;
+  // open sky is smooth: nothing to work out (TEMPORAL passes it straight on)
+  vec4 z = vec4(D(-1, -1), D(1, -1), D(-1, 1), D(1, 1)); float here = D(0, 0);
+  bool sky = here >= 1.0 && min(min(z.x, z.y), min(z.z, z.w)) >= 1.0;
+#ifdef LDR
+  if (sky) { vec4 far = vec4((gl_FragCoord.xy - uJit) * uLow.zw * 2.0 - 1.0, 1.0, 1.0), was = uReproj * far; outMean = vec4(texelFetch(tColor, b, 0).rgb, 0.0); outMove = vec4(was.w > 0.0 ? (far.xy - was.xy / was.w) * 0.5 : vec2(9.0), 0.0, 0.0); return; }
+#endif
   vec3 c = C(0, 0), m1 = c * 0.25, m2 = c * c * 0.25;
   c = C(-1, 0); m1 += c * 0.125; m2 += c * c * 0.125; c = C(1, 0); m1 += c * 0.125; m2 += c * c * 0.125; c = C(0, -1); m1 += c * 0.125; m2 += c * c * 0.125; c = C(0, 1); m1 += c * 0.125; m2 += c * c * 0.125;
   c = C(-1, -1); m1 += c * 0.0625; m2 += c * c * 0.0625; c = C(1, -1); m1 += c * 0.0625; m2 += c * c * 0.0625; c = C(-1, 1); m1 += c * 0.0625; m2 += c * c * 0.0625; c = C(1, 1); m1 += c * 0.0625; m2 += c * c * 0.0625;
-  // the nearest surface decides the motion, so outlines travel with their object
-  float near = D(0, 0); vec2 from = vec2(0.0); vec4 z = vec4(D(-1, -1), D(1, -1), D(-1, 1), D(1, 1));
-  if (z.x < near) { near = z.x; from = vec2(-1.0); } if (z.y < near) { near = z.y; from = vec2(1.0, -1.0); } if (z.z < near) { near = z.z; from = vec2(-1.0, 1.0); } if (z.w < near) { near = z.w; from = vec2(1.0); }
+  // Beside something that stands in front, its motion counts, so outlines travel with
+  // their object. In front means clearly nearer than the slope of the surface explains:
+  // the ground one row further down is nearer too, but borrowing its motion would bend
+  // every post at its foot.
+  float near = here; vec2 from = vec2(0.0);
+  float slope = min(abs(z.x - here), abs(z.w - here)) + min(abs(z.y - here), abs(z.z - here)), front = here - 0.02 * (1.0 - here) - 3.0 * slope;
+  if (z.x < min(near, front)) { near = z.x; from = vec2(-1.0); } if (z.y < min(near, front)) { near = z.y; from = vec2(1.0, -1.0); } if (z.z < min(near, front)) { near = z.z; from = vec2(-1.0, 1.0); } if (z.w < min(near, front)) { near = z.w; from = vec2(1.0); }
   vec4 ndc = vec4((gl_FragCoord.xy - uJit + from) * uLow.zw * 2.0 - 1.0, near * 2.0 - 1.0, 1.0), was = uReproj * ndc;
   if (near < 1.0) for (int i = 0; i < uCars; i++) { vec4 q = uCarIn[i] * ndc; q.xyz /= q.w; if (all(lessThan(abs(q.xyz - uCarMid[i]), uCarHalf[i]))) { was = uCarOut[i] * vec4(q.xyz, 1.0); break; } }
-  vec3 dev = sqrt(max(m2 - m1 * m1, 0.0)); outMean = vec4(rgb(m1), 1.0);
+  vec3 dev = sqrt(max(m2 - m1 * m1, 0.0));
 #ifdef LDR
-  outMean.a = sqrt(max(dev.x, max(dev.y, dev.z))); // the spread rides along: one look-up less for every finished pixel
+  outMean = vec4(rgb(m1), sqrt(max(dev.x, max(dev.y, dev.z)))); // the spread rides along: one look-up less for every finished pixel
+#else
+  outMean = vec4(rgb(m1), 1.0); outSpread = vec4(dev, 1.0);
 #endif
-  outMove = vec4(was.w > 0.0 ? (ndc.xy - was.xy / was.w) * 0.5 : vec2(9.0), 0.0, 1.0);
-#ifndef LDR
-  outSpread = vec4(dev, 1.0);
-#endif
+  // Uncovered: something nearer stood here a frame ago (a post, a trunk, a car), so the
+  // memory shows that and not this. Depth is kept as 1 - depth, which is about 1 / distance.
+  float gone = 0.0; vec2 at = (was.xy / was.w * 0.5 + 0.5) * uLow.xy + uJitBefore;
+  if (was.w > 0.0 && near < 1.0 && all(greaterThanEqual(at, vec2(0.0))) && all(lessThan(at, uLow.xy))) {
+    float then = texelFetch(tBefore, ivec2(at), 0).a, want = 0.5 - 0.5 * was.z / was.w;
+    gone = step(want * 1.012 + slope * 1.5, then);
+  } else if (near >= 1.0 && was.w > 0.0) gone = step(1e-5, texelFetch(tBefore, clamp(ivec2(at), ivec2(0), top), 0).a);
+  outMove = vec4(was.w > 0.0 ? (ndc.xy - was.xy / was.w) * 0.5 : vec2(9.0), gone, 1.0 - here);
 }`;
 
 // Once per pixel of the finished picture.
 export const TEMPORAL = `${HEAD}layout(location = 0) out highp vec4 outColor;
-uniform sampler2D tColor, tHist, tMean, tSpread, tMove; uniform vec4 uLow, uOut; uniform vec2 uJit; uniform float uReset, uTick;
-// history with a bicubic filter: repeated looks must not blur it
+uniform sampler2D tColor, tHist, tMean, tSpread, tMove; uniform vec4 uLow, uOut; uniform vec2 uJit; uniform float uReset, uTight, uTick;
+// history with a bicubic filter, a little sharper than usual: in motion the picture goes
+// through it every frame, and each time loses a trace of its finest detail
 vec4 past(vec2 uv){
   vec2 p = uv * uOut.xy, m = floor(p - 0.5) + 0.5, f = p - m;
-  vec2 w0 = f * (-0.5 + f * (1.0 - 0.5 * f)), w1 = 1.0 + f * f * (-2.5 + 1.5 * f), w2 = f * (0.5 + f * (2.0 - 1.5 * f)), w3 = f * f * (-0.5 + 0.5 * f), w12 = w1 + w2;
+  const float K = 0.6; vec2 w0 = f * (-K + f * (2.0 * K - K * f)), w1 = 1.0 + f * f * ((K - 3.0) + (2.0 - K) * f), w2 = f * (K + f * ((3.0 - 2.0 * K) + (K - 2.0) * f)), w3 = f * f * (-K + K * f), w12 = w1 + w2;
   vec2 a = (m - 1.0) * uOut.zw, b = (m + w2 / w12) * uOut.zw, c = (m + 2.0) * uOut.zw;
   vec4 s = textureLod(tHist, b, 0.0); vec4 n = vec4(w12.x * w0.y, w0.x * w12.y, w3.x * w12.y, w12.x * w3.y); float k = w12.x * w12.y;
   vec3 r = s.rgb * k + textureLod(tHist, vec2(b.x, a.y), 0.0).rgb * n.x + textureLod(tHist, vec2(a.x, b.y), 0.0).rgb * n.y + textureLod(tHist, vec2(c.x, b.y), 0.0).rgb * n.z + textureLod(tHist, vec2(b.x, c.y), 0.0).rgb * n.w;
@@ -71,40 +88,53 @@ vec4 past(vec2 uv){
 }
 void main(){
   vec2 at = vUv * uLow.xy + uJit, near = floor(at) + 0.5, d = (near - at) * uOut.xy * uLow.zw, luv = at * uLow.zw;
+  vec4 way = textureLod(tMove, luv, 0.0);
+#ifdef LDR
+  if (way.a <= 0.0) { outColor = vec4(textureLod(tColor, luv, 0.0).rgb, 4.0 / ${KEEP.toFixed(1)}); return; } // sky all around
+#endif
   // the one sample of this frame that fell closest, and how close it is to the centre
-  vec3 now = enc(texelFetch(tColor, clamp(ivec2(near), ivec2(0), ivec2(uLow.xy) - 1), 0).rgb); float sure = max(exp(-1.7 * dot(d, d)), 0.03);
+  vec3 now = enc(texelFetch(tColor, clamp(ivec2(near), ivec2(0), ivec2(uLow.xy) - 1), 0).rgb); float sure = exp(-uTight * dot(d, d)) + 0.004;
   vec4 mt = textureLod(tMean, luv, 0.0); vec3 m = vec3(dot(mt.rgb, vec3(0.25, 0.5, 0.25)), 0.5 * (mt.r - mt.b), dot(mt.rgb, vec3(-0.25, 0.5, -0.25)));
-  vec2 move = textureLod(tMove, near * uLow.zw, 0.0).rg;
 #ifdef LDR
   vec3 dev = vec3(mt.a * mt.a);
 #else
   vec3 dev = textureLod(tSpread, luv, 0.0).rgb;
 #endif
+  // motion changes gradually along a surface and jumps at an outline
+  vec4 mv = texelFetch(tMove, clamp(ivec2(near), ivec2(0), ivec2(uLow.xy) - 1), 0); vec2 move = mv.rg, slow = way.rg; vec2 gap = abs(slow - move) * uOut.xy; if (max(gap.x, gap.y) < 1.5) move = slow;
   vec2 uv = vUv - move; vec4 h = past(uv);
-  float mem = uReset > 0.5 || uv != clamp(uv, vec2(0.0), vec2(1.0)) ? 0.0 : h.a * ${KEEP.toFixed(1)}, speed = length(move * uOut.xy);
-  // pull the memory into the range of the colours around it
-  dev = dev * mix(1.7, 1.15, clamp(speed * 0.12, 0.0, 1.0)) + 5e-4; vec3 off = enc(h.rgb) - m, u = abs(off / dev); float far = max(u.x, max(u.y, u.z)); if (far > 1.0) { off /= far; mem *= mix(1.0, 0.6, clamp(far - 1.0, 0.0, 1.0)); }
+  float mem = uReset > 0.5 || uv != clamp(uv, vec2(0.0), vec2(1.0)) ? 0.0 : h.a * ${KEEP.toFixed(1)} * (1.0 - 0.85 * mv.b), speed = length(move * uOut.xy);
+  // Pull the memory into the range of the colours around it. In motion that range is
+  // narrow, so nothing leaves a trail. Where nothing moves, the small picture jumps by
+  // parts of a pixel from frame to frame while the memory knows better: it may stray
+  // further, which is what lets fine detail settle instead of being smoothed away.
+  float calm = 1.0 - clamp(speed * 1.6, 0.0, 1.0), run = clamp(speed * 0.10, 0.0, 1.0);
+  dev = dev * mix(mix(1.8, 1.25, run), 3.2, calm) + 5e-4 + calm * 4e-3; vec3 off = enc(h.rgb) - m, u = abs(off / dev); float far = max(u.x, max(u.y, u.z)); if (far > 1.0) { off /= far; mem *= mix(1.0, 0.6, clamp(far - 1.0, 0.0, 1.0)); }
+  // In motion there is no time to wait for a sample that falls right here, and giving the
+  // few pixels that got one much more of it than their neighbours cuts teeth into every
+  // slanting edge: all get an equal, interpolated share.
+  float even = 1.0 - calm; vec3 mid = enc(textureLod(tColor, luv, 0.0).rgb), cur = mix(m, mix(now, mix(mid, now, sure), even), clamp(mem * 0.6, 0.0, 1.0)); sure = sure + 0.05 * even;
   // with little to lean on, a soft look at this frame beats a blocky one
-  float a = sure / (mem + sure); vec3 cur = mix(m, now, clamp(mem * 0.4, 0.0, 1.0));
-  outColor = vec4(dec(mix(m + off, cur, a)), min(mem + sure, mix(${KEEP.toFixed(1)}, 7.0, clamp(speed * 0.04, 0.0, 1.0))) / ${KEEP.toFixed(1)});
+  float a = sure / (mem + sure);
+  outColor = vec4(dec(mix(m + off, cur, a)), min(mem + sure, mix(mix(20.0, 8.0, run), ${KEEP.toFixed(1)}, calm)) / ${KEEP.toFixed(1)});
 #ifdef LDR
-  // 10 bits per colour and 2 for the memory: noise decides which way to round, so the
-  // average over a few frames is right and small differences do not get stuck
+  // 8 bits per colour would swallow the small steps a long memory takes: noise decides
+  // which way to round, so the average over a few frames is right
   float n = fract(52.9829189 * fract(dot(gl_FragCoord.xy + uTick * 5.588238, vec2(0.06711056, 0.00583715))));
-  outColor = vec4(outColor.rgb + (n - 0.5) / 1023.0, floor(outColor.a * 3.0 + n) / 3.0);
+  outColor.rgb += (n - 0.5) / 255.0;
 #endif
 }`;
 
 export class Temporal {
   constructor() {
-    this.jit = new THREE.Vector2(); this.k = 0; this.reproj = new THREE.Matrix4(); this.inv = new THREE.Matrix4(); this.m = new THREE.Matrix4(); this.reset = true;
+    this.jit = new THREE.Vector2(); this.jitBefore = new THREE.Vector2(); this.k = 0; this.reproj = new THREE.Matrix4(); this.inv = new THREE.Matrix4(); this.m = new THREE.Matrix4(); this.reset = true;
     this.movers = []; // { root, mid, half } boxes in the space of root
     this.pos = new THREE.Vector3(1e9, 0, 0); this.dir = new THREE.Vector3(); this.d = new THREE.Vector3();
     this.in = Array.from({ length: CARS }, () => new THREE.Matrix4()); this.out = Array.from({ length: CARS }, () => new THREE.Matrix4()); this.mid = Array.from({ length: CARS }, () => new THREE.Vector3()); this.half = Array.from({ length: CARS }, () => new THREE.Vector3());
   }
   // shift the camera by part of a pixel; call after() once everything is drawn
   before(camera, w, h, scale) {
-    const n = Math.min(32, Math.max(8, Math.ceil(8 / (scale * scale)))); this.k = (this.k + 1) % n; this.jit.set(halton(this.k + 1, 2) - 0.5, halton(this.k + 1, 3) - 0.5);
+    const n = Math.min(32, Math.max(8, Math.ceil(8 / (scale * scale)))); this.k = (this.k + 1) % n; this.jitBefore.copy(this.jit); this.jit.set(halton(this.k + 1, 2) - 0.5, halton(this.k + 1, 3) - 0.5);
     const e = camera.projectionMatrix.elements; this.p8 = e[8]; this.p9 = e[9]; e[8] -= this.jit.x * 2 / w; e[9] -= this.jit.y * 2 / h; camera.projectionMatrixInverse.copy(camera.projectionMatrix).invert();
   }
   after(camera) { const e = camera.projectionMatrix.elements; e[8] = this.p8; e[9] = this.p9; camera.projectionMatrixInverse.copy(camera.projectionMatrix).invert(); }

@@ -196,9 +196,9 @@ export class SunCascades {
         for (let i = 0; i < CASCADES; i++) if (all || i === next) this.map(i, draw, s, camera);
         for (const o of this.hidden) o.visible = o.wasSeen;
       }
-      // the cars, every frame
+      // the cars: those near every frame, those further off every other one
       this.map(CASCADES, draw, this.cars, camera);
-      const D = this.data[CASCADES + 1]; D.z = this.wide ? this.radius[CASCADES + 1] : 0; if (this.wide) this.map(CASCADES + 1, draw, this.cars, camera);
+      const D = this.data[CASCADES + 1]; D.z = this.wide ? this.radius[CASCADES + 1] : 0; if (this.wide && (this.turn = !this.turn)) this.map(CASCADES + 1, draw, this.cars, camera);
       if (this.onCascade) this.onCascade(-1, null);
       this.cost.calls = info.calls - c0; this.cost.ms += (performance.now() - t0 - this.cost.ms) * 0.1;
     };

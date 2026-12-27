@@ -14,7 +14,7 @@
 // Slim path (Low and Medium): the steps that work on the finished size cost an integrated
 // chip more than the scene itself. Unless a lens effect needs real light values, the
 // picture is graded while it is still small, and the full size is put together from
-// light 10-bit colours:  resolve -> bloom, shafts -> grade -> temporal -> finish
+// plain 8-bit colours:  resolve -> bloom, shafts -> grade -> temporal -> finish
 //
 // Each step can be switched off by the quality level or by the frame-rate guard;
 // a step that is off costs nothing, its buffer is not even allocated.
@@ -27,9 +27,9 @@ import { whiteBalance } from '../looks.js';
 
 const HDR = { format: THREE.RGBFormat, type: THREE.UnsignedInt101111Type }; // half the memory traffic of RGBA16F
 const HDRA = { format: THREE.RGBAFormat, type: THREE.HalfFloatType };
-// 10 bits per colour, 2 spare: a graded picture in half the memory of HDRA (three.js has
-// no name for it and takes the WebGL one)
-const LDR = { format: THREE.RGBAFormat, type: 'UNSIGNED_INT_2_10_10_10_REV', internalFormat: 'RGB10_A2' };
+// a graded picture in half the memory of HDRA; what is left over holds how many samples a
+// pixel has seen, finely enough to tell four from forty
+const LDR = { format: THREE.RGBAFormat, type: THREE.UnsignedByteType };
 
 export class Pipeline {
   // features: { samples, ao, mist, bloomDiv, rays, lens, dofTaps, velocity, haze, temporal }
@@ -47,8 +47,8 @@ export class Pipeline {
     this.build();
   }
 
-  target(name, w, h, { samples = 0, depth = false, format, type, internalFormat = null, filter = THREE.LinearFilter }) {
-    const rt = new THREE.WebGLRenderTarget(Math.max(1, w), Math.max(1, h), { format, type, internalFormat, samples, depthBuffer: depth, minFilter: filter, magFilter: filter, generateMipmaps: false });
+  target(name, w, h, { samples = 0, depth = false, format, type, filter = THREE.LinearFilter }) {
+    const rt = new THREE.WebGLRenderTarget(Math.max(1, w), Math.max(1, h), { format, type, samples, depthBuffer: depth, minFilter: filter, magFilter: filter, generateMipmaps: false });
     if (depth) { rt.depthTexture = new THREE.DepthTexture(rt.width, rt.height, THREE.UnsignedIntType); rt.depthTexture.minFilter = rt.depthTexture.magFilter = THREE.NearestFilter; }
     rt.texture.name = `post-${name}`; this.rt[name] = rt; return rt;
   }
@@ -60,11 +60,12 @@ export class Pipeline {
     if (t.width !== w || t.height !== h) t.setSize(w, h);
     return t;
   }
-  // small buffers of the temporal pass: mean and spread of the colours, motion
+  // small buffers of the temporal pass: mean and spread of the colours, motion and depth
+  // (two sets by turns: the last frame's depth tells what has just been uncovered)
   ranges(slim) {
-    let t = this.rt.ranges; if (t && t.textures.length !== (slim ? 2 : 3)) { this.drop('ranges'); t = null; } if (!t) {
-      t = this.rt.ranges = new THREE.WebGLRenderTarget(this.pw, this.ph, { count: slim ? 2 : 3, depthBuffer: false, minFilter: THREE.LinearFilter, magFilter: THREE.LinearFilter, generateMipmaps: false, ...HDR });
-      const m = t.textures[1]; m.format = THREE.RGFormat; if (slim) { t.textures[0].format = THREE.RGBAFormat; t.textures[0].type = THREE.UnsignedByteType; } m.type = THREE.HalfFloatType; m.minFilter = m.magFilter = THREE.NearestFilter; t.textures.forEach((x, i) => { x.name = `post-range${i}`; });
+    const name = this.flip ? 'rangesA' : 'rangesB'; let t = this.rt[name]; if (t && t.textures.length !== (slim ? 2 : 3)) { this.drop(name); t = null; } if (!t) {
+      t = this.rt[name] = new THREE.WebGLRenderTarget(this.pw, this.ph, { count: slim ? 2 : 3, depthBuffer: false, minFilter: THREE.LinearFilter, magFilter: THREE.LinearFilter, generateMipmaps: false, ...HDR });
+      const m = t.textures[1]; m.format = THREE.RGBAFormat; if (slim) { t.textures[0].format = THREE.RGBAFormat; t.textures[0].type = THREE.UnsignedByteType; } m.type = THREE.HalfFloatType; t.textures.forEach((x, i) => { x.name = `post-range${i}`; });
     }
     if (t.width !== this.pw || t.height !== this.ph) t.setSize(this.pw, this.ph); return t;
   }
@@ -81,8 +82,8 @@ export class Pipeline {
     this.shader('resolve', S.RESOLVE, { ...cam(), tColor: U(null), tAO: U(null), uAOPx: U(v2()), uAOAmount: U(0.85), uMist: U(new THREE.Vector4(0, 0.35, 0, 0)), uMistColor: U(new THREE.Color()), uSunColor: U(new THREE.Color()), uSunDir: U(this.sunDir), uCamPos: U(new THREE.Vector3()) }, rd);
     if (this.temporal) {
       const T = this.temporal, both = { tColor: U(null), uLow: U(new THREE.Vector4()), uJit: U(T.jit) };
-      this.shader('gather', GATHER, { ...both, tDepth: { value: this.scene.depthTexture }, uReproj: U(T.reproj), uCars: U(0), uCarIn: U(T.in), uCarOut: U(T.out), uCarMid: U(T.mid), uCarHalf: U(T.half) });
-      this.shader('temporal', TEMPORAL, { ...both, tHist: U(null), tMean: U(null), tSpread: U(null), tMove: U(null), uOut: U(new THREE.Vector4()), uReset: U(1), uTick: tick });
+      this.shader('gather', GATHER, { ...both, tDepth: { value: this.scene.depthTexture }, uReproj: U(T.reproj), tBefore: U(null), uJitBefore: U(T.jitBefore), uCars: U(0), uCarIn: U(T.in), uCarOut: U(T.out), uCarMid: U(T.mid), uCarHalf: U(T.half) });
+      this.shader('temporal', TEMPORAL, { ...both, tHist: U(null), tMean: U(null), tSpread: U(null), tMove: U(null), uOut: U(new THREE.Vector4()), uReset: U(1), uTight: U(1.7), uTick: tick });
       if (this.f.slim) { this.shader('gatherL', GATHER, this.mat.gather.uniforms, { LDR: 1 }); this.shader('temporalL', TEMPORAL, this.mat.temporal.uniforms, { LDR: 1 }); }
     }
     this.shader('bloomIn', S.BLOOM_IN, { tColor: U(null), uPx: U(v2()), uKnee: U(v2()) });
@@ -154,7 +155,7 @@ export class Pipeline {
     const D = this.dof, dof = on.dof && D.aperture > 0.001, vel = on.velocity && this.velocityPass && (o.shutter ?? 0) > 0, haze = on.haze && this.hazePass;
     const G = this.grade, slim = TA && F.slim && !this.exact && !dof && !vel && !haze && !o.output; G.uAdapt.value = this.adapt; G.uFlash.value = o.flash || 0; G.uTime.value = (this.time * 7) % 100;
     if (slim) {
-      this.glow(lit, lit, camera, o); G.tColor.value = lit.texture; const small = this.need('dev', 1, LDR); this.pass('gradeEarly', small);
+      this.glow(lit, lit, camera, o); G.tColor.value = lit.texture; const small = this.need('dev', 1, LDR); this.px(G.uPx, lit); G.uSpeed.value = 0; this.pass('gradeEarly', small);
       const out = this.join(small, camera, true); G.tColor.value = out.texture; this.px(G.uPx, out); G.uSpeed.value = o.speedBlur || 0; G.uSize.value.set(out.width, out.height, 1 / out.width, 1 / out.height); this.pass(this.small ? 'finishUp' : 'finish', null);
       r.autoClear = auto; this.prevVP.copy(this.vp); return;
     }
@@ -193,6 +194,7 @@ export class Pipeline {
     if (this.slimNow !== slim) { this.slimNow = slim; TA.reset = true; for (const k of slim ? ['histA', 'histB'] : ['histC', 'histD', 'dev']) this.drop(k); }
     const to = this.flip ? a : b, from = this.flip ? b : a; this.flip = !this.flip; if (this.histW !== a.width || this.histH !== a.height) { TA.reset = true; this.histW = a.width; this.histH = a.height; }
     T.uReset.value = TA.motion(this.vp, this.prevVP, camera) ? 1 : 0; M.gather.uniforms.uCars.value = TA.cars; T.tMean.value = N.textures[0]; T.tMove.value = N.textures[1]; T.tSpread.value = N.textures[2] || null; T.tColor.value = src.texture; T.tHist.value = from.texture; T.uLow.value.set(this.pw, this.ph, 1 / this.pw, 1 / this.ph); T.uOut.value.set(this.ow, this.oh, 1 / this.ow, 1 / this.oh);
+    const before = this.rt[N === this.rt.rangesA ? 'rangesB' : 'rangesA']; M.gather.uniforms.tBefore.value = before?.textures.length === N.textures.length ? before.textures[1] : src.texture; // (the very first frame has none and is reset anyway)
     this.pass(slim ? 'gatherL' : 'gather', N); this.pass(slim ? 'temporalL' : 'temporal', to); return to;
   }
 

@@ -255,7 +255,7 @@ function buildAir(night, wet) {
   if (P.f.haze) { haze = new HeatHaze(); P.hazePass = haze.pass; }
   if (P.f.velocity) { motion = new CarMotion(P); for (const e of race.entries) motion.add(models.get(e)); P.velocityPass = motion.pass; }
 }
-const hotV = new THREE.Vector3(), shutterFor = (dt) => clamp(0.5 / 60 / Math.max(dt, 1 / 240), 0.12, 0.8);
+const hotV = new THREE.Vector3(), shutterFor = (dt) => clamp(0.16 / 60 / Math.max(dt, 1 / 240), 0.04, 0.3);
 function airEffects(dt, scale) {
   const P = env.pipeline, cam = rig.camera; P.track(cam);
   softUniforms.tDepth.value = P.scene.depthTexture; softUniforms.uCam.value.copy(P.cam); softUniforms.uRes.value.set(P.pw, P.ph);
@@ -535,7 +535,7 @@ let lampTimer = 0;
 const PICTURE = 3;
 function carDetail(m, mine, dist) {
   const q = env.qualityName, full = q === 'low' ? 0 : mine ? (q === 'medium' ? 4.6 : 26) : q === 'medium' ? 0 : 12, far = carPics && !m._ghost ? (q === 'low' ? 170 : q === 'medium' ? 230 : 320) : Infinity;
-  const steps = m.supercar ? [full, q === 'low' ? 30 : q === 'medium' ? 34 : 80, far] : mine ? [Infinity, Infinity, far] : [35, 140, far], was = m.step ?? 0;
+  const steps = m.supercar ? [full, q === 'low' ? 30 : q === 'medium' ? 45 : 80, far] : mine ? [Infinity, Infinity, far] : [35, 140, far], was = m.step ?? 0;
   let l = 0; while (l < PICTURE && dist >= steps[l] * (l < was ? 0.9 : 1)) l++; return m.step = l;
 }
 function syncModels(dt) {
@@ -852,14 +852,14 @@ function tick(dt, now = performance.now()) {
   flash = Math.max(0, flash - dt * 1.6);
   const chase = rig.mode === 'chase' || rig.mode === 'far' || rig.mode === 'bonnet' || rig.mode === 'cockpit', still = paused || photo.on || !started, P = env.pipeline;
   if (!photo.on && env.q.dof && settings.dof !== false && !env.dyn.shed.includes('lens effects')) {
-    // while driving only the distance softens a little; a TV camera behaves like a long lens
-    const cam = rig.camera, d = camDist(ps.x, ps.z), tv = rig.mode === 'tv'; P.on.dof = rig.mode !== 'cockpit' && rig.mode !== 'bonnet';
+    // while driving everything is sharp; a TV camera behaves like a long lens
+    const cam = rig.camera, d = camDist(ps.x, ps.z), tv = rig.mode === 'tv'; P.on.dof = tv;
     P.dof.focus = Math.max(3, d); P.dof.near = tv ? 1 : 0.3; P.dof.radius = tv ? 9 : 5; P.dof.aperture = tv ? clamp(12 / cam.fov, 0.3, 1.1) : 0.22;
   }
   env.render(rig.camera, {
     dt: paused ? 0 : dt, car: models.get(playerE), inside: rig.mode === 'cockpit' && !photo.on, flash,
     speedBlur: settings.motionBlur && chase && !still ? clamp((pv.speed - 45) / 45, 0, 1) : 0,
-    // a 180 degree shutter at 60 fps, whatever the frame rate
+    // a short shutter, the same at any frame rate: a hint of speed, never a smeared street
     shutter: still ? 0 : shutterFor(dt),
     hotRoad: env.look.haze,
   });
