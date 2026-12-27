@@ -8,7 +8,7 @@
 // surroundings is pulled back to them, so nothing leaves a trail.
 import * as THREE from 'three';
 
-export const CARS = 4, KEEP = 48; // cars with their own motion; most samples remembered (while nothing moves)
+export const CARS = 6, KEEP = 48; // cars with their own motion; most samples remembered (while nothing moves)
 
 const halton = (i, b) => { let f = 1, r = 0; while (i > 0) { f /= b; r += f * (i % b); i = Math.floor(i / b); } return r; };
 
@@ -34,7 +34,7 @@ export const GATHER = `${HEAD}layout(location = 0) out highp vec4 outMean; layou
 layout(location = 2) out highp vec4 outSpread;
 #endif
 uniform sampler2D tColor; uniform highp sampler2D tDepth, tBefore; uniform vec4 uLow; uniform vec2 uJit, uJitBefore; uniform mat4 uReproj;
-uniform int uCars; uniform mat4 uCarIn[${CARS}], uCarOut[${CARS}]; uniform vec3 uCarMid[${CARS}], uCarHalf[${CARS}];
+uniform int uCars; uniform mat4 uCarIn[${CARS}], uCarOut[${CARS}]; uniform vec3 uCarMid[${CARS}], uCarHalf[${CARS}]; uniform float uCarNew[${CARS}], uCabin;
 #define C(X, Y) enc(texelFetch(tColor, clamp(b + ivec2(X, Y), ivec2(0), top), 0).rgb)
 #define D(X, Y) texelFetch(tDepth, clamp(b + ivec2(X, Y), ivec2(0), top), 0).r
 void main(){
@@ -56,7 +56,8 @@ void main(){
   float slope = min(abs(z.x - here), abs(z.w - here)) + min(abs(z.y - here), abs(z.z - here)), front = here - 0.02 * (1.0 - here) - 3.0 * slope;
   if (z.x < min(near, front)) { near = z.x; from = vec2(-1.0); } if (z.y < min(near, front)) { near = z.y; from = vec2(1.0, -1.0); } if (z.z < min(near, front)) { near = z.z; from = vec2(-1.0, 1.0); } if (z.w < min(near, front)) { near = z.w; from = vec2(1.0); }
   vec4 ndc = vec4((gl_FragCoord.xy - uJit + from) * uLow.zw * 2.0 - 1.0, near * 2.0 - 1.0, 1.0), was = uReproj * ndc;
-  if (near < 1.0) for (int i = 0; i < uCars; i++) { vec4 q = uCarIn[i] * ndc; q.xyz /= q.w; if (all(lessThan(abs(q.xyz - uCarMid[i]), uCarHalf[i]))) { was = uCarOut[i] * vec4(q.xyz, 1.0); break; } }
+  float anew = 0.0;
+  if (near < 1.0) for (int i = 0; i < uCars; i++) { vec4 q = uCarIn[i] * ndc; q.xyz /= q.w; if (all(lessThan(abs(q.xyz - uCarMid[i]), uCarHalf[i]))) { was = uCarOut[i] * vec4(q.xyz, 1.0); anew = uCarNew[i]; break; } }
   vec3 dev = sqrt(max(m2 - m1 * m1, 0.0));
 #ifdef LDR
   outMean = vec4(rgb(m1), sqrt(max(dev.x, max(dev.y, dev.z)))); // the spread rides along: one look-up less for every finished pixel
@@ -69,7 +70,13 @@ void main(){
   if (was.w > 0.0 && near < 1.0 && all(greaterThanEqual(at, vec2(0.0))) && all(lessThan(at, uLow.xy))) {
     float then = texelFetch(tBefore, ivec2(at), 0).a, want = 0.5 - 0.5 * was.z / was.w;
     gone = step(want * 1.012 + slope * 1.5, then);
+    // From the driver's seat the road streams out from behind pillars and mirror arms, which
+    // are only a pixel or two wide here. Their outline has reached the memory as well, and
+    // dark on dark it is not noticed as wrong: it travelled down the road as a trail of copies.
+    if (uCabin > 0.0) { ivec2 p = ivec2(at); then = max(then, max(max(texelFetch(tBefore, clamp(p + ivec2(-1, -1), ivec2(0), top), 0).a, texelFetch(tBefore, clamp(p + ivec2(1, -1), ivec2(0), top), 0).a), max(texelFetch(tBefore, clamp(p + ivec2(-1, 1), ivec2(0), top), 0).a, texelFetch(tBefore, clamp(p + ivec2(1, 1), ivec2(0), top), 0).a)));
+      if (then > uCabin && want < then * 0.7) gone = 1.18; } // 1.18: nothing at all is kept
   } else if (near >= 1.0 && was.w > 0.0) gone = step(1e-5, texelFetch(tBefore, clamp(ivec2(at), ivec2(0), top), 0).a);
+  gone = max(gone, anew);
   outMove = vec4(was.w > 0.0 ? (ndc.xy - was.xy / was.w) * 0.5 : vec2(9.0), gone, 1.0 - here);
 }`;
 
@@ -103,7 +110,7 @@ void main(){
   // motion changes gradually along a surface and jumps at an outline
   vec4 mv = texelFetch(tMove, clamp(ivec2(near), ivec2(0), ivec2(uLow.xy) - 1), 0); vec2 move = mv.rg, slow = way.rg; vec2 gap = abs(slow - move) * uOut.xy; if (max(gap.x, gap.y) < 1.5) move = slow;
   vec2 uv = vUv - move; vec4 h = past(uv);
-  float mem = uReset > 0.5 || uv != clamp(uv, vec2(0.0), vec2(1.0)) ? 0.0 : h.a * ${KEEP.toFixed(1)} * (1.0 - 0.85 * mv.b), speed = length(move * uOut.xy);
+  float mem = uReset > 0.5 || uv != clamp(uv, vec2(0.0), vec2(1.0)) ? 0.0 : h.a * ${KEEP.toFixed(1)} * max(0.0, 1.0 - 0.85 * mv.b), speed = length(move * uOut.xy);
   // Pull the memory into the range of the colours around it. In motion that range is
   // narrow, so nothing leaves a trail. Where nothing moves, the small picture jumps by
   // parts of a pixel from frame to frame while the memory knows better: it may stray
@@ -128,7 +135,11 @@ void main(){
 export class Temporal {
   constructor() {
     this.jit = new THREE.Vector2(); this.jitBefore = new THREE.Vector2(); this.k = 0; this.reproj = new THREE.Matrix4(); this.inv = new THREE.Matrix4(); this.m = new THREE.Matrix4(); this.reset = true;
-    this.movers = []; // { root, mid, half } boxes in the space of root
+    // fresh(): 0..1, how much of what is shown there has just changed
+    // { root, mid, half } boxes in the space of root. on(): in use now; first: tested before
+    // the others (the inside of the car the camera sits in, see race.js)
+    this.movers = [];
+    this.fresh = new Float32Array(CARS); this.cabin = 0;
     this.pos = new THREE.Vector3(1e9, 0, 0); this.dir = new THREE.Vector3(); this.d = new THREE.Vector3();
     this.in = Array.from({ length: CARS }, () => new THREE.Matrix4()); this.out = Array.from({ length: CARS }, () => new THREE.Matrix4()); this.mid = Array.from({ length: CARS }, () => new THREE.Vector3()); this.half = Array.from({ length: CARS }, () => new THREE.Vector3());
   }
@@ -143,8 +154,8 @@ export class Temporal {
   motion(vp, prev, camera) {
     this.inv.copy(vp).invert(); this.reproj.multiplyMatrices(prev, this.inv); camera.getWorldDirection(this.d);
     const cut = this.reset || camera.position.distanceTo(this.pos) > 14 || this.d.dot(this.dir) < 0.6; this.reset = false; this.pos.copy(camera.position); this.dir.copy(this.d);
-    let n = 0; const near = this.movers.filter((c) => c.root.visible && (c.far = c.root.position.distanceToSquared(camera.position)) < 9000).sort((a, b) => a.far - b.far);
-    for (const c of near) { if (n === CARS) break; this.in[n].copy(c.root.matrixWorld).invert().multiply(this.inv); this.out[n].multiplyMatrices(prev, c.last ??= c.root.matrixWorld.clone()); this.mid[n].copy(c.mid); this.half[n].copy(c.half); n++; }
+    let n = 0; const near = this.movers.filter((c) => { const e = c.root.matrixWorld.elements, p = camera.position; return c.root.visible && (!c.on || c.on()) && (c.far = c.first ? -c.first : (e[12] - p.x) ** 2 + (e[13] - p.y) ** 2 + (e[14] - p.z) ** 2) < 9000; }).sort((a, b) => a.far - b.far);
+    for (const c of near) { if (n === CARS) break; this.in[n].copy(c.root.matrixWorld).invert().multiply(this.inv); this.out[n].multiplyMatrices(prev, c.last ??= c.root.matrixWorld.clone()); this.mid[n].copy(c.mid); this.half[n].copy(c.half); this.fresh[n] = c.fresh ? c.fresh() : 0; n++; }
     for (const c of this.movers) (c.last ??= new THREE.Matrix4()).copy(c.root.matrixWorld); this.cars = n; return cut;
   }
 }

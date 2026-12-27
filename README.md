@@ -59,6 +59,7 @@ picture on screen always has the screen's full resolution.
 | Asphalt, turf, stone, paint; lamp light at night | `surface/` |
 | Sea, ponds, streams, puddles and the ripple simulation | `water/` |
 | Car reflections and door mirrors | `reflections.js` |
+| Interior for the cockpit camera: arms, wheel, live display; its leather, suede and carbon | `cockpit.js`, `cockpitSkins.js` |
 | Steam, dust, heat haze | `atmosphere.js` |
 | Smoke, sparks, spray, drops, debris: pooled particles | `pool.js` |
 | Motion vectors of cars and wheels | `motion.js` |
@@ -79,6 +80,18 @@ What is drawn each frame is narrowed down in steps: region, then 96 m tile, then
 against the view, the tunnel portals and a skyline of what nearer buildings and hills hide. What is
 left is drawn at one of several levels of detail that dissolve into each other, down to pictures.
 Press `I` in a race for the numbers, `F3` for the cost of a frame (CPU, GPU, draw calls, programs).
+
+### Cars and cockpits
+
+`tools/cars/build_cars.py` makes the simpler cars and, with `cockpit.py`, one interior per car
+(`assets/cars/<id>_cockpit.glb`). The interior is fitted to the finished body, so build it again
+after changing a body. It is loaded for the player's car only.
+
+```
+node tools/cars/export_specs.mjs                                      # after changing car sizes in data.js
+blender -b --factory-startup -P tools/cars/build_cars.py -- --only apex
+blender -b --factory-startup -P tools/cars/build_cars.py -- --cockpits-only
+```
 
 ### World assets
 

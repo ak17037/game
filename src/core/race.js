@@ -116,7 +116,10 @@ export class Race {
     // keep the previous pose so the renderer can interpolate between steps
     for (const e of this.entries) {
       const v = e.vehicle, p = e.prev || (e.prev = {});
-      p.x = v.x; p.y = v.y; p.z = v.z; p.yaw = v.yaw;
+      p.x = v.x; p.y = v.y; p.z = v.z; p.yaw = v.yaw; p.s = v.q.s;
+      const su = v.susp, w = v.wheels, k = p.wheels || (p.wheels = new Float64Array(12));
+      p.pitch = su.pitch; p.roll = su.roll; p.heave = su.heave;
+      for (let i = 0; i < 4; i++) { k[i * 3] = w[i].steer; k[i * 3 + 1] = w[i].zRel; k[i * 3 + 2] = w[i].rot; }
     }
     this.wallTime += dt;
     this.phaseTime += dt;

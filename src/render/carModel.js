@@ -379,11 +379,12 @@ function buildProcedural(car, colors, number, opts = {}) {
     flame: 0, wingAngle, mirrorSpots,
     update(v, state = {}) {
       // body motion
-      body.rotation.x = v.susp.pitch;
-      body.rotation.z = -v.susp.roll;
-      body.position.y = cgH + v.susp.heave;
+      const P = state.view || v; // between two physics steps
+      body.rotation.x = P.susp.pitch;
+      body.rotation.z = -P.susp.roll;
+      body.position.y = cgH + P.susp.heave;
       for (let i = 0; i < 4; i++) {
-        const w = v.wheels[i], wl = wheels[i];
+        const w = P.wheels[i], wl = wheels[i];
         wl.pivot.rotation.y = w.steer;
         wl.pivot.position.y = R + (w.zRel || 0); // each wheel follows its own suspension travel
         wl.spin.rotation.x = wl.angle = w.rot; wl.omega = w.omega || 0;
@@ -461,13 +462,15 @@ export function buildCar(car, colors, number, opts = {}) {
 
 // Door mirrors with live pictures: a dark frame and an oval glass at the back of the
 // mirror housing. at: [x, y, z of the rear face, half width, half height] of the left one.
+// Without live pictures (Low, or switched off) the glass only reflects the sky.
+let PLAIN_MIRROR = null;
 function liveMirrors(shell, mirrors, [x, y, z, rx, ry], frame) {
   const spots = [];
   [1, -1].forEach((side, k) => {
     const rim = new THREE.Mesh(new THREE.CylinderGeometry(1, 0.96, 0.05, 28).rotateX(-Math.PI / 2), frame); rim.scale.set(rx, ry, 1); rim.position.set(side * x, y, z + 0.024); shell.add(rim);
-    const geo = new THREE.CircleGeometry(1, 28).rotateY(Math.PI), P = geo.attributes.position, U = geo.attributes.uv, t = mirrors.targets[k], tall = ry / rx * t.width / t.height;
+    const geo = new THREE.CircleGeometry(1, 28).rotateY(Math.PI), P = geo.attributes.position, U = geo.attributes.uv, t = mirrors ? mirrors.targets[k] : { width: 16, height: 7 }, tall = ry / rx * t.width / t.height;
     for (let i = 0; i < P.count; i++) U.setXY(i, 0.5 + P.getX(i) * 0.5, 0.5 + P.getY(i) * 0.5 * tall); // +x of the car is on the left seen from behind
-    const glass = new THREE.Mesh(geo, mirrors.materials[k]); glass.scale.set(rx * 0.88, ry * 0.86, 1); glass.position.set(side * x, y, z - 0.004); glass.name = 'mirror-view'; shell.add(glass);
+    const glass = new THREE.Mesh(geo, mirrors ? mirrors.materials[k] : (PLAIN_MIRROR ??= new THREE.MeshStandardMaterial({ name: 'plain-mirror', color: 0x9aa4ad, metalness: 1, roughness: 0.12 }))); glass.scale.set(rx * 0.88, ry * 0.86, 1); glass.position.set(side * x, y, z - 0.004); glass.name = 'mirror-view'; shell.add(glass);
     spots.push(new THREE.Vector3(side * x, y, z - 0.03));
   });
   return spots;
@@ -583,7 +586,7 @@ function buildFromModel(car, parts, colors, number, opts) {
   let eye = null;
   if (formula) { const b = new THREE.Box3(); parts.body.updateWorldMatrix(true, true); for (const m of meshesOf(parts.body)) if (/^helmet/.test(m.material.name || '')) b.expandByObject(m); if (!b.isEmpty()) eye = b.getCenter(new THREE.Vector3()).add(new THREE.Vector3(0, 0.06, (b.max.z - b.min.z) / 2 + 0.10)); }
   let mirrorSpots = null;
-  if (opts.mirrors) {
+  if (opts.live) {
     // the mirror housings are the only thing standing out beyond the body's width
     let at = formula ? [0.46, 0.67, car.wheelbase * (1 - car.frontWeight) - 1.15, 0.08, 0.035, 0.05] : null;
     if (!at) {
@@ -662,11 +665,12 @@ function buildFromModel(car, parts, colors, number, opts) {
     root, body, wheels, mats, lights, exhaust, wing: flap, flap, headlight, bounds: { zF, zR },
     flame: 0, wingAngle, steerNode, detailed: true, mirrorSpots, eye,
     update(v, state = {}) {
-      body.rotation.x = v.susp.pitch;
-      body.rotation.z = -v.susp.roll;
-      body.position.y = cgH + v.susp.heave;
+      const P = state.view || v; // between two physics steps
+      body.rotation.x = P.susp.pitch;
+      body.rotation.z = -P.susp.roll;
+      body.position.y = cgH + P.susp.heave;
       for (let i = 0; i < 4; i++) {
-        const w = v.wheels[i], wl = wheels[i];
+        const w = P.wheels[i], wl = wheels[i];
         wl.pivot.rotation.y = w.steer;
         wl.pivot.position.y = R + (w.zRel || 0);
         wl.spin.rotation.x = wl.angle = w.rot; wl.omega = w.omega || 0;
@@ -677,7 +681,7 @@ function buildFromModel(car, parts, colors, number, opts) {
         wl.discMat.emissiveIntensity = Math.max(0, (t - 420) / 320) * 2.5;
       }
       if (steerNode) {
-        const st = (v.wheels[0].steer + v.wheels[1].steer) / 2;
+        const st = (P.wheels[0].steer + P.wheels[1].steer) / 2;
         steerNode.rotation.z = -st * steerRatio;
       }
       const braking = v.controls.brake > 0.05;

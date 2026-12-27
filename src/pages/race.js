@@ -13,6 +13,7 @@ import { SkidMarks, Rain } from '../render/effects.js';
 import { CarPictures } from '../render/carPictures.js';
 import { CarFleet } from '../render/fleet.js';
 import { ParticlePool, pools } from '../render/pool.js';
+import { Cockpit, loadCockpit } from '../render/cockpit.js';
 import { Reflections, mirrorMaterial } from '../render/reflections.js';
 import { Steam, Motes, HeatHaze, softUniforms } from '../render/atmosphere.js';
 import { CarMotion } from '../render/motion.js';
@@ -122,10 +123,11 @@ async function init() {
   env.pipeline.late.push(world.water.scene, fxScene);
   await step('Preparing cars…', 0.7);
   const carMats = new Map(); // material -> the cars that wear it
-  await loadCarModels(race.entries.map((e) => e.car.id));
+  const [cabin] = await Promise.all([loadCockpit(car.id), loadCarModels(race.entries.map((e) => e.car.id))]);
   for (const e of race.entries) {
     const m = buildCar(e.car, { ...(e.isPlayer ? colors : null), body: e.color, accent: e.accent }, e.number, { rearWing: e.setup.rearWing, headlight: e.isPlayer && (night || wet), live: e.isPlayer, mirrors: e.isPlayer && R?.mirrors ? { targets: R.mirrors.map((k) => k.rt), materials: R.mirrors.map((k) => mirrorMaterial(k.rt)) } : null });
     m.root.rotation.order = 'YXZ';
+    if (e.isPlayer && cabin) m.cockpit = new Cockpit(cabin, m, e.car, { suit: new THREE.Color(e.color).multiplyScalar(0.8), accent: e.accent, night, units: settings.units, track, mirror: R?.mirrors ? R.mirrors[0].rt : null, fill: night ? new THREE.Color(0.10, 0.11, 0.145) : env.fogColor.clone().multiplyScalar(0.62) });
     models.set(e, m);
   }
   { // the hypercars of the field are drawn together; one with a finish of its own stays apart
@@ -149,7 +151,12 @@ async function init() {
   }
   { // cars move on their own: the temporal pass follows each inside its box
     const b = new THREE.Box3(), s = new THREE.Vector3(), I = new THREE.Matrix4(), M4 = new THREE.Matrix4();
-    for (const m of models.values()) { m.root.updateMatrixWorld(true); I.copy(m.root.matrixWorld).invert(); b.makeEmpty(); m.root.traverse((o) => { if (!o.isMesh || (o.material.transparent && !o.castShadow)) return; o.geometry.boundingBox || o.geometry.computeBoundingBox(); b.union(o.geometry.boundingBox.clone().applyMatrix4(M4.multiplyMatrices(I, o.matrixWorld))); }); b.getSize(s); const half = new THREE.Vector3(Math.min(s.x / 2, 1.25) + 0.05, Math.min(b.max.y, 1.6) / 2 + 0.02, Math.min(s.z / 2, 3) + 0.05); env.pipeline.temporal.movers.push({ root: m.root, half, mid: new THREE.Vector3(0, half.y + 0.03, (b.max.z + b.min.z) / 2) }); }
+    for (const m of models.values()) { m.root.updateMatrixWorld(true); I.copy(m.root.matrixWorld).invert(); b.makeEmpty(); m.root.traverse((o) => { if (!o.isMesh || (o.material.transparent && !o.castShadow)) return; o.geometry.boundingBox || o.geometry.computeBoundingBox(); b.union(o.geometry.boundingBox.clone().applyMatrix4(M4.multiplyMatrices(I, o.matrixWorld))); }); b.getSize(s); const half = new THREE.Vector3(Math.min(s.x / 2, 1.25) + 0.05, Math.min(b.max.y, 1.6) / 2 + 0.02, Math.min(s.z / 2, 3) + 0.05); env.pipeline.temporal.movers.push({ root: m.root, half, mid: new THREE.Vector3(0, half.y + 0.03, (b.max.z + b.min.z) / 2), on: m.cockpit ? () => !m.cockpit.on : null }); }
+    // From the driver's seat a millimetre of suspension travel is more than a pixel, so the
+    // cabin follows the sprung body and the steering wheel its own turn. The box starts well
+    // above the ground: road beside the car that counted as car left two smeared lines.
+    const mine = models.get(race.player), C = mine.cockpit, V3 = (x, y, z) => new THREE.Vector3(x, y, z);
+    if (C) env.pipeline.temporal.movers.push({ root: C.face.root, first: 3, on: () => C.on, mid: C.face.mid, half: C.face.half, fresh: () => C.display.fresh }, { root: C.wheel, first: 2, on: () => C.on, mid: V3(0, 0, -0.03), half: V3(0.225, 0.225, 0.095) }, { root: C.shell, first: 1, on: () => C.on, mid: V3(0, 0.86, (mine.bounds.zF + mine.bounds.zR) / 2), half: V3(1.22, 0.60, (mine.bounds.zF - mine.bounds.zR) / 2 + 0.1) });
   }
   { // what throws the cars' shadows, kept apart from the standing world
     const S = env.shadows, list = [];
@@ -261,7 +268,7 @@ function airEffects(dt, scale) {
   softUniforms.tDepth.value = P.scene.depthTexture; softUniforms.uCam.value.copy(P.cam); softUniforms.uRes.value.set(P.pw, P.ph);
   if (steam) steam.update(dt, cam.position);
   if (motes) motes.update(dt, cam, scale * env.pipeline.pr);
-  if (motion && P.on.velocity) motion.update(dt || 1 / 60, cam, shutterFor(dt));
+  if (motion && P.on.velocity && !inCabin()) motion.update(dt || 1 / 60, cam, shutterFor(dt));
   if (haze && P.on.haze) {
     haze.begin();
     for (const e of race.entries) {
@@ -346,11 +353,25 @@ function resize() {
   env.resize(w, h, rig.camera);
 }
 
+// The car as it stands between the last two physics steps: place, body, suspension,
+// steering and wheel angle. One object per car, filled anew on every call.
 function pose(e) {
-  const v = e.vehicle, p = e.prev || v, a = race.alpha;
-  let dy = v.yaw - p.yaw;
+  const v = e.vehicle, p = e.prev, o = e.view ||= { x: 0, y: 0, z: 0, yaw: 0, grade: 0, susp: { pitch: 0, roll: 0, heave: 0 }, wheels: [0, 1, 2, 3].map(() => ({ steer: 0, zRel: 0, rot: 0, omega: 0 })) };
+  // a car that was put somewhere else (recovery, pit box) must not be drawn half way there
+  const jump = !p || Math.abs(v.x - p.x) + Math.abs(v.z - p.z) > 3, a = jump ? 1 : race.alpha, q = jump ? v : p, mix = (from, to) => from + (to - from) * a;
+  let dy = v.yaw - q.yaw;
   if (dy > Math.PI) dy -= Math.PI * 2; else if (dy < -Math.PI) dy += Math.PI * 2;
-  return { x: p.x + (v.x - p.x) * a, y: p.y + (v.y - p.y) * a, z: p.z + (v.z - p.z) * a, yaw: p.yaw + dy * a };
+  o.x = mix(q.x, v.x); o.y = mix(q.y, v.y); o.z = mix(q.z, v.z); o.yaw = q.yaw + dy * a;
+  const S = v.susp, W = v.wheels, k = jump ? null : p.wheels;
+  o.susp.pitch = k ? mix(p.pitch, S.pitch) : S.pitch; o.susp.roll = k ? mix(p.roll, S.roll) : S.roll; o.susp.heave = k ? mix(p.heave, S.heave) : S.heave;
+  for (let i = 0; i < 4; i++) {
+    const w = W[i], to = o.wheels[i], j = i * 3;
+    to.steer = k ? mix(k[j], w.steer) : w.steer; to.zRel = k ? mix(k[j + 1], w.zRel) : w.zRel; to.rot = k ? mix(k[j + 2], w.rot) : w.rot; to.omega = w.omega || 0;
+  }
+  // slope of the road between two of its sections: taken from the nearest one it would jump
+  let s = v.q.s || 0; if (k && Math.abs(s - p.s) < 5) s = mix(p.s, s);
+  const at = track.wrapS(s) / track.ds, i = Math.floor(at), f = at - i, g = track.grade; o.grade = g[track.wrap(i)] * (1 - f) + g[track.wrap(i + 1)] * f;
+  return o;
 }
 
 function buildRacingLine() {
@@ -538,6 +559,9 @@ function carDetail(m, mine, dist) {
   const steps = m.supercar ? [full, q === 'low' ? 30 : q === 'medium' ? 45 : 80, far] : mine ? [Infinity, Infinity, far] : [35, 140, far], was = m.step ?? 0;
   let l = 0; while (l < PICTURE && dist >= steps[l] * (l < was ? 0.9 : 1)) l++; return m.step = l;
 }
+const inCabin = () => rig.mode === 'cockpit' && !photo.on;
+const dash = { lap: 0, pos: 0, time: 0 };
+function dashInfo(e) { dash.lap = Math.min(race.laps || 99, Math.max(1, e.lap + 1)); dash.pos = e.position; dash.time = race.phase === 'grid' || race.phase === 'lights' ? 0 : race.time - e.lapStart; return dash; }
 function syncModels(dt) {
   const night = env.night, wet = WEATHER[weatherId].wet > 0;
   const zoom = Math.tan(rig.camera.fov * Math.PI / 360) / 0.6; carPics?.begin(); let at = -1;
@@ -548,7 +572,7 @@ function syncModels(dt) {
     m.root.rotation.y = ps.yaw;
     // pitch the chassis with the road gradient along the car's heading
     const along = Math.cos(ps.yaw - track.heading[v.q.i >= 0 ? v.q.i : 0]);
-    m.root.rotation.x = -Math.atan(v.q.grade * along);
+    m.root.rotation.x = -Math.atan(ps.grade * along);
     m.root.visible = true;
     let flame = 0;
     for (const ev of v.events) {
@@ -565,10 +589,13 @@ function syncModels(dt) {
     v.events.length = 0;
     if (!v.p.ev && v.limiter > 0.05) flame = Math.max(flame, 0.6);
     if (!v.p.ev && v.controls.throttle < 0.05 && v.rpm > v.p.engine.redline * 0.7 && Math.random() < 0.08) { flame = Math.max(flame, 0.7); if (e.isPlayer) audio.oneShot('pop', 0.35); }
-    const detail = carDetail(m, e.isPlayer, camDist(ps.x, ps.z) * zoom);
+    const inside = e.isPlayer && !!m.cockpit && inCabin();
+    const detail = inside ? (m.step = 0) : carDetail(m, e.isPlayer, camDist(ps.x, ps.z) * zoom);
     const f = fleetAt[at] ?? -1, shared = f >= 0 && detail > 0 && detail < PICTURE && !v.ghost;
     if (f >= 0) fleet.set(f, shared ? detail : -1);
-    if (detail === PICTURE) { m.root.visible = false; carPics.add(at, ps.x, ps.y, ps.z, ps.yaw); } else { m.setDetail(shared ? -1 : detail); m.update(v, { night, wet, flame }); }
+    if (detail === PICTURE) { m.root.visible = false; carPics.add(at, ps.x, ps.y, ps.z, ps.yaw); } else { m.setDetail(shared ? -1 : detail); m.update(v, { night, wet, flame, view: ps, close: !inside && camDist(ps.x, ps.z) * zoom < 4 }); }
+    if (e.isPlayer) env.pipeline.temporal && (env.pipeline.temporal.cabin = inside ? 0.05 / 2.4 : 0); // nearer than 2.4 m, see temporal.js
+    if (e.isPlayer && m.cockpit) { m.cockpit.show(inside, input.lookBack); m.cockpit.update(ps, v, dashInfo(e)); }
     // ghosting cars (recovered / pit lane) fade slightly
     if (e.vehicle.ghost !== m._ghost) {
       m._ghost = e.vehicle.ghost;
@@ -857,10 +884,11 @@ function tick(dt, now = performance.now()) {
     P.dof.focus = Math.max(3, d); P.dof.near = tv ? 1 : 0.3; P.dof.radius = tv ? 9 : 5; P.dof.aperture = tv ? clamp(12 / cam.fov, 0.3, 1.1) : 0.22;
   }
   env.render(rig.camera, {
-    dt: paused ? 0 : dt, car: models.get(playerE), inside: rig.mode === 'cockpit' && !photo.on, flash,
+    dt: paused ? 0 : dt, car: models.get(playerE), inside: inCabin(), flash,
     speedBlur: settings.motionBlur && chase && !still ? clamp((pv.speed - 45) / 45, 0, 1) : 0,
     // a short shutter, the same at any frame rate: a hint of speed, never a smeared street
-    shutter: still ? 0 : shutterFor(dt),
+    // (none in the cockpit: the cabin moves with the eye and has to stay sharp)
+    shutter: still || inCabin() ? 0 : shutterFor(dt),
     hotRoad: env.look.haze,
   });
 }

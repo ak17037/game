@@ -5,7 +5,10 @@
 # car to assets/cars/<id>.glb for the game, and optionally renders previews.
 #
 #   blender -b --factory-startup --python tools/cars/build_cars.py -- \
-#       [--only formula,apex] [--preview <dir>] [--no-export]
+#       [--only formula,apex] [--preview <dir>] [--no-export] [--cockpits-only]
+#
+# The interior seen by the cockpit camera is a model of its own, <id>_cockpit.glb,
+# built by cockpit.py around the finished body.
 #
 # Coordinates are written in game space (x left, y up, z forward, metres,
 # ground at y = 0, z = 0 at the centre of gravity) and converted to Blender
@@ -15,7 +18,7 @@
 #   body            sprung bodywork, driver and everything fixed to the chassis
 #   glass           transparent canopy / windows (closed cars)
 #   flap            DRS / spoiler flap, origin on its hinge line
-#   steer           steering wheel with gloves and forearms, under steer_pivot
+#   steer           steering wheel with gloves, origin at its hub
 #   lights_head / lights_tail   emissive lamps
 #   number          racing-number decals (UV 0..1 per decal)
 #   wheel_F / wheel_R           one wheel at the origin, axle along x
@@ -25,6 +28,8 @@ import bpy, bmesh, json, math, os, sys
 from mathutils import Vector, Matrix
 
 HERE = os.path.dirname(os.path.abspath(__file__))
+sys.path.insert(0, HERE)
+from cockpit import Cockpit, shell_of
 ROOT = os.path.abspath(os.path.join(HERE, '..', '..'))
 
 argv = sys.argv[sys.argv.index('--') + 1:] if '--' in sys.argv else []
@@ -33,6 +38,7 @@ def arg(name, default=None):
 ONLY = set(arg('--only').split(',')) if arg('--only') else None
 PREVIEW = arg('--preview')
 EXPORT = '--no-export' not in argv
+COCKPITS_ONLY = '--cockpits-only' in argv
 OUT = os.path.join(ROOT, 'assets', 'cars')
 
 SPECS = json.load(open(os.path.join(HERE, 'specs.json')))
@@ -242,7 +248,7 @@ def tube(name, pts, r, mat_name, sides=10):
     smooth(obj, 0.8)
     return obj
 
-def smooth_tube(name, ctrl, r, mat_name, samples=24):
+def smooth_tube(name, ctrl, r, mat_name, samples=24, sides=10):
     """Catmull-Rom through control points, then a tube."""
     pts = []
     n = len(ctrl)
@@ -253,7 +259,7 @@ def smooth_tube(name, ctrl, r, mat_name, samples=24):
             t2, t3 = t * t, t * t * t
             pts.append(tuple(0.5 * ((2 * p1[k]) + (-p0[k] + p2[k]) * t + (2 * p0[k] - 5 * p1[k] + 4 * p2[k] - p3[k]) * t2 + (-p0[k] + 3 * p1[k] - 3 * p2[k] + p3[k]) * t3) for k in range(3)))
     pts.append(ctrl[-1])
-    return tube(name, pts, r, mat_name)
+    return tube(name, pts, r, mat_name, sides)
 
 def lathe(name, prof, segs, mat_ids, mats_list, center=(0, 0, 0)):
     """prof: list of (radius, x) around the x axis; mat_ids per profile segment."""
@@ -498,11 +504,12 @@ def build_driver(head, shoulder_w, wheel_c, wheel_r, column_tilt, parts, steer_p
     if suit_visible:
         parts.append(ellipsoid('torso', (hx, hy - 0.3, hz - 0.08), (shoulder_w, 0.16, 0.13), 'suit', 24, 12))
         for s in (1, -1):
-            sh = (s * shoulder_w * 0.82, hy - 0.24, hz - 0.04)
-            el = (s * shoulder_w * 0.95, hy - 0.33, hz + 0.22)
+            sh = (hx + s * shoulder_w * 0.82, hy - 0.24, hz - 0.04)
+            el = (hx + s * shoulder_w * 0.95, hy - 0.33, hz + 0.22)
             parts.append(smooth_tube('upperarm', [sh, el], 0.05, 'suit'))
-            hand = (s * wheel_r * 0.82, wheel_c[1], wheel_c[2] - 0.02)
-            steer_parts.append(smooth_tube('forearm', [el, hand], 0.042, 'suit'))
+            hand = (wheel_c[0] + s * wheel_r * 0.82, wheel_c[1], wheel_c[2] - 0.02)
+            # the forearm stays with the body: turning with the wheel it would swing through the cabin
+            parts.append(smooth_tube('forearm', [el, hand], 0.042, 'suit'))
             steer_parts.append(ellipsoid('glove', hand, (0.045, 0.05, 0.06), 'glove', 12, 8))
 
 def build_steering(wheel_c, wheel_r, style, steer_parts):
@@ -660,7 +667,7 @@ def build_formula(spec, R):
     body = loft('mono', rings, ['paint'], levels=2)
     # cockpit opening
     zc0, zc1 = a - 1.12, a - 2.12
-    cut = box('cockpitcut', (0.5, 0.5, zc0 - zc1), (0, 0.84, (zc0 + zc1) / 2), 'dark', bevel=0.12)
+    cut = box('cockpitcut', (0.5, 0.78, zc0 - zc1), (0, 0.70, (zc0 + zc1) / 2), 'dark', bevel=0.12)
     boolean(body, cut)
     parts.append(body)
     tub = box('tub', (0.46, 0.1, zc0 - zc1 - 0.05), (0, 0.5, (zc0 + zc1) / 2), 'interior')
@@ -847,7 +854,7 @@ def build_closed(spec, R):
     elif st == 'rally':
         for s in (1, -1):
             head.append(lamp((s * W * 0.3, 0.72, zF + 1), (0, -0.1, -1), 0.34, 0.12, 'head'))
-            tail.append(lamp((s * W * 0.38, 0.98, zR - 1), (0, 0, 1), 0.22, 0.14, 'tail'))
+            tail.append(lamp((s * W * 0.33, 0.76, zR - 1), (0, 0, 1), 0.22, 0.12, 'tail'))
     else:
         head.append(lamp((0, 0.56, zF + 1), (0, -0.08, -1), W * 0.7, 0.03, 'head'))
         tail.append(lamp((0, 0.76, zR - 1), (0, 0, 1), W * 0.86, 0.04, 'tail'))
@@ -861,10 +868,12 @@ def build_closed(spec, R):
     head = [h for h in head if h]
     tail = [t for t in tail if t]
     # mirrors
-    zm = secs[[s[6] for s in secs].index('w')][0] - 0.05 if 'w' in [s[6] for s in secs] else 0.5
+    zm = secs[[s[6] for s in secs].index('w')][0] + 0.08 if 'w' in [s[6] for s in secs] else 0.5
+    stalks = []
     for s in (1, -1):
         parts.append(ellipsoid('mirror', (s * (W / 2 + 0.06), 0.88 * ys, zm), (0.1, 0.05, 0.07), 'paint', 16, 8))
-        parts.append(tube('mstalk', [(s * (W / 2 - 0.08), 0.8 * ys, zm + 0.04), (s * (W / 2 + 0.02), 0.88 * ys, zm)], 0.015, 'black'))
+        stalks.append(((s * (W / 2 - 0.08), 0.8 * ys, zm + 0.04), (s * (W / 2 + 0.02), 0.88 * ys, zm)))
+        parts.append(tube('mstalk', stalks[-1], 0.015, 'black'))
     # rear aero per style
     wing_hinge = None
     if st in ('gt', 'proto'):
@@ -880,7 +889,7 @@ def build_closed(spec, R):
             tz = zw + 0.12
             parts.append(plate('neck', [(tz, hw + 0.03), (tz - 0.12, hw + 0.03), (tz - 0.05, 0.78 * ys), (tz + 0.14, 0.78 * ys)], 0.018, 'carbon', x=s * span * 0.24))
         if st == 'proto':
-            parts.append(plate('fin', [(0.0, 1.0 * ys), (zw + 0.1, hw + 0.05), (zw + 0.1, 0.7 * ys), (0.0, 0.85 * ys)], 0.008, 'paint', x=0))
+            parts.append(plate('fin', [(-0.62, 1.0 * ys), (zw + 0.1, hw + 0.05), (zw + 0.1, 0.7 * ys), (-0.62, 0.85 * ys)], 0.008, 'paint', x=0))
     elif st == 'super':
         zw = zR + 0.18
         flap_parts.append(wing('flap', [(x, 0.86 * ys, zw, 0.26, 0.05, 0.2) for x in (-W * 0.4, 0, W * 0.4)], 'carbon'))
@@ -906,9 +915,10 @@ def build_closed(spec, R):
         ('doorR', (-2.0, 0.55 * ys, zcab + 0.1), (1, 0, 0), 0.42, 0.34, (0, 1, 0)),
         ('hood', (0, 2.0, a - 0.1), (0, -1, 0), 0.34, 0.3, (0, 0, 1)),
     ]
-    return dict(parts=parts, steer=steer_parts, flap=flap_parts, head=head, tail=tail, numbers=nums, body_name='shell', glass=glass, wheel_c=wheel_c, wing_hinge=wing_hinge)
+    return dict(parts=parts, steer=steer_parts, flap=flap_parts, head=head, tail=tail, numbers=nums, body_name='shell', glass=glass, wheel_c=wheel_c, wing_hinge=wing_hinge, stalks=stalks)
 
 # ----------------------------------------------------------------- assembly
+SHELL = {}  # car id -> (body panels, mirror arms), what the cockpit is fitted to
 def build_car(spec):
     clear_scene()
     setup_materials(spec)
@@ -918,6 +928,7 @@ def build_car(spec):
     else:
         res = build_closed(spec, R)
     body_src = [p for p in res['parts'] if p.name.startswith(res['body_name'])][0]
+    SHELL[spec['id']] = (shell_of(globals(), [body_src] + ([res['glass']] if res.get('glass') else [])), res.get('stalks', []))
     numbers = []
     for (_, o, d, w, h, up) in res['numbers']:
         if abs(d[0]) > 0.5:  # side: sweep along z
@@ -966,17 +977,18 @@ def tri_count(objs):
             n += len(o.data.loop_triangles)
     return n
 
-def export(spec, objs):
+def export(spec, objs, suffix=''):
     os.makedirs(OUT, exist_ok=True)
     bpy.ops.object.select_all(action='DESELECT')
     for o in objs.values():
         o.select_set(True)
-    path = os.path.join(OUT, spec['id'] + '.glb')
+    path = os.path.join(OUT, spec['id'] + suffix + '.glb')
     bpy.ops.export_scene.gltf(
         filepath=path, export_format='GLB', use_selection=True, export_apply=True,
         export_yup=True, export_texcoords=True, export_normals=True, export_materials='EXPORT',
         export_draco_mesh_compression_enable=True, export_draco_mesh_compression_level=6,
         export_draco_position_quantization=14, export_draco_normal_quantization=10,
+        export_vertex_color='ACTIVE' if suffix else 'NONE',
         export_cameras=False, export_lights=False, export_animations=False,
     )
     return path
@@ -1053,15 +1065,40 @@ def preview(spec, objs):
     for t in temps:
         bpy.data.objects.remove(t, do_unlink=True)
 
+def build_cockpit(spec):
+    body, stalks = SHELL[spec['id']]
+    clear_scene()
+    setup_materials(spec)
+    if spec['id'] == 'nightfall':
+        # this car's body comes from tools/supercar: fit the cabin to that one
+        bpy.ops.import_scene.gltf(filepath=os.path.join(ROOT, 'assets', 'vehicles', 'horizon_supercar_lod1.glb'))
+        def outside(o):
+            while o:
+                if 'Wheel' in o.name or 'Mirror' in o.name or o.name.startswith(('Driver', 'Spoiler', 'Interior', 'InstrumentCluster', 'CentreScreen', 'Passenger')):
+                    return False
+                o = o.parent
+            return True
+        body = shell_of(globals(), [o for o in bpy.context.scene.objects if o.type == 'MESH' and outside(o)], ('M_CarPaint', 'M_Glass', 'M_GlossBlack', 'M_CarbonFiber'))
+        clear_scene()
+        setup_materials(spec)
+        stalks = [((s * 0.80, 0.735, 0.76), (s * 0.96, 0.805, 0.69)) for s in (1, -1)]
+    c = Cockpit(globals(), spec, body)
+    c.stalks = stalks
+    return c.build()
+
 def main():
     for spec in SPECS:
         if ONLY and spec['id'] not in ONLY:
             continue
         objs = build_car(spec)
         print('CAR', spec['id'], 'tris', tri_count(objs.values()), {k: tri_count([v]) for k, v in objs.items()})
-        if EXPORT:
+        if EXPORT and not COCKPITS_ONLY:
             print('EXPORTED', export(spec, objs))
         if PREVIEW:
             preview(spec, objs)
+        objs = build_cockpit(spec)
+        print('COCKPIT', spec['id'], 'tris', tri_count(objs.values()))
+        if EXPORT:
+            print('EXPORTED', export(spec, objs, '_cockpit'))
 
 main()

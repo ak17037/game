@@ -148,7 +148,10 @@ export class CarFleet {
 
   // ---- shadows: one closed shape per car, the finer one for the sharp map
   cast(lods) {
-    const shape = (T) => { const list = [], bare = (geo, m) => { const g = new THREE.BufferGeometry(); g.setAttribute('position', geo.attributes.position.clone()); g.setIndex(geo.index.clone()); if (m) g.applyMatrix4(m); if (m && m.determinant() < 0) { const i = g.index; for (let k = 0; k < i.count; k += 3) { const a = i.getX(k); i.setX(k, i.getX(k + 2)); i.setX(k + 2, a); } } list.push(g); };
+    // The simplified shape lies a little above the detailed car in places and speckled it
+    // with its own shadow: it is drawn 14 mm thinner.
+    const slim = (geo) => { const P = geo.attributes.position, N = geo.attributes.normal, a = new Float32Array(P.count * 3); for (let i = 0; i < P.count; i++) { a[i * 3] = P.getX(i) - N.getX(i) * 0.014; a[i * 3 + 1] = P.getY(i) - N.getY(i) * 0.014; a[i * 3 + 2] = P.getZ(i) - N.getZ(i) * 0.014; } return new THREE.BufferAttribute(a, 3); };
+    const shape = (T) => { const list = [], bare = (geo, m) => { const g = new THREE.BufferGeometry(); g.setAttribute('position', slim(geo)); g.setIndex(geo.index.clone()); if (m) g.applyMatrix4(m); if (m && m.determinant() < 0) { const i = g.index; for (let k = 0; k < i.count; k += 3) { const a = i.getX(k); i.setX(k, i.getX(k + 2)); i.setX(k + 2, a); } } list.push(g); };
       for (const p of T.body) if (['M_CarPaint', 'M_CarbonFiber', 'M_GlossBlack'].includes(p.name)) bare(p.geo);
       for (const p of T.parts.spoiler?.items || []) if (p.name === 'M_CarbonFiber') bare(p.geo, T.parts.spoiler.matrix);
       const c = this.cars[0]; c.wheels.forEach((w, k) => { for (const p of T.wheels[k >> 1].spin) if (p.name === 'M_TyreRubber') bare(p.geo, M.compose(w.pivot.position, w.pivot.quaternion, w.pivot.scale)); });

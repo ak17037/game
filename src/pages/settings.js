@@ -47,7 +47,7 @@ gfx.append(toggle('Steady frame pacing', 'On screens faster than 75 Hz: an even 
 gfx.append(slider({ label: 'Resolution scale', min: 0.5, max: 1, step: 0.05, value: S.resolution, format: (v) => `${Math.round(v * 100)}%`, onInput: set('resolution') }).el);
 gfx.append(toggle('Shadows', 'Sun shadows from cars, barriers, buildings, trees and street furniture.', S.shadows, set('shadows')));
 gfx.append(toggle('Car reflections', 'Paint, glass and carbon mirror the scenery around the car. Off: a fixed sky.', S.reflections !== false, set('reflections')));
-gfx.append(toggle('Working mirrors', 'The door mirrors show the road and rivals behind you.', S.mirrors !== false, set('mirrors')));
+gfx.append(toggle('Working mirrors', 'The door mirrors show the road and rivals behind you. Off on the Low preset.', S.mirrors !== false, set('mirrors')));
 gfx.append(toggle('Ambient occlusion', 'High and Ultra: darkens creases, wheel arches and where objects meet the ground.', S.ao !== false, set('ao')));
 gfx.append(toggle('Bloom', 'Glow on lights, brake discs and the sun.', S.bloom, set('bloom')));
 gfx.append(toggle('Sun rays', 'Shafts of light through trees and between buildings when the sun is low.', S.rays !== false, set('rays')));
@@ -73,6 +73,7 @@ as.append(field('Racing line', segmented([{ value: 'off', label: 'Off' }, { valu
 const vw = $('#view');
 vw.append(field('Default camera', segmented([{ value: 'chase', label: 'Chase' }, { value: 'far', label: 'Far' }, { value: 'bonnet', label: 'Bonnet' }, { value: 'cockpit', label: 'Cockpit' }, { value: 'tv', label: 'TV' }], S.camera, set('camera'))));
 vw.append(slider({ label: 'Field of view', min: 50, max: 85, value: S.fov, format: (v) => `${v}°`, onInput: set('fov') }).el);
+vw.append(slider({ label: 'Cockpit field of view', min: 55, max: 95, value: S.cockpitFov ?? 75, format: (v) => `${v}°`, onInput: set('cockpitFov') }).el);
 vw.append(slider({ label: 'Camera shake', min: 0, max: 1, step: 0.05, value: S.shake, format: (v) => `${Math.round(v * 100)}%`, onInput: set('shake') }).el);
 vw.append(field('Units', segmented([{ value: 'kmh', label: 'km/h' }, { value: 'mph', label: 'mph' }], S.units, set('units'))));
 vw.append(toggle('Show FPS', 'Frame-rate counter at the bottom of the screen.', S.showFps, set('showFps')));

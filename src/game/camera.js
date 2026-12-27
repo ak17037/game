@@ -4,6 +4,10 @@ import * as THREE from 'three';
 export const CAMERA_MODES = ['chase', 'far', 'bonnet', 'cockpit', 'tv'];
 const NAMES = { chase: 'Chase', far: 'Far chase', bonnet: 'Bonnet', cockpit: 'Cockpit', tv: 'TV' };
 const damp = (a, b, k, dt) => a + (b - a) * (1 - Math.exp(-k * dt));
+// Follows a target that moves from `from` to `to` during the frame. Damping towards the
+// end point only would let the distance kept to a fast car depend on the length of each
+// frame: at 300 km/h it jumped by 30 cm whenever a frame took twice as long.
+const chase = (x, from, to, k, dt) => { if (!(dt > 0)) return x; const lag = (to - from) / (k * dt); return to - lag + (x - from + lag) * Math.exp(-k * dt); };
 function dampAngle(a, b, k, dt) { let d = b - a; while (d > Math.PI) d -= 2 * Math.PI; while (d < -Math.PI) d += 2 * Math.PI; return a + d * (1 - Math.exp(-k * dt)); }
 
 export class CameraRig {
@@ -17,6 +21,10 @@ export class CameraRig {
     this.yaw = 0;
     this.init = false;
     this.shakeT = 0;
+    this.want = new THREE.Vector3(); this.was = new THREE.Vector3();
+    // the driver's head: offset from the eye point and its speed (x left, y up, z ahead, roll)
+    this.head = new Float64Array(4); this.headV = new Float64Array(4);
+    this.qa = new THREE.Quaternion(); this.qb = new THREE.Quaternion(); this.euler = new THREE.Euler(0, 0, 0, 'YXZ');
     // trackside camera positions
     this.tv = [];
     for (let s = 0; s < track.length; s += 170) {
@@ -32,8 +40,19 @@ export class CameraRig {
   get name() { return NAMES[this.mode]; }
   next() { this.mode = CAMERA_MODES[(CAMERA_MODES.indexOf(this.mode) + 1) % CAMERA_MODES.length]; this.init = false; return this.mode; }
 
+  // Sprung and damped like a neck, moved by what the driver feels, never more than a few
+  // centimetres. Small fixed steps keep it the same at every frame rate.
+  sway(dt, v) {
+    const { head: h, headV: u } = this, lim = (x, m) => Math.max(-m, Math.min(m, x));
+    const to = [lim(-v.gLat * 0.016, 0.035), lim(-Math.abs(v.gLong) * 0.004 + v.susp.bump * 0.004, 0.012), lim(-v.gLong * 0.018, 0.035), lim(v.gLat * 0.007, 0.016)];
+    const n = Math.min(12, Math.ceil(dt / 0.005)), t = dt / Math.max(1, n), w = 11;
+    for (let k = 0; k < n; k++) for (let i = 0; i < 4; i++) { u[i] += ((to[i] - h[i]) * w * w - 2 * 0.85 * w * u[i]) * t; h[i] += u[i] * t; }
+    for (let i = 0; i < 4; i++) { const m = i === 3 ? 0.02 : 0.04; if (Math.abs(h[i]) > m) { h[i] = Math.sign(h[i]) * m; u[i] = 0; } }
+  }
+
   update(dt, v, pose, model, opts = {}) {
-    const cam = this.camera;
+    const cam = this.camera, cabin = this.mode === 'cockpit' && model.cockpit;
+    cam.near = this.mode === 'cockpit' ? 0.05 : 0.08;
     const fwdX = Math.sin(pose.yaw), fwdZ = Math.cos(pose.yaw);
     const speed = v.speed;
     const back = opts.lookBack ? Math.PI : 0;
@@ -47,11 +66,13 @@ export class CameraRig {
       // camera swings with the car's travel direction, lagging the yaw
       const travel = speed > 3 ? Math.atan2(v.vx, v.vz) : pose.yaw;
       const target = dampAngle(pose.yaw, travel, 1, 1) * 0.35 + pose.yaw * 0.65;
-      if (!this.init) { this.yaw = pose.yaw; this.init = true; this.pos.set(pose.x - fwdX * dist, pose.y + h, pose.z - fwdZ * dist); }
+      const fresh = !this.init; if (fresh) { this.yaw = pose.yaw; this.init = true; }
       this.yaw = dampAngle(this.yaw, target + back, 7.5, dt);
       const d = dist + Math.min(1.2, speed * 0.012);
-      const want = new THREE.Vector3(pose.x - Math.sin(this.yaw) * d, pose.y + h + v.susp.heave, pose.z - Math.cos(this.yaw) * d);
-      this.pos.x = damp(this.pos.x, want.x, 18, dt); this.pos.z = damp(this.pos.z, want.z, 18, dt); this.pos.y = damp(this.pos.y, want.y, 6, dt);
+      const want = this.want.set(pose.x - Math.sin(this.yaw) * d, pose.y + h + pose.susp.heave, pose.z - Math.cos(this.yaw) * d), was = this.was;
+      if (fresh || was.distanceToSquared(want) > 400) { was.copy(want); this.pos.copy(want); }
+      this.pos.x = chase(this.pos.x, was.x, want.x, 18, dt); this.pos.z = chase(this.pos.z, was.z, want.z, 18, dt); this.pos.y = chase(this.pos.y, was.y, want.y, 6, dt);
+      was.copy(want);
       const ground = (opts.groundAt ? opts.groundAt(this.pos.x, this.pos.z, this.pos.y) : pose.y) + 0.6;
       if (this.pos.y < ground) this.pos.y = ground;
       // a car stuck against a barrier: stay on the circuit's side of it, looking down,
@@ -65,6 +86,14 @@ export class CameraRig {
       cam.position.y += shake(1); cam.position.x += shake(2) * 0.5;
       cam.lookAt(this.look);
       cam.fov = damp(cam.fov, baseFov + Math.min(14, speed * 0.11), 3, dt);
+    } else if (cabin) {
+      this.sway(dt, v);
+      const h = this.head, E = cabin.eye, k = this.settings.shake ?? 0.6; model.body.updateWorldMatrix(true, true);
+      cam.position.set(E.x + h[0], E.y + h[1] + shake(3) * 0.1 * k, E.z + h[2]).applyMatrix4(cabin.shell.matrixWorld);
+      // the eyes hold the horizon better than the car does: they take half of its lean
+      this.qa.setFromEuler(this.euler.set(-pose.susp.pitch * 0.5, 0, pose.susp.roll * 0.5)).premultiply(this.qb.setFromRotationMatrix(cabin.shell.matrixWorld));
+      cam.quaternion.setFromEuler(this.euler.set(back ? -0.03 : -0.085, back ? 0 : Math.PI, h[3])).premultiply(this.qa);
+      cam.fov = Math.max(55, Math.min(95, this.settings.cockpitFov || 75));
     } else if (this.mode === 'bonnet' || this.mode === 'cockpit') {
       const ck = this.mode === 'cockpit';
       const local = ck && model.eye ? model.eye.clone() : ck ? new THREE.Vector3(0.36, 1.02 * (v.car.dims.height / 1.2), -0.25) : new THREE.Vector3(0, v.car.dims.height * 0.82, model.bounds.zF - 1.2);

@@ -324,17 +324,18 @@ export function buildSupercar(car, colors, number, opts = {}) {
 
     // follows the physics vehicle; called once per rendered frame
     update(v, state = {}) {
-      body.rotation.x = v.susp.pitch;
-      body.rotation.z = -v.susp.roll;
-      body.position.y = cgH + v.susp.heave;
+      const P = state.view || v; // between two physics steps
+      body.rotation.x = P.susp.pitch;
+      body.rotation.z = -P.susp.roll;
+      body.position.y = cgH + P.susp.heave;
       for (let i = 0; i < 4; i++) {
-        const w = v.wheels[i], wl = wheels[i];
+        const w = P.wheels[i], wl = wheels[i];
         wl.pivot.rotation.y = w.steer;
         wl.pivot.position.y = R + (w.zRel || 0);
         wl.spin.rotation.x = w.rot; wl.angle = w.rot; wl.omega = w.omega || 0;
       }
       for (let k = 0; k < 2; k++) discs[k].emissiveIntensity = Math.max(0, (v.brakeTemp[k] - 420) / 320) * 2.5;
-      const st = (v.wheels[0].steer + v.wheels[1].steer) / 2;
+      const st = (P.wheels[0].steer + P.wheels[1].steer) / 2;
       for (const n of steerNodes) n.rotation.z = -st * 6;
       const braking = v.controls.brake > 0.05;
       // (much brighter than this and tone mapping turns the red lamps orange)
@@ -352,7 +353,8 @@ export function buildSupercar(car, colors, number, opts = {}) {
         f.material.opacity = Math.min(1, this.flame);
         const s = 0.22 + this.flame * 0.42 + Math.random() * 0.08; f.scale.set(s, s, 1);
       }
-      if (screen && this.lod === 0) screen.draw(v);
+      // every redraw is sent to the graphics card, which is slow: only where it can be read
+      if (screen && this.lod === 0 && state.close) screen.draw(v);
     },
 
     // 0 full model, 1 simplified, 2 silhouette, -1 nothing (fleet.js draws the car)

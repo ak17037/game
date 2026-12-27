@@ -82,7 +82,7 @@ export class Pipeline {
     this.shader('resolve', S.RESOLVE, { ...cam(), tColor: U(null), tAO: U(null), uAOPx: U(v2()), uAOAmount: U(0.85), uMist: U(new THREE.Vector4(0, 0.35, 0, 0)), uMistColor: U(new THREE.Color()), uSunColor: U(new THREE.Color()), uSunDir: U(this.sunDir), uCamPos: U(new THREE.Vector3()) }, rd);
     if (this.temporal) {
       const T = this.temporal, both = { tColor: U(null), uLow: U(new THREE.Vector4()), uJit: U(T.jit) };
-      this.shader('gather', GATHER, { ...both, tDepth: { value: this.scene.depthTexture }, uReproj: U(T.reproj), tBefore: U(null), uJitBefore: U(T.jitBefore), uCars: U(0), uCarIn: U(T.in), uCarOut: U(T.out), uCarMid: U(T.mid), uCarHalf: U(T.half) });
+      this.shader('gather', GATHER, { ...both, tDepth: { value: this.scene.depthTexture }, uReproj: U(T.reproj), tBefore: U(null), uJitBefore: U(T.jitBefore), uCars: U(0), uCarIn: U(T.in), uCarOut: U(T.out), uCarMid: U(T.mid), uCarHalf: U(T.half), uCarNew: U(T.fresh), uCabin: U(0) });
       this.shader('temporal', TEMPORAL, { ...both, tHist: U(null), tMean: U(null), tSpread: U(null), tMove: U(null), uOut: U(new THREE.Vector4()), uReset: U(1), uTight: U(1.7), uTick: tick });
       if (this.f.slim) { this.shader('gatherL', GATHER, this.mat.gather.uniforms, { LDR: 1 }); this.shader('temporalL', TEMPORAL, this.mat.temporal.uniforms, { LDR: 1 }); }
     }
@@ -193,7 +193,7 @@ export class Pipeline {
     const M = this.mat, TA = this.temporal, T = M.temporal.uniforms, N = this.ranges(slim), kind = slim ? LDR : HDRA, A = slim ? 'histC' : 'histA', B = slim ? 'histD' : 'histB', a = this.need(A, 1, kind, true), b = this.need(B, 1, kind, true);
     if (this.slimNow !== slim) { this.slimNow = slim; TA.reset = true; for (const k of slim ? ['histA', 'histB'] : ['histC', 'histD', 'dev']) this.drop(k); }
     const to = this.flip ? a : b, from = this.flip ? b : a; this.flip = !this.flip; if (this.histW !== a.width || this.histH !== a.height) { TA.reset = true; this.histW = a.width; this.histH = a.height; }
-    T.uReset.value = TA.motion(this.vp, this.prevVP, camera) ? 1 : 0; M.gather.uniforms.uCars.value = TA.cars; T.tMean.value = N.textures[0]; T.tMove.value = N.textures[1]; T.tSpread.value = N.textures[2] || null; T.tColor.value = src.texture; T.tHist.value = from.texture; T.uLow.value.set(this.pw, this.ph, 1 / this.pw, 1 / this.ph); T.uOut.value.set(this.ow, this.oh, 1 / this.ow, 1 / this.oh);
+    T.uReset.value = TA.motion(this.vp, this.prevVP, camera) ? 1 : 0; M.gather.uniforms.uCars.value = TA.cars; M.gather.uniforms.uCabin.value = TA.cabin; T.tMean.value = N.textures[0]; T.tMove.value = N.textures[1]; T.tSpread.value = N.textures[2] || null; T.tColor.value = src.texture; T.tHist.value = from.texture; T.uLow.value.set(this.pw, this.ph, 1 / this.pw, 1 / this.ph); T.uOut.value.set(this.ow, this.oh, 1 / this.ow, 1 / this.oh);
     const before = this.rt[N === this.rt.rangesA ? 'rangesB' : 'rangesA']; M.gather.uniforms.tBefore.value = before?.textures.length === N.textures.length ? before.textures[1] : src.texture; // (the very first frame has none and is reset anyway)
     this.pass(slim ? 'gatherL' : 'gather', N); this.pass(slim ? 'temporalL' : 'temporal', to); return to;
   }

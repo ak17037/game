@@ -24,16 +24,23 @@ import { setSharp } from './sharp.js';
 //   ao       occlusion samples; rays: buffer divisor of the sun shafts
 //   velocity per-object motion blur; haze: heat shimmer; dof: gameplay depth of field
 //   probe    live reflections on the cars: [cube size, frames per face]
-//   mirror   side mirrors: [width, height, frames between updates]
+//   mirror   side mirrors: frames between two pictures (a quarter of the screen's width),
+//            left and right in turn: 1 makes each new every second frame. Medium takes 4,
+//            integrated graphics have no time for a picture every frame. null = plain glass
 //   road     parallax steps on asphalt; relief: parallax on building walls
 //   water    0 plain, 1 refraction, 2 + screen-space reflections and ripple waves
 //   steam    puffs per source; lights: real lamp lights at night
 export const QUALITY = {
-  low:    { pr: 1.25, scale: [0.75, 0.38], draw: 420e3, bias: -0.7, aniso: 2, samples: 0, shadow: null, bloomDiv: 0, bloomLevels: 4, ao: 0, mist: false, rays: 0, velocity: false, haze: false, dof: false, dofTaps: 16, probe: null, mirror: [192, 84, 6], road: 0, relief: 0, water: 0, steam: 0, lights: 2 },
-  medium: { pr: 1.5, scale: [0.80, 0.38], draw: 430e3, bias: -0.8, aniso: 4, samples: 0, shadow: 'medium', bloomDiv: 6, bloomLevels: 3, ao: 0, mist: true, rays: 8, velocity: false, haze: false, dof: false, dofTaps: 20, probe: [64, 6], mirror: [256, 112, 4], road: 5, relief: 1, water: 1, steam: 10, lights: 4 },
-  high:   { pr: 1.5, scale: [1, 0.55], draw: 0, bias: -0.5, aniso: 8, samples: 0, shadow: 'high', bloomDiv: 2, bloomLevels: 5, ao: 8, mist: true, rays: 4, velocity: true, haze: true, dof: true, dofTaps: 24, probe: [128, 1], mirror: [384, 168, 2], road: 12, relief: 4, water: 2, steam: 18, lights: 6 },
-  ultra:  { pr: 2, scale: [1, 0.55], draw: 0, bias: -0.5, aniso: 16, samples: 4, shadow: 'ultra', bloomDiv: 2, bloomLevels: 6, ao: 14, mist: true, rays: 3, velocity: true, haze: true, dof: true, dofTaps: 36, probe: [256, 1], mirror: [512, 224, 1], road: 22, relief: 7, water: 2, steam: 28, lights: 8 },
+  low:    { pr: 1.25, scale: [0.75, 0.38], draw: 420e3, bias: -0.7, aniso: 2, samples: 0, shadow: null, bloomDiv: 0, bloomLevels: 4, ao: 0, mist: false, rays: 0, velocity: false, haze: false, dof: false, dofTaps: 16, probe: null, mirror: null, road: 0, relief: 0, water: 0, steam: 0, lights: 2 },
+  medium: { pr: 1.5, scale: [0.80, 0.38], draw: 430e3, bias: -0.8, aniso: 4, samples: 0, shadow: 'medium', bloomDiv: 6, bloomLevels: 3, ao: 0, mist: true, rays: 8, velocity: false, haze: false, dof: false, dofTaps: 20, probe: [64, 6], mirror: 4, road: 5, relief: 1, water: 1, steam: 10, lights: 4 },
+  high:   { pr: 1.5, scale: [1, 0.55], draw: 0, bias: -0.5, aniso: 8, samples: 0, shadow: 'high', bloomDiv: 2, bloomLevels: 5, ao: 8, mist: true, rays: 4, velocity: true, haze: true, dof: true, dofTaps: 24, probe: [128, 1], mirror: 1, road: 12, relief: 4, water: 2, steam: 18, lights: 6 },
+  ultra:  { pr: 2, scale: [1, 0.55], draw: 0, bias: -0.5, aniso: 16, samples: 4, shadow: 'ultra', bloomDiv: 2, bloomLevels: 6, ao: 14, mist: true, rays: 3, velocity: true, haze: true, dof: true, dofTaps: 36, probe: [256, 1], mirror: 1, road: 22, relief: 7, water: 2, steam: 28, lights: 8 },
 };
+
+// A surface seen edge-on far away now and then works out as "not a number". The wet road
+// takes such a pixel from the reflection picture and hands it back, and it grows into black
+// blocks. Every material therefore ends in a valid colour (max() drops the invalid one).
+THREE.ShaderChunk.opaque_fragment += '\ngl_FragColor.rgb = min( max( gl_FragColor.rgb, vec3( 0.0 ) ), vec3( 6.0e4 ) );\n';
 
 export class Environment {
   constructor(canvas, cfg) {
