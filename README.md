@@ -49,7 +49,7 @@ picture on screen always has the screen's full resolution.
 | Part | Where |
 | --- | --- |
 | Sharpness: temporal anti-aliasing and upscaling; texture detail | `post/temporal.js`, `sharp.js` |
-| Frame: resolve, mist, bloom, sun rays, depth of field, motion blur, haze, grading | `post/` |
+| Frame: resolve, mist, bloom, sun rays, depth of field, motion blur, haze, grading; a lighter order of the same steps for Low and Medium | `post/` |
 | Colour profile for each time of day and weather | `looks.js` |
 | Cascaded sun shadows: the world's maps are kept, the cars' maps drawn every frame | `shadows.js` |
 | All cars of the field in one set of draw calls | `fleet.js` |

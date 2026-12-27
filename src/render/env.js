@@ -16,8 +16,7 @@ import { setSharp } from './sharp.js';
 //   pr       maximum pixel ratio of the finished picture
 //   scale    share of it that is drawn each frame, [first try, lowest]; temporal
 //            upscaling (post/temporal.js) fills in the rest and smooths edges
-//   keep     on integrated chips: size at which frames are put together, as a share of
-//            the screen's
+//   draw     on integrated chips: pixels drawn each frame, whatever the size of the screen
 //   samples  extra MSAA; bias: how much finer than usual textures are read;
 //            aniso: texture samples along flat views
 //   shadow   cascade set in shadows.js, null = no sun shadows
@@ -29,8 +28,8 @@ import { setSharp } from './sharp.js';
 //   water    0 plain, 1 refraction, 2 + screen-space reflections and ripple waves
 //   steam    puffs per source; lights: real lamp lights at night
 export const QUALITY = {
-  low:    { pr: 1.25, scale: [0.56, 0.45], keep: 0.75, bias: -0.7, aniso: 2, samples: 0, shadow: null, bloomDiv: 0, bloomLevels: 4, ao: 0, mist: false, rays: 0, velocity: false, haze: false, dof: false, dofTaps: 16, probe: null, mirror: [192, 84, 6], road: 0, relief: 0, water: 0, steam: 0, lights: 2 },
-  medium: { pr: 1.5, scale: [0.67, 0.46], keep: 0.8, bias: -0.8, aniso: 4, samples: 0, shadow: 'medium', bloomDiv: 4, bloomLevels: 4, ao: 0, mist: true, rays: 8, velocity: false, haze: false, dof: false, dofTaps: 20, probe: [64, 6], mirror: [256, 112, 4], road: 5, relief: 1, water: 1, steam: 10, lights: 4 },
+  low:    { pr: 1.25, scale: [0.67, 0.4], draw: 480e3, bias: -0.7, aniso: 2, samples: 0, shadow: null, bloomDiv: 0, bloomLevels: 4, ao: 0, mist: false, rays: 0, velocity: false, haze: false, dof: false, dofTaps: 16, probe: null, mirror: [192, 84, 6], road: 0, relief: 0, water: 0, steam: 0, lights: 2 },
+  medium: { pr: 1.5, scale: [0.75, 0.4], draw: 440e3, bias: -0.8, aniso: 4, samples: 0, shadow: 'medium', bloomDiv: 4, bloomLevels: 4, ao: 0, mist: true, rays: 8, velocity: false, haze: false, dof: false, dofTaps: 20, probe: [64, 6], mirror: [256, 112, 4], road: 0, relief: 1, water: 1, steam: 10, lights: 4 },
   high:   { pr: 1.5, scale: [1, 0.55], keep: 1, bias: -0.5, aniso: 8, samples: 0, shadow: 'high', bloomDiv: 2, bloomLevels: 5, ao: 8, mist: true, rays: 4, velocity: true, haze: true, dof: true, dofTaps: 24, probe: [128, 1], mirror: [384, 168, 2], road: 12, relief: 4, water: 2, steam: 18, lights: 6 },
   ultra:  { pr: 2, scale: [1, 0.55], keep: 1, bias: -0.5, aniso: 16, samples: 4, shadow: 'ultra', bloomDiv: 2, bloomLevels: 6, ao: 14, mist: true, rays: 3, velocity: true, haze: true, dof: true, dofTaps: 36, probe: [256, 1], mirror: [512, 224, 1], road: 22, relief: 7, water: 2, steam: 28, lights: 8 },
 };
@@ -44,23 +43,22 @@ export class Environment {
     const renderer = this.renderer = new THREE.WebGLRenderer({ canvas, antialias: false, powerPreference: 'high-performance', stencil: false });
     this.basePR = Math.min(window.devicePixelRatio || 1, q.pr) * (cfg.resolution || 1);
     // the best share of the picture this card may draw, and what adapt() has it at now
-    this.top = q.scale[0]; this.scale = this.top;
+    this.top = q.scale[0]; this.scale = this.top; // (integrated: see fit())
     // Frame-rate guard (see adapt()). The floor is the lowest render scale it may use.
     this.integrated = slowCard(cfg.gpu);
-    this.keep = this.integrated ? q.keep : 1; // see Pipeline.setSize
+    this.keep = 1; // see Pipeline.setSize and fit()
     this.dyn = { ema: 16.7, gpu: 0, slow: 0, fast: 0, cool: 1.5, floor: this.integrated ? q.scale[1] : 0.6, before: 0, check: 0, shed: [] };
     this.frameNo = 0;
     // what the frame-rate guard settled on last time with this preset and card:
     // starting there avoids a second of slow frames and resolution changes each race
-    this.guardKey = `${this.qualityName}|${detectGPU().name}|${cfg.resolution || 1}|t2`;
+    this.guardKey = `${this.qualityName}|${detectGPU().name}|${cfg.resolution || 1}|${Math.round(window.innerWidth * window.innerHeight * this.basePR ** 2 / 4e5)}|t3`;
     const memo = Environment.guardMemo()[this.guardKey];
     if (memo) {
-      this.scale = Math.min(this.top, Math.max(this.dyn.floor, memo.scale || 1));
+      this.scale = Math.min(this.top, Math.max(this.dyn.floor, memo.scale || 1)); this.memoScale = memo.scale || undefined;
       this.dyn.shed = (memo.shed || []).slice();
       this.dyn.cool = 2;
     }
     const was = (name) => this.dyn.shed.includes(name);
-    if (was('fine detail')) this.keep = 0.7;
     renderer.setPixelRatio(this.basePR);
     renderer.outputColorSpace = THREE.SRGBColorSpace;
     renderer.info.autoReset = false; // totals cover every pass of a frame, see render()
@@ -197,7 +195,7 @@ export class Environment {
     }
 
     // ---------------------------------------------------------------- picture
-    const P = this.pipeline = new Pipeline(renderer, { samples: was('MSAA') ? 0 : q.samples, ao: cfg.ao === false ? 0 : q.ao, mist: q.mist, bloomDiv: cfg.bloom === false ? 0 : q.bloomDiv, bloomLevels: q.bloomLevels, rays: cfg.rays === false ? 0 : q.rays, velocity: q.velocity && cfg.objectBlur !== false, haze: q.haze && cfg.haze !== false, dofTaps: q.dofTaps, temporal: true });
+    const P = this.pipeline = new Pipeline(renderer, { samples: was('MSAA') ? 0 : q.samples, ao: cfg.ao === false ? 0 : q.ao, mist: q.mist, bloomDiv: cfg.bloom === false ? 0 : q.bloomDiv, bloomLevels: q.bloomLevels, rays: cfg.rays === false ? 0 : q.rays, velocity: q.velocity && cfg.objectBlur !== false, haze: q.haze && cfg.haze !== false, dofTaps: q.dofTaps, temporal: true, slim: !q.velocity && !q.haze });
     P.setLook(this.look); P.sunDir.copy(lightDir); P.sunColor.set(sunColor);
     if (q.mist) {
       const M = P.mat.resolve.uniforms, wet = weather.wet > 0;
@@ -262,6 +260,14 @@ export class Environment {
     // spare lowers its clock until the work just fits, and then reads as busy.
     const late = d.ema > budget + 0.8, load = late ? Math.max(d.ema, (d.gpu || 0) * 1.15) : d.ema;
     if (load > budget + 1.5) d.slow += frameMs / 1000; else d.slow = 0;
+    // Late frames hide in an average but not from the eye. If more than one in fifty is
+    // late for two stretches in a row and the card is nearly full, the next effect goes too.
+    d.seen = (d.seen || 0) + 1; if (frameMs > budget * 1.25) d.lateN = (d.lateN || 0) + 1;
+    if (d.seen >= 240) {
+      const share = (d.lateN || 0) / d.seen; d.seen = d.lateN = 0;
+      d.rough = share > 0.02 && (d.gpu || 0) > budget * 0.76 ? (d.rough || 0) + 1 : 0;
+      if (d.rough >= 2) { d.rough = 0; const step = this.nextShed(); if (step) { step(); d.cool = 1.2; d.gpu = 0; d.check = 0; return; } }
+    }
     // spare time: the GPU timer if there is one, else frames well inside the budget
     const spare = this.timer && d.gpu ? d.gpu < budget * 0.62 && d.ema < budget + 1 : d.ema < budget * 0.85;
     if (spare) d.fast += frameMs / 1000; else d.fast = 0;
@@ -291,7 +297,7 @@ export class Environment {
   restore() {
     const d = this.dyn, P = this.pipeline, back = {
       bloom: () => { P.on.bloom = !!P.f.bloomDiv; }, 'scenery detail': () => this.scenery?.reduce(1), reflections: () => { if (this.reflections) this.reflections.level = 1; },
-      'fine detail': () => { this.keep = this.q.keep; this.setScale(this.scale); }, 'sun shafts': () => { P.on.rays = !!P.f.rays; }, 'lens effects': () => { P.on.velocity = !!P.f.velocity; P.on.haze = !!P.f.haze; }, 'ambient occlusion': () => { P.on.ao = !!P.f.ao; },
+      'sun shafts': () => { P.on.rays = !!P.f.rays; }, 'lens effects': () => { P.on.velocity = !!P.f.velocity; P.on.haze = !!P.f.haze; }, 'ambient occlusion': () => { P.on.ao = !!P.f.ao; },
     };
     d.tried ??= new Set();
     for (let k = d.shed.length - 1; k >= 0; k--) { const n = d.shed[k]; if (!back[n] || d.tried.has(n)) continue; d.tried.add(n); d.shed.splice(k, 1); back[n](); return n; }
@@ -329,7 +335,8 @@ export class Environment {
     if (P.scene.samples > 0) return shed('MSAA', () => P.setSamples(0));
     // temporal upscaling hides a somewhat lower scale well; below that, sharpness is
     // worth more than any effect and goes last
-    const mid = Math.max(d.floor, 0.58);
+    // (an integrated chip starts with few pixels as it is: it gives up effects first)
+    const mid = this.integrated ? this.top : Math.max(d.floor, 0.58);
     if (this.scale > mid + 0.01) return scaleTo(mid);
     if (on.rays) return shed('sun shafts', () => { on.rays = false; P.drop('raysA'); P.drop('raysB'); });
     if (this.reflections && this.reflections.level > 0.5 && !d.shed.includes('reflections')) return shed('reflections', () => this.reflections.reduce());
@@ -337,7 +344,6 @@ export class Environment {
     if (this.scenery && !d.shed.includes('scenery detail')) return shed('scenery detail', () => this.scenery.reduce(0.62));
     if (on.bloom) return shed('bloom', () => { on.bloom = false; });
     if (this.scale > d.floor + 0.01) return scaleTo(d.floor);
-    if (this.integrated && this.keep > 0.7) return shed('fine detail', () => { this.keep = 0.7; this.setScale(this.scale); });
     return null;
   }
 
@@ -347,8 +353,16 @@ export class Environment {
     if (scenery && this.dyn.shed.includes('scenery detail')) scenery.reduce(0.62);
   }
 
+  // An integrated chip has a fixed number of pixels to spend, not a share of the screen:
+  // drawing few and putting them together at the screen's full size looks far sharper
+  // than the other way round. On large screens the finished picture is a little smaller too.
+  fit(w, h) {
+    const all = w * h * this.basePR ** 2; this.keep = this.integrated ? Math.min(1, Math.sqrt(1.5e6 / all)) : 1; if (!this.integrated || !this.q.draw) return;
+    const was = this.top; this.top = Math.min(this.q.scale[0], Math.sqrt(this.q.draw / all)); this.dyn.floor = Math.min(this.top, Math.max(0.3, this.top * 0.92)); this.scale = Math.max(this.dyn.floor, Math.min(this.top, this.fitted ? this.scale * this.top / was : this.memoScale ?? this.top)); this.fitted = true;
+  }
+
   resize(w, h, camera) {
-    this.w = w; this.h = h;
+    this.w = w; this.h = h; this.fit(w, h);
     this.renderer.setSize(w, h, false);
     this.pipeline.setSize(w, h, this.basePR, this.scale, this.keep);
     camera.aspect = w / h;

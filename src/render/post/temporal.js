@@ -12,16 +12,27 @@ export const CARS = 4, KEEP = 14; // cars with their own motion; most samples re
 
 const halton = (i, b) => { let f = 1, r = 0; while (i > 0) { f /= b; r += f * (i % b); i = Math.floor(i / b); } return r; };
 
+// With LDR defined the pictures are graded already (see `slim` in pipeline.js): plain
+// screen colours need no taming.
 const HEAD = `precision highp float; precision highp int; in vec2 vUv;
+#ifdef LDR
+vec3 enc(vec3 c){ return vec3(dot(c, vec3(0.25, 0.5, 0.25)), 0.5 * (c.r - c.b), dot(c, vec3(-0.25, 0.5, -0.25))); }
+vec3 rgb(vec3 y){ float t = y.x - y.z; return clamp(vec3(t + y.y, y.x + y.z, t - y.y), 0.0, 1.0); }
+vec3 dec(vec3 y){ return rgb(y); }
+#else
 // bright pixels are tamed and colour is split from brightness while comparing
 vec3 enc(vec3 c){ c = clamp(c, 0.0, 6.0e4); c /= 1.0 + max(c.r, max(c.g, c.b)); return vec3(dot(c, vec3(0.25, 0.5, 0.25)), 0.5 * (c.r - c.b), dot(c, vec3(-0.25, 0.5, -0.25))); }
 vec3 rgb(vec3 y){ float t = y.x - y.z; return clamp(vec3(t + y.y, y.x + y.z, t - y.y), 0.0, 0.9999); }
 vec3 dec(vec3 y){ vec3 c = rgb(y); return c / (1.0 - max(c.r, max(c.g, c.b))); }
+#endif
 `;
 
 // Once per pixel of the small picture: where was this spot a frame ago, and which
 // colours are found around it (their mean and spread).
-export const GATHER = `${HEAD}layout(location = 0) out highp vec4 outMean; layout(location = 1) out highp vec4 outSpread; layout(location = 2) out highp vec4 outMove;
+export const GATHER = `${HEAD}layout(location = 0) out highp vec4 outMean; layout(location = 1) out highp vec4 outMove;
+#ifndef LDR
+layout(location = 2) out highp vec4 outSpread;
+#endif
 uniform sampler2D tColor; uniform highp sampler2D tDepth; uniform vec4 uLow; uniform vec2 uJit; uniform mat4 uReproj;
 uniform int uCars; uniform mat4 uCarIn[${CARS}], uCarOut[${CARS}]; uniform vec3 uCarMid[${CARS}], uCarHalf[${CARS}];
 #define C(X, Y) enc(texelFetch(tColor, clamp(b + ivec2(X, Y), ivec2(0), top), 0).rgb)
@@ -36,13 +47,19 @@ void main(){
   if (z.x < near) { near = z.x; from = vec2(-1.0); } if (z.y < near) { near = z.y; from = vec2(1.0, -1.0); } if (z.z < near) { near = z.z; from = vec2(-1.0, 1.0); } if (z.w < near) { near = z.w; from = vec2(1.0); }
   vec4 ndc = vec4((gl_FragCoord.xy - uJit + from) * uLow.zw * 2.0 - 1.0, near * 2.0 - 1.0, 1.0), was = uReproj * ndc;
   if (near < 1.0) for (int i = 0; i < uCars; i++) { vec4 q = uCarIn[i] * ndc; q.xyz /= q.w; if (all(lessThan(abs(q.xyz - uCarMid[i]), uCarHalf[i]))) { was = uCarOut[i] * vec4(q.xyz, 1.0); break; } }
-  outMean = vec4(rgb(m1), 1.0); outSpread = vec4(sqrt(max(m2 - m1 * m1, 0.0)), 1.0);
+  vec3 dev = sqrt(max(m2 - m1 * m1, 0.0)); outMean = vec4(rgb(m1), 1.0);
+#ifdef LDR
+  outMean.a = sqrt(max(dev.x, max(dev.y, dev.z))); // the spread rides along: one look-up less for every finished pixel
+#endif
   outMove = vec4(was.w > 0.0 ? (ndc.xy - was.xy / was.w) * 0.5 : vec2(9.0), 0.0, 1.0);
+#ifndef LDR
+  outSpread = vec4(dev, 1.0);
+#endif
 }`;
 
 // Once per pixel of the finished picture.
 export const TEMPORAL = `${HEAD}layout(location = 0) out highp vec4 outColor;
-uniform sampler2D tColor, tHist, tMean, tSpread, tMove; uniform vec4 uLow, uOut; uniform vec2 uJit; uniform float uReset;
+uniform sampler2D tColor, tHist, tMean, tSpread, tMove; uniform vec4 uLow, uOut; uniform vec2 uJit; uniform float uReset, uTick;
 // history with a bicubic filter: repeated looks must not blur it
 vec4 past(vec2 uv){
   vec2 p = uv * uOut.xy, m = floor(p - 0.5) + 0.5, f = p - m;
@@ -56,14 +73,26 @@ void main(){
   vec2 at = vUv * uLow.xy + uJit, near = floor(at) + 0.5, d = (near - at) * uOut.xy * uLow.zw, luv = at * uLow.zw;
   // the one sample of this frame that fell closest, and how close it is to the centre
   vec3 now = enc(texelFetch(tColor, clamp(ivec2(near), ivec2(0), ivec2(uLow.xy) - 1), 0).rgb); float sure = max(exp(-1.7 * dot(d, d)), 0.03);
-  vec3 mt = textureLod(tMean, luv, 0.0).rgb, m = vec3(dot(mt, vec3(0.25, 0.5, 0.25)), 0.5 * (mt.r - mt.b), dot(mt, vec3(-0.25, 0.5, -0.25))), dev = textureLod(tSpread, luv, 0.0).rgb;
-  vec2 move = textureLod(tMove, near * uLow.zw, 0.0).rg, uv = vUv - move; vec4 h = past(uv);
+  vec4 mt = textureLod(tMean, luv, 0.0); vec3 m = vec3(dot(mt.rgb, vec3(0.25, 0.5, 0.25)), 0.5 * (mt.r - mt.b), dot(mt.rgb, vec3(-0.25, 0.5, -0.25)));
+  vec2 move = textureLod(tMove, near * uLow.zw, 0.0).rg;
+#ifdef LDR
+  vec3 dev = vec3(mt.a * mt.a);
+#else
+  vec3 dev = textureLod(tSpread, luv, 0.0).rgb;
+#endif
+  vec2 uv = vUv - move; vec4 h = past(uv);
   float mem = uReset > 0.5 || uv != clamp(uv, vec2(0.0), vec2(1.0)) ? 0.0 : h.a * ${KEEP.toFixed(1)}, speed = length(move * uOut.xy);
   // pull the memory into the range of the colours around it
   dev = dev * mix(1.7, 1.15, clamp(speed * 0.12, 0.0, 1.0)) + 5e-4; vec3 off = enc(h.rgb) - m, u = abs(off / dev); float far = max(u.x, max(u.y, u.z)); if (far > 1.0) { off /= far; mem *= mix(1.0, 0.6, clamp(far - 1.0, 0.0, 1.0)); }
   // with little to lean on, a soft look at this frame beats a blocky one
   float a = sure / (mem + sure); vec3 cur = mix(m, now, clamp(mem * 0.4, 0.0, 1.0));
   outColor = vec4(dec(mix(m + off, cur, a)), min(mem + sure, mix(${KEEP.toFixed(1)}, 7.0, clamp(speed * 0.04, 0.0, 1.0))) / ${KEEP.toFixed(1)});
+#ifdef LDR
+  // 10 bits per colour and 2 for the memory: noise decides which way to round, so the
+  // average over a few frames is right and small differences do not get stuck
+  float n = fract(52.9829189 * fract(dot(gl_FragCoord.xy + uTick * 5.588238, vec2(0.06711056, 0.00583715))));
+  outColor = vec4(outColor.rgb + (n - 0.5) / 1023.0, floor(outColor.a * 3.0 + n) / 3.0);
+#endif
 }`;
 
 export class Temporal {

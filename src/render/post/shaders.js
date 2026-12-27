@@ -236,7 +236,7 @@ vec3 soft(vec3 c){ return c / (1.0 + max(c.r, max(c.g, c.b))); }
 vec3 toSRGB(vec3 c){ return mix(c * 12.92, 1.055 * pow(c, vec3(1.0 / 2.4)) - 0.055, step(0.0031308, c)); }
 void main(){
   vec2 d = vUv - vec2(0.5, 0.52); float r = length(d);
-#ifdef UPSCALE
+#if defined(UPSCALE) && !defined(EARLY)
   // The picture is a little smaller than the screen: a crisp bicubic filter enlarges it
   // on the way. It compares colours squeezed the way the eye sees them and may not
   // overshoot its neighbours, so highlights get no dark rims.
@@ -272,8 +272,42 @@ void main(){
   float y = dot(rgb, vec3(0.299, 0.587, 0.114));
   rgb *= mix(mix(uShadowTint, vec3(1.0), smoothstep(0.0, 0.55, y)), uHighTint, smoothstep(0.5, 1.0, y));
   rgb = clamp((rgb - 0.5) * uContrast + 0.5, 0.0, 1.0);
+#ifdef EARLY
+  outColor = vec4(rgb + (hash(vUv * 1000.0 + uTime) - 0.5) / 1023.0, 1.0); return;
+#endif
   rgb *= 1.0 - uVignette * smoothstep(0.45, 1.0, r);
   rgb += (hash(vUv * 1000.0 + uTime) - 0.5) * (1.5 / 255.0);
   // studio pages: darkness lets the page behind show through
   outColor = vec4(rgb, uClear > 0.5 ? clamp(max(rgb.r, max(rgb.g, rgb.b)) * 7.0, 0.0, 1.0) : 1.0);
+}`;
+
+// ---------------------------------------------------------------- finish
+// The last step of the slim path: the picture is graded and at full size already, what
+// is left is sharpening, the darker corners and a grain that hides colour steps.
+export const FINISH = HEAD + HASH + `
+uniform sampler2D tColor; uniform vec4 uSize; uniform float uSpeed, uVignette, uTime, uSharpen;
+vec3 T(vec2 uv){ return textureLod(tColor, uv, 0.0).rgb; }
+#define F(X, Y) texelFetch(tColor, clamp(p + ivec2(X, Y), ivec2(0), top), 0).rgb
+void main(){
+  ivec2 p = ivec2(gl_FragCoord.xy), top = textureSize(tColor, 0) - 1; vec2 d = vUv - vec2(0.5, 0.52); float r = length(d);
+#ifdef UPSCALE
+  // a little smaller than the screen: a crisp bicubic filter that may not overshoot
+  vec2 g = vUv * uSize.xy, m = floor(g - 0.5) + 0.5, f = g - m; const float k = 0.85;
+  vec2 w0 = f * (-k + f * (2.0 * k - k * f)), w1 = 1.0 + f * f * ((k - 3.0) + (2.0 - k) * f), w2 = f * (k + f * ((3.0 - 2.0 * k) + (k - 2.0) * f)), w3 = f * f * (-k + k * f), w12 = w1 + w2;
+  vec2 a = (m - 1.0) * uSize.zw, b = (m + w2 / w12) * uSize.zw, q = (m + 2.0) * uSize.zw;
+  vec3 C = T(b), N = T(vec2(b.x, a.y)), W = T(vec2(a.x, b.y)), E = T(vec2(q.x, b.y)), S = T(vec2(b.x, q.y)); float kc = w12.x * w12.y; vec4 kn = vec4(w12.x * w0.y, w0.x * w12.y, w3.x * w12.y, w12.x * w3.y);
+  vec3 c = clamp((C * kc + N * kn.x + W * kn.y + E * kn.z + S * kn.w) / (kc + kn.x + kn.y + kn.z + kn.w), min(C, min(min(N, S), min(W, E))), max(C, max(max(N, S), max(W, E))));
+#else
+  vec3 c = F(0, 0);
+#endif
+  if (uSpeed > 0.0) { float amt = uSpeed * smoothstep(0.18, 0.75, r) * 0.035; vec3 acc = c; for (int i = 1; i < 6; i++) acc += T(vUv - d * amt * float(i)); c = acc / 6.0; }
+#ifndef UPSCALE
+  else {
+    // as strong as each spot allows without overshooting its neighbours
+    vec3 n = F(0, 1), s = F(0, -1), e = F(1, 0), w = F(-1, 0);
+    vec3 mn = min(min(n, s), min(e, w)), mx = max(max(n, s), max(e, w)), lo = min(mn, c) / (4.0 * mx + 1e-4), hi = (1.0 - max(mx, c)) / min(4.0 * mn - 4.0, -1e-4), lob = max(-lo, hi);
+    float k = clamp(max(lob.r, max(lob.g, lob.b)), -0.1875, 0.0) * uSharpen; c = clamp((k * (n + s + e + w) + c) / (4.0 * k + 1.0), 0.0, 1.0);
+  }
+#endif
+  c *= 1.0 - uVignette * smoothstep(0.45, 1.0, r); outColor = vec4(c + (ign(gl_FragCoord.xy + uTime) - 0.5) * (1.5 / 255.0), 1.0);
 }`;

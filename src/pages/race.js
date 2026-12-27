@@ -279,7 +279,8 @@ function airEffects(dt, scale) {
 // a recovering car would otherwise compile mid-race and freeze a frame.
 async function precompile() {
   const hidden = [];
-  env.scene.traverse((o) => { if (!o.visible) { hidden.push(o); o.visible = true; } });
+  // (smoke, sparks and the rest wait in a scene of their own)
+  for (const s of [env.scene, fxScene]) s.traverse((o) => { if (!o.visible) { hidden.push(o); o.visible = true; } });
   const other = [...models.values()].find((m) => m !== models.get(race.player));
   if (other) { other.mats.paint.transparent = true; other.mats.paint.opacity = 0.55; }
   // compileAsync lets the GPU driver build the programs in parallel
@@ -331,7 +332,7 @@ async function precompile() {
     r.setRenderTarget(prevTarget);
   }
   airEffects(0, 600); world.water.update(0, env, rig.camera, tmpV);
-  env.render(rig.camera, { dt: 0, shutter: 0.4 }); // also builds shadow-depth and post-processing programs
+  env.pipeline.warm = true; env.render(rig.camera, { dt: 0, shutter: 0.4 }); env.pipeline.warm = false; // also builds shadow-depth and post-processing programs
   if (other) { other.mats.paint.transparent = false; other.mats.paint.opacity = 1; }
   for (const o of hidden) o.visible = false;
   for (const m of models.values()) m.trim?.();
@@ -363,7 +364,8 @@ function buildRacingLine() {
     const l = Math.hypot(tx, tz) || 1;
     const nx = tz / l * w, nz = -tx / l * w;
     const y = track.py[k] + 0.045;
-    pos.push(track.lineX[k] + nx, y, track.lineZ[k] + nz, track.lineX[k] - nx, y, track.lineZ[k] - nz);
+    // four points across: the outer ones are clear, which gives the band soft edges
+    for (const f of [1.25, 0.75, -0.75, -1.25]) pos.push(track.lineX[k] + nx * f, y, track.lineZ[k] + nz * f);
     // look a few metres ahead so the colour change leads the braking point
     const ahead = prof[(k + 8) % N], here = prof[k];
     const braking = ahead < here - 0.4;
@@ -372,8 +374,8 @@ function buildRacingLine() {
     if (braking) c = [1, 0.16, 0.12, 0.75];
     else if (apex) c = [1, 0.78, 0.15, 0.6];
     else c = settings.racingLine === 'full' ? [0.2, 0.9, 0.45, 0.45] : [0.2, 0.9, 0.45, 0];
-    col.push(...c, ...c);
-    if (i < N) { const v = i * 2; idx.push(v, v + 1, v + 2, v + 1, v + 3, v + 2); }
+    const clear = [c[0], c[1], c[2], 0]; col.push(...clear, ...c, ...c, ...clear);
+    if (i < N) for (let q = 0; q < 3; q++) { const v = i * 4 + q; idx.push(v, v + 1, v + 4, v + 1, v + 5, v + 4); }
   }
   const g = new THREE.BufferGeometry();
   g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
@@ -533,7 +535,7 @@ let lampTimer = 0;
 const PICTURE = 3;
 function carDetail(m, mine, dist) {
   const q = env.qualityName, full = q === 'low' ? 0 : mine ? (q === 'medium' ? 4.6 : 26) : q === 'medium' ? 0 : 12, far = carPics && !m._ghost ? (q === 'low' ? 170 : q === 'medium' ? 230 : 320) : Infinity;
-  const steps = m.supercar ? [full, q === 'low' ? 30 : q === 'medium' ? 45 : 80, far] : mine ? [Infinity, Infinity, far] : [35, 140, far], was = m.step ?? 0;
+  const steps = m.supercar ? [full, q === 'low' ? 30 : q === 'medium' ? 34 : 80, far] : mine ? [Infinity, Infinity, far] : [35, 140, far], was = m.step ?? 0;
   let l = 0; while (l < PICTURE && dist >= steps[l] * (l < was ? 0.9 : 1)) l++; return m.step = l;
 }
 function syncModels(dt) {

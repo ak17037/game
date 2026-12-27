@@ -17,11 +17,11 @@ export class PhotoMode {
     if (this.on) return; this.on = true; const c = this.camera, d = new THREE.Vector3(); c.updateMatrixWorld(); c.getWorldDirection(d);
     this.before = { fov: c.fov, dof: { ...this.env.pipeline.dof }, onDof: this.env.pipeline.on.dof, exposure: this.env.pipeline.grade.uExposure.value };
     this.pos.copy(c.position); this.yaw = Math.atan2(-d.x, -d.z); this.pitch = Math.asin(clamp(d.y, -1, 1)); this.s.fov = Math.round(clamp(c.fov, 12, 90)); this.s.auto = true; this.s.roll = 0; this.s.exposure = 0;
-    this.env.pipeline.setTaps(72); this.build(); this.dirty = true;
+    this.env.pipeline.exact = true; this.env.pipeline.setTaps(72); this.build(); this.dirty = true;
   }
   exit() {
     if (!this.on) return; this.on = false; for (const f of this.off.splice(0)) f(); this.el.remove(); this.keys.clear();
-    const P = this.env.pipeline, b = this.before; Object.assign(P.dof, b.dof); P.on.dof = b.onDof; P.setTaps(P.f.dofTaps); P.grade.uExposure.value = b.exposure; this.camera.fov = b.fov; this.camera.up.set(0, 1, 0); this.camera.updateProjectionMatrix();
+    const P = this.env.pipeline, b = this.before; Object.assign(P.dof, b.dof); P.on.dof = b.onDof; P.exact = false; P.setTaps(P.f.dofTaps); P.grade.uExposure.value = b.exposure; this.camera.fov = b.fov; this.camera.up.set(0, 1, 0); this.camera.updateProjectionMatrix();
     this.onExit();
   }
 

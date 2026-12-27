@@ -139,8 +139,11 @@ export function paintMaterial(mat, renderer, { wear = 0.5, scale = 4, half = 0 }
     worldPos(sh);
     sh.fragmentShader = swap('uniform sampler2D uRoadD, uRoadM; uniform float uPaint;\n' + sh.fragmentShader, '#include <map_fragment>', `
 	{ vec2 p = vHrWorld.xz; vec4 D = ${tex('uRoadD', `p / ${DETAIL}`)}, M = ${tex('uRoadM', 'p / 11.0')};
-	  float bare = ( M.g - 0.5 ) * 1.5 + ( 0.5 - D.r ) * 0.55 + uPaint * 0.62 - 0.42; if ( bare > 0.22 ) discard;
-	  diffuseColor.rgb *= mix( vec3( 0.86, 0.85, 0.82 ), vec3( 0.52, 0.50, 0.46 ), smoothstep( - 0.25, 0.22, bare ) ) * ( 0.86 + 0.2 * D.g ); }`);
+	  // worn spots show the asphalt's colour. They are not cut out: holes smaller than a
+  // pixel would break a distant line into dashes. The grain fades before it gets there
+  float near = 1.0 - smoothstep( 0.010, 0.045, length( fwidth( p ) ) ), bare = ( M.g - 0.5 ) * 1.5 + ( 0.5 - D.r ) * 0.55 * near + uPaint * 0.62 - 0.42;
+	  diffuseColor.rgb *= mix( vec3( 0.86, 0.85, 0.82 ), vec3( 0.52, 0.50, 0.46 ), smoothstep( - 0.25, 0.22, bare ) ) * ( 0.86 + 0.2 * D.g );
+  diffuseColor.rgb = mix( diffuseColor.rgb, vec3( 0.045, 0.044, 0.042 ), smoothstep( 0.18, 0.18 + mix( 0.30, 0.06, near ), bare ) ); }`);
   });
 }
 
