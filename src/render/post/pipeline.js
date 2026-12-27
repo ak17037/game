@@ -9,6 +9,7 @@
 //     -> lens                       heat shimmer, depth of field, per-object blur
 //     -> bloom, sun shafts          small buffers
 //     -> develop                    sharpening (or FXAA), tone mapping, colour grading
+//                                   and, if need be, enlarging to the screen
 //
 // Each step can be switched off by the quality level or by the frame-rate guard;
 // a step that is off costs nothing, its buffer is not even allocated.
@@ -84,10 +85,11 @@ export class Pipeline {
     this.lensU = { ...cam(), ...dof(), tColor: U(null), uPx: U(v2()), uTime: U(0), tHaze: U(null), uHot: U(new THREE.Vector3()), tDof: U(null), tVel: U(null), uWorld2Prev: U(this.prevVP), uCamPos: U(new THREE.Vector3()), uShutter: U(new THREE.Vector2(0.45, 0.035)) };
     this.lens = new Map();
     this.shader('grade', S.GRADE, {
-      tColor: U(null), tBloom: U(null), tRays: U(null), uPx: U(v2()), uSpeed: U(0), uVignette: U(0.22), uTime: U(0), uFlash: U(0), uExposure: U(1), uContrast: U(1.1), uSaturation: U(1.1), uSharpen: U(0.25), uAA: U(0), uBloom: U(0), uRays: U(0), uClear: U(0), uAdapt: U(1),
+      tColor: U(null), tBloom: U(null), tRays: U(null), uPx: U(v2()), uSpeed: U(0), uVignette: U(0.22), uTime: U(0), uFlash: U(0), uExposure: U(1), uContrast: U(1.1), uSaturation: U(1.1), uSharpen: U(0.25), uAA: U(0), uBloom: U(0), uRays: U(0), uClear: U(0), uAdapt: U(1), uSize: U(new THREE.Vector4()),
       uFlashColor: U(new THREE.Color(1, 0.2, 0.1)), uBalance: U(new THREE.Vector3(1, 1, 1)), uShadowTint: U(new THREE.Vector3(1, 1, 1)), uHighTint: U(new THREE.Vector3(1, 1, 1)), uRayColor: U(this.sunColor),
     });
-    if (this.temporal) this.shader('show', S.SHOW, { tColor: U(null), uSize: U(new THREE.Vector4()), uSharpen: U(1) });
+    // the same step for a picture that is still smaller than the screen
+    if (this.temporal) this.shader('gradeUp', S.GRADE, this.mat.grade.uniforms, { UPSCALE: 1 });
     this.grade.uAA.value = this.f.samples || this.temporal ? 0 : 1; if (this.temporal) this.grade.uSharpen.value = 0.55;
   }
   // more samples for a still picture
@@ -193,10 +195,7 @@ export class Pipeline {
 
     // ---- develop
     G.uAdapt.value = this.adapt; G.tColor.value = out.texture; this.px(G.uPx, out); G.uSpeed.value = vel ? 0 : o.speedBlur || 0; G.uFlash.value = o.flash || 0; G.uTime.value = (this.time * 7) % 100;
-    if (this.small && !o.output) {
-      const t = this.need('ldr', 1, { format: THREE.RGBAFormat, type: THREE.UnsignedByteType }, true), Z = M.show.uniforms, sh = G.uSharpen.value; G.uSharpen.value = sh * 0.55; this.pass('grade', t); G.uSharpen.value = sh;
-      Z.tColor.value = t.texture; Z.uSize.value.set(t.width, t.height, 1 / t.width, 1 / t.height); this.pass('show', null);
-    } else this.pass('grade', o.output || null);
+    G.uSize.value.set(out.width, out.height, 1 / out.width, 1 / out.height); this.pass(this.small && !o.output ? 'gradeUp' : 'grade', o.output || null);
     r.autoClear = auto; this.prevVP.copy(this.vp);
   }
 

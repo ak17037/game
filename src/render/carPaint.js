@@ -115,7 +115,7 @@ export function createCarPaint(params = {}, { map = null, aoMap = null, aoMapInt
     mat.clearcoat = P.clearcoat; mat.clearcoatRoughness = P.clearcoatRoughness;
     u.uFlakeDensity.value = P.flakeDensity; u.uFlakeSize.value = Math.max(1e-5, P.flakeSize);
     u.uFlakeStrength.value = P.flakeStrength; u.uPearl.value = P.pearlIntensity;
-    u.uPearlColor.value.copy(P.pearlColor ? srgb(P.pearlColor) : pearlFor(base));
+    u.uPearlColor.value.copy(P.pearlColor ? srgb(P.pearlColor) : pearlFor(base)); mat.userData.pearl = u.uPearlColor.value;
     return mat;
   };
   return mat.userData.setPaint({});

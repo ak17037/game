@@ -73,7 +73,9 @@ body { background-image: none; user-select: none; }
 .delta.invalid { text-decoration: line-through; opacity: 0.6; }
 .sectors { display: grid; grid-template-columns: repeat(3, 1fr); gap: 4px; margin: 8px 0 7px; }
 .sectors i { height: 4px; border-radius: 1px; background: rgba(255,255,255,0.12); }
-.sectors i.live { background: rgba(255,255,255,0.5); animation: pulse 1s infinite; }
+/* no endless animation here: it would make the browser put the whole page together again
+   on every refresh of the screen, also between two frames of the game */
+.sectors i.live { background: rgba(255,255,255,0.5); }
 .sectors i.green { background: var(--green); } .sectors i.purple { background: var(--purple); } .sectors i.yellow { background: var(--yellow); }
 @keyframes pulse { 50% { opacity: 0.4; } }
 
@@ -197,3 +199,7 @@ body.photo-on #hud, body.photo-on #pause { display: none; }
 .photo output { font-family: var(--mono); font-size: 12px; color: var(--mute); }
 .photo-row { display: grid; gap: 8px; } .photo-row .btn { justify-content: center; }
 .photo p { margin: 0; font-size: 12px; line-height: 1.5; color: var(--mute); }
+
+/* F3: development readout */
+#devOverlay { position: fixed; left: 50%; top: 150px; transform: translateX(-50%); z-index: 40; margin: 0; padding: 10px 14px; background: rgba(8, 10, 13, 0.86); border: 1px solid rgba(255,255,255,0.12); border-radius: 6px; color: #dfe6ec; font: 12px/1.5 Consolas, Menlo, monospace; white-space: pre; pointer-events: none; }
+#devOverlay[hidden] { display: none; }

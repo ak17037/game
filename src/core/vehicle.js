@@ -127,6 +127,21 @@ const WHEEL_NAMES = ['FL', 'FR', 'RL', 'RR'];
 // fractions of the half-length and half-width: corners, sides and nose/tail.
 const CAR_OUTLINE = [1, 1, 1, -1, -1, 1, -1, -1, 1, 0, -1, 0, 0.45, 1, 0.45, -1, -0.45, 1, -0.45, -1];
 
+// Work space of Vehicle.step(), which runs 240 times a second for every car: arrays
+// made anew each time would keep the garbage collector busy.
+const DRIVE = new Float64Array(4), BRAKE = new Float64Array(4), NORMAL = new Float64Array(2);
+// torque through a limited-slip differential to wheels a and b
+function differential(p, w, T, a, b) {
+  const cap = p.preload + (T >= 0 ? p.diffPower : p.diffCoast) * Math.abs(T);
+  const lock = clamp(160 * (w[a].omega - w[b].omega), -cap, cap);
+  DRIVE[a] += T / 2 - lock / 2; DRIVE[b] += T / 2 + lock / 2;
+}
+// direction away from piece k of a wall, towards the track
+function wallNormal(pts, k, side) {
+  const dx = pts.x[k + 1] - pts.x[k], dz = pts.z[k + 1] - pts.z[k], l = Math.hypot(dx, dz) || 1;
+  if (side > 0) { NORMAL[0] = -dz / l; NORMAL[1] = dx / l; } else { NORMAL[0] = dz / l; NORMAL[1] = -dx / l; }
+}
+
 export class Vehicle {
   constructor(car, setup, opts = {}) {
     this.car = car;
@@ -462,15 +477,10 @@ export class Vehicle {
       if (minK < -KAPPA_PEAK * 0.8) driveTorque *= clamp(1 - (-minK - KAPPA_PEAK * 0.8) / (KAPPA_PEAK * 0.6), 0, 1);
     }
 
-    const Tw = [0, 0, 0, 0];
+    const Tw = DRIVE; Tw[0] = Tw[1] = Tw[2] = Tw[3] = 0;
     const split = p.frontSplit;
-    const lsd = (T, a, b) => {
-      const cap = p.preload + (T >= 0 ? p.diffPower : p.diffCoast) * Math.abs(T);
-      const lock = clamp(160 * (w[a].omega - w[b].omega), -cap, cap);
-      Tw[a] += T / 2 - lock / 2; Tw[b] += T / 2 + lock / 2;
-    };
-    if (split > 0) lsd(driveTorque * split, 0, 1);
-    if (split < 1) lsd(driveTorque * (1 - split), 2, 3);
+    if (split > 0) differential(p, w, driveTorque * split, 0, 1);
+    if (split < 1) differential(p, w, driveTorque * (1 - split), 2, 3);
     // Engine rotating inertia reflected through the gearbox
     const engI = this.gear !== 0 && this.shiftTimer <= 0 ? (eng.inertia || 0.1) * ratio * ratio : 0;
 
@@ -479,10 +489,9 @@ export class Vehicle {
     const bt = this.brakeTemp;
     const fadeF = bt[0] > 780 ? Math.max(0.6, 1 - (bt[0] - 780) * 0.0011) : bt[0] < 120 ? 0.92 : 1;
     const fadeR = bt[1] > 780 ? Math.max(0.6, 1 - (bt[1] - 780) * 0.0011) : bt[1] < 120 ? 0.92 : 1;
-    const Tb = [
-      brake * p.brakeTorque * p.bias / 2 * fadeF, brake * p.brakeTorque * p.bias / 2 * fadeF,
-      brake * p.brakeTorque * (1 - p.bias) / 2 * fadeR * rearBrakeScale, brake * p.brakeTorque * (1 - p.bias) / 2 * fadeR * rearBrakeScale,
-    ];
+    const Tb = BRAKE;
+    Tb[0] = Tb[1] = brake * p.brakeTorque * p.bias / 2 * fadeF;
+    Tb[2] = Tb[3] = brake * p.brakeTorque * (1 - p.bias) / 2 * fadeR * rearBrakeScale;
     // Handbrake acts on the rear wheels directly, outside the ABS, so it can
     // lock them and swing the tail round like a real fly-off handbrake.
     const hbT = clamp(c.handbrake, 0, 1) * 4200;
@@ -848,14 +857,10 @@ export class Vehicle {
         if (bk < 0) continue;
         // inward normal (towards the track); at a vertex use the mean of both segments
         let nX = 0, nZ = 0;
-        const segN = (k) => {
-          const dx = pts.x[k + 1] - pts.x[k], dz = pts.z[k + 1] - pts.z[k], l = Math.hypot(dx, dz) || 1;
-          return side > 0 ? [-dz / l, dx / l] : [dz / l, -dx / l];
-        };
-        const n0 = segN(bk);
-        nX = n0[0]; nZ = n0[1];
-        if (bt <= 0 && bk > 0 && ok[bk - 1]) { const n1 = segN(bk - 1); nX += n1[0]; nZ += n1[1]; }
-        else if (bt >= 1 && bk < K - 2 && ok[bk + 1]) { const n1 = segN(bk + 1); nX += n1[0]; nZ += n1[1]; }
+        const n = NORMAL; wallNormal(pts, bk, side);
+        nX = n[0]; nZ = n[1];
+        if (bt <= 0 && bk > 0 && ok[bk - 1]) { wallNormal(pts, bk - 1, side); nX += n[0]; nZ += n[1]; }
+        else if (bt >= 1 && bk < K - 2 && ok[bk + 1]) { wallNormal(pts, bk + 1, side); nX += n[0]; nZ += n[1]; }
         const nl = Math.hypot(nX, nZ) || 1; nX /= nl; nZ /= nl;
         const sd = (Px - bQx) * nX + (Pz - bQz) * nZ;
         if (sd >= 0) continue;

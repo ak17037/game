@@ -8,6 +8,7 @@
 import * as THREE from 'three';
 import { smokeSprite } from './textures.js';
 import { softUniforms, SOFT } from './atmosphere.js';
+import { Rotating } from './rotating.js';
 
 const F = 16; // floats per particle: position, age | velocity, life | size, grow, spin, angle | r g b, alpha
 const VERT = `
@@ -50,18 +51,18 @@ export class ParticlePool {
   // limit: most particles at once; bounce: 0 = falls through, else share of speed kept
   constructor(scene, { kind = 'puff', start = 64, limit = 512, gravity = 0.6, drag = 1.6, additive = false, bounce = 0, order = 5, name = kind } = {}) {
     Object.assign(this, { gravity, drag, bounce, limit, name }); this.n = 0; this.oldest = 0; this.dropped = 0; this.grown = 0; this.peak = 0;
-    const base = shape(kind), g = this.geo = new THREE.InstancedBufferGeometry(); g.setIndex(base.index); g.setAttribute('position', base.attributes.position); g.setAttribute('uv', base.attributes.uv);
-    this.alloc(Math.min(start, limit));
+    this.shape = shape(kind);
     this.mat = new THREE.ShaderMaterial({ name: `pool-${name}`, defines: { KIND: KINDS[kind] }, uniforms: { ...softUniforms, uMap: { value: kind === 'puff' ? smokeSprite() : null } }, vertexShader: VERT, fragmentShader: FRAG, transparent: true, depthTest: false, depthWrite: false, toneMapped: false, side: THREE.DoubleSide, blending: additive ? THREE.AdditiveBlending : THREE.NormalBlending });
-    this.points = new THREE.Mesh(g, this.mat); this.points.frustumCulled = false; this.points.renderOrder = order; this.points.visible = false; scene.add(this.points); pools.push(this);
+    this.points = new THREE.Mesh(this.shape, this.mat); this.alloc(Math.min(start, limit)); this.points.frustumCulled = false; this.points.renderOrder = order; this.points.visible = false; scene.add(this.points); pools.push(this);
   }
 
   alloc(cap) {
-    const old = this.data, g = this.geo; if (old) { g.dispose(); this.grown++; }
+    const old = this.data, base = this.shape, g = new THREE.InstancedBufferGeometry(); if (old) { this.turns.dispose(); this.grown++; }
+    g.setIndex(base.index); g.setAttribute('position', base.attributes.position); g.setAttribute('uv', base.attributes.uv);
     this.cap = cap; this.data = new Float32Array(cap * F); if (old) this.data.set(old);
-    this.buffer = new THREE.InstancedInterleavedBuffer(this.data, F, 1).setUsage(THREE.DynamicDrawUsage); this.range = { start: 0, count: 0 }; this.buffer.updateRanges.push(this.range);
-    ['aAt', 'aMove', 'aForm', 'aTint'].forEach((k, i) => g.setAttribute(k, new THREE.InterleavedBufferAttribute(this.buffer, 4, i * 4)));
-    g.instanceCount = this.n;
+    const buffer = new THREE.InstancedInterleavedBuffer(this.data, F, 1);
+    ['aAt', 'aMove', 'aForm', 'aTint'].forEach((k, i) => g.setAttribute(k, new THREE.InterleavedBufferAttribute(buffer, 4, i * 4)));
+    this.points.geometry = g; this.turns = new Rotating(this.points, ['aAt', 'aMove', 'aForm', 'aTint']); this.points.geometry.instanceCount = this.n;
   }
 
   emit(x, y, z, vx, vy, vz, size, life, alpha, r, g, b, grow = 2, spin = (Math.random() - 0.5) * 1.6) {
@@ -79,8 +80,8 @@ export class ParticlePool {
       d[o + 4] *= k; d[o + 5] = d[o + 5] * k + G; d[o + 6] *= k; d[o] += d[o + 4] * dt; d[o + 1] += d[o + 5] * dt; d[o + 2] += d[o + 6] * dt; d[o + 8] += d[o + 9] * dt; d[o + 11] += d[o + 10] * dt;
       if (this.bounce && d[o + 1] < floor) { d[o + 1] = floor; if (d[o + 5] < 0) { d[o + 5] *= -this.bounce; d[o + 4] *= 0.6; d[o + 6] *= 0.6; d[o + 10] *= 0.6; } }
     }
-    this.points.visible = this.n > 0; this.geo.instanceCount = this.n; if (this.n) { this.range.count = this.n * F; this.buffer.needsUpdate = true; }
+    this.points.visible = this.n > 0; if (this.n) { this.turns.send(this.n); this.points.geometry.instanceCount = this.n; }
   }
 
-  dispose() { this.geo.dispose(); this.mat.dispose(); this.points.removeFromParent(); pools.splice(pools.indexOf(this), 1); }
+  dispose() { this.turns.dispose(); this.mat.dispose(); this.points.removeFromParent(); pools.splice(pools.indexOf(this), 1); }
 }

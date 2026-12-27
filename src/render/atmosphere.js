@@ -2,6 +2,7 @@
 // particles, and the shimmer above hot exhausts. Everything here is animated in
 // the vertex shader or is a handful of sprites; nothing is simulated per puff.
 import * as THREE from 'three';
+import { Rotating } from './rotating.js';
 import { smokeSprite } from './textures.js';
 
 // depth of the scene behind a sprite: hides what is behind walls and fades the
@@ -37,16 +38,16 @@ export class Steam {
           vec3 s = ( viewMatrix * vec4( uSunDir, 0.0 ) ).xyz; float l = clamp( 0.5 + dot( normalize( vec3( ( vUv - 0.5 ) * 2.0, 0.6 ) ), s ) * 0.6, 0.0, 1.0 );
           gl_FragColor = vec4( mix( uShade, uLight, l ), a ); }`,
     });
-    this.mesh = new THREE.Mesh(g, this.mat); this.mesh.frustumCulled = false; this.mesh.renderOrder = 4;
+    this.mesh = new THREE.Mesh(g, this.mat); this.mesh.frustumCulled = false; this.mesh.renderOrder = 4; this.turns = new Rotating(this.mesh, ['aAt', 'aKind']); this.mesh.geometry.instanceCount = 0;
   }
   update(dt, cam) {
     this.mat.uniforms.uTime.value += dt; this.timer -= dt; if (this.timer > 0 || !this.active) return; this.timer = 0.4;
     const near = this.sources.map((s) => [(s.x - cam.x) ** 2 + (s.z - cam.z) ** 2, s]).filter((e) => e[0] < 190 * 190).sort((a, b) => a[0] - b[0]).slice(0, this.active);
     // far sources first, so nearer puffs are blended over them
     let k = 0; for (const [, s] of near.reverse()) { const K = KIND[s.kind] || KIND.vent; for (let i = 0; i < this.puffs; i++, k++) { this.at.setXYZW(k, s.x, s.y, s.z, (i + (s.x * 0.37 % 1 + 1) % 1) / this.puffs); this.kind.setXYZW(k, ...K); } }
-    this.geo.instanceCount = k; this.at.needsUpdate = this.kind.needsUpdate = true;
+    if (k) this.turns.send(k); this.mesh.geometry.instanceCount = k;
   }
-  dispose() { this.geo.dispose(); this.mat.dispose(); }
+  dispose() { this.turns.dispose(); this.mat.dispose(); }
 }
 //             rise, size, life, opacity
 const KIND = { vent: [3.4, 1.7, 3.6, 0.32], stack: [16, 6.5, 10, 0.55], chimney: [5, 1.8, 6, 0.16], pond: [1.1, 7, 12, 0.10] };
@@ -85,15 +86,15 @@ export class HeatHaze {
         void main() { vec2 q = vUv - 0.5; float m = smoothstep( 0.5, 0.08, length( q * vec2( 1.0, 0.9 ) ) ) * vS * step( 0.01, softEdge( vZ - 0.35, 0.4 ) ); if ( m < 0.01 ) discard;
           vec2 p = vUv * vec2( 13.0, 9.0 ); gl_FragColor = vec4( vec2( n( p ), n( p.yx + 5.0 ) ) * m * 0.0085 / max( vZ * 0.45, 1.0 ), m, vZ ); }`,
     });
-    this.scene = new THREE.Scene(); const mesh = new THREE.Mesh(g, this.mat); mesh.frustumCulled = false; this.scene.add(mesh); this.n = 0;
+    this.scene = new THREE.Scene(); const mesh = this.mesh = new THREE.Mesh(g, this.mat); mesh.frustumCulled = false; this.scene.add(mesh); this.n = 0; this.turns = new Rotating(mesh, ['aAt', 'aSize']);
   }
   begin() { this.n = 0; }
   add(x, y, z, strength, w, h) { if (this.n >= this.max || strength < 0.03) return; this.at.setXYZW(this.n, x, y, z, Math.min(1, strength)); this.size.setXY(this.n++, w, h); }
   // called by the pipeline
   pass = (r, target, camera) => {
-    this.geo.instanceCount = this.n; this.at.needsUpdate = this.size.needsUpdate = true; this.mat.uniforms.uRes.value.set(target.width, target.height); this.mat.uniforms.uTime.value = performance.now() / 1000 % 1000;
+    if (this.n) this.turns.send(this.n); this.mesh.geometry.instanceCount = this.n; this.mat.uniforms.uRes.value.set(target.width, target.height); this.mat.uniforms.uTime.value = performance.now() / 1000 % 1000;
     const c = r.getClearColor(TMP), a = r.getClearAlpha(); r.setRenderTarget(target); r.setClearColor(0x000000, 0); r.clear(); if (this.n) r.render(this.scene, camera); r.setClearColor(c, a);
   };
-  dispose() { this.geo.dispose(); this.mat.dispose(); }
+  dispose() { this.turns.dispose(); this.mat.dispose(); }
 }
 const TMP = new THREE.Color();

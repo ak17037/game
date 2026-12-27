@@ -33,7 +33,7 @@ function defaults() {
     event: { mode: 'grandprix', trackId: 'suncoast', seed: WORLD_SEED, laps: 5, opponents: 7, difficulty: 'club', aiPace: 0, catchup: 'light', weather: 'dry', time: 'golden', startPos: 'back', rules: { damage: true, tyreWear: true, fuel: true, penalties: true, flags: true, drs: true, ghost: true } },
     championship: null,
     settings: {
-      quality: 'auto', gpu: 'auto', ao: true, gfxRev: 2, dynamicRes: true, resolution: 1, shadows: true, bloom: true, motionBlur: false, particles: true,
+      quality: 'auto', gpu: 'auto', ao: true, gfxRev: 2, dynamicRes: true, pacing: true, resolution: 1, shadows: true, bloom: true, motionBlur: false, particles: true,
       reflections: true, mirrors: true, rays: true, haze: true, objectBlur: true, dof: true,
       camera: 'chase', fov: 62, shake: 0.6, units: 'kmh',
       physics: 'simple', handling: 'sport', abs: true, tc: true, stability: true, steeringAid: true, autoGears: true, racingLine: 'braking', autoDrs: false,

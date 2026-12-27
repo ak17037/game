@@ -51,13 +51,15 @@ export function indoorAt(x, y, z, out) {
 
 // probe: the material mirrors the live reflection probe, which has seen the tunnel
 // itself. noSun: there are no sun shadows to keep the sun out (Low). own: a small
-// moving thing brings one value for all of itself (indoorAt) instead of a look-up per pixel.
+// moving thing brings one value for all of itself (indoorAt) instead of a look-up per pixel;
+// 'instance': each instance brings its own in the attribute aLight.
 export function indoorLit(mat, { probe = false, noSun = false, own = null } = {}) {
   if (!indoorOn() || mat.userData.indoor || !mat.isMeshStandardMaterial) return mat;
   mat.userData.indoor = true;
-  return patch(mat, `indoor${probe ? 'p' : ''}${noSun ? 's' : ''}${own ? 'o' : ''}`, (sh) => {
-    if (own) sh.uniforms.uInLight = own; else { Object.assign(sh.uniforms, indoorUniforms); worldPos(sh); }
-    let f = own ? `uniform vec4 uInLight;\n${sh.fragmentShader}` : sh.fragmentShader.includes('vec4 indoor(') ? sh.fragmentShader : `${INDOOR_PARS}\n${sh.fragmentShader}`;
+  return patch(mat, `indoor${probe ? 'p' : ''}${noSun ? 's' : ''}${own === 'instance' ? 'i' : own ? 'o' : ''}`, (sh) => {
+    if (own === 'instance') sh.vertexShader = 'attribute vec4 aLight; varying vec4 uInLight;\n' + after(sh.vertexShader, '#include <begin_vertex>', 'uInLight = aLight;');
+    else if (own) sh.uniforms.uInLight = own; else { Object.assign(sh.uniforms, indoorUniforms); worldPos(sh); }
+    let f = own ? `${own === 'instance' ? 'varying' : 'uniform'} vec4 uInLight;\n${sh.fragmentShader}` : sh.fragmentShader.includes('vec4 indoor(') ? sh.fragmentShader : `${INDOOR_PARS}\n${sh.fragmentShader}`;
     f = after(f, '#include <lights_fragment_end>', `
 	vec4 inD = ${own ? 'uInLight' : 'indoor( vHrWorld )'}; reflectedLight.indirectDiffuse = reflectedLight.indirectDiffuse * inD.x + material.diffuseColor * inD.yzw${probe ? ' * 0.55' : ''};
 	${probe ? '' : 'reflectedLight.indirectSpecular *= inD.x;'} ${noSun ? 'reflectedLight.directDiffuse *= inD.x; reflectedLight.directSpecular *= inD.x;' : ''}`);

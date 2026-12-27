@@ -27,6 +27,9 @@ const NO_AO = new Set(['M_Glass', 'M_Number', 'M_Mirror', 'M_Headlight', 'M_Tail
 // to the texture of the last textured caster (a disposed livery) for untextured panels.
 const shadowMat = new THREE.MeshDepthMaterial();
 
+// materials that carry a colour of the car's own, in the order fleet.js packs them
+export const PAINTED = ['M_CarPaint', 'M_BrakeCaliper', 'M_Belt', 'M_Helmet', 'M_Suit'];
+
 let kit = null; // { lods: [template x3], lib: Map(name -> material) }
 let loading = null;
 
@@ -44,6 +47,7 @@ export function loadSupercar(loader, base) {
   return loading;
 }
 export const supercarReady = () => !!kit;
+export const supercarParts = () => kit; // for fleet.js, which draws many cars at once
 
 // Shared materials, tuned for real-time light: the maps come from the GLB.
 function library(scene) {
@@ -302,12 +306,13 @@ export function buildSupercar(car, colors, number, opts = {}) {
 
   const tail = M('M_Taillight'), brake = M('M_BrakeLight'), head = M('M_Headlight');
   return {
-    root, body, wheels, exhaust, headlight, screen, wing: wingGroups[0], flap: wingGroups[0], steerNode: steerNodes[0],
+    root, body, shell, contact, wheels, exhaust, headlight, screen, wing: wingGroups[0], flap: wingGroups[0], steerNode: steerNodes[0],
     mats: { paint, tail, brake, head, caliper: M('M_BrakeCaliper') },
     lights: { head: [], tail: [], rain: null },
     bounds: { zF, zR }, flame: 0, detailed: true, supercar: true,
     triangles: lods.map((t) => Math.round(t.triangles)),
     lod: 0,
+    worn: M, receives: (name) => !NO_AO.has(name),
     mirrorSpots: spots.length ? spots : null,
     exhaustAt: [new THREE.Vector3(0, 0.66, zR - 0.18)],
     // light shapes for the motion-vector pass
@@ -350,12 +355,21 @@ export function buildSupercar(car, colors, number, opts = {}) {
       if (screen && this.lod === 0) screen.draw(v);
     },
 
-    // 0 full model, 1 simplified, 2 silhouette
+    // 0 full model, 1 simplified, 2 silhouette, -1 nothing (fleet.js draws the car)
     setDetail(level) {
       if (level === this.lod) return;
       this.lod = level;
       levels.forEach((g, i) => { g.visible = i === level; });
       for (const w of wheels) w.lods.forEach((pair, i) => { for (const o of pair) o.visible = i === level; });
+      contact.visible = level >= 0;
+      if (this.lean) this.hang();
+    },
+    // From here on only the parts in use hang in the scene: walking over the hidden
+    // models of a full grid costs time in every pass of every frame.
+    trim() { this.lean = true; this.hang(); },
+    hang() {
+      levels.forEach((g, i) => { if (i === this.lod) { if (!g.parent) shell.add(g); } else g.removeFromParent(); });
+      for (const w of wheels) w.lods.forEach((pair, i) => { if (i === this.lod) { if (!pair[0].parent) { w.spin.add(pair[0]); w.pivot.add(pair[1]); } } else { pair[0].removeFromParent(); pair[1].removeFromParent(); } });
     },
 
     dispose() {

@@ -37,12 +37,13 @@ const showGpu = () => {
 gfx.append(field('Graphics card', segmented([{ value: 'auto', label: 'Auto-detect' }, { value: 'integrated', label: 'Intel / integrated' }, { value: 'dedicated', label: 'NVIDIA RTX / dedicated' }], S.gpu || 'auto', (v) => { S.gpu = v; showGpu(); commit(); })));
 gfx.append(gpuHint);
 gfx.append(field('Quality preset', segmented([{ value: 'auto', label: 'Auto' }, { value: 'low', label: 'Low' }, { value: 'medium', label: 'Medium' }, { value: 'high', label: 'High' }, { value: 'ultra', label: 'Ultra' }], S.quality, (v) => { S.quality = v; showGpu(); commit(); })));
-gfx.append(h('<div class="hint" style="margin:-8px 0 16px">Auto: follows the graphics card above (Intel → Medium, RTX → Ultra).<br><b>Low</b>: no shadows, flat road, simple water. <b>Medium</b>: three-range sun shadows, road relief near the car, live car reflections and door mirrors, sun rays, steam. <b>High</b>: sharper shadows, 4× edge smoothing, ambient occlusion, deeper road and wall relief, reflecting water and puddles with ripples, motion blur, heat haze, depth of field. <b>Ultra</b>: the same at full size, longer view and sharper pixels.</div>'));
+gfx.append(h('<div class="hint" style="margin:-8px 0 16px">Auto: a short speed test of your graphics card picks the preset, and measured frame times correct it after a race. If you choose a card above, Intel means Medium and RTX means Ultra.<br><b>Low</b>: no shadows, flat road, simple water. <b>Medium</b>: three-range sun shadows, road relief near the car, live car reflections and door mirrors, sun rays, steam. <b>High</b>: sharper shadows, 4× edge smoothing, ambient occlusion, deeper road and wall relief, reflecting water and puddles with ripples, motion blur, heat haze, depth of field. <b>Ultra</b>: the same at full size, longer view and sharper pixels.</div>'));
 showGpu();
 gfx.append(field('Scenery density', segmented([{ value: 'low', label: 'Low' }, { value: 'normal', label: 'Normal' }, { value: 'high', label: 'High' }], S.sceneryDensity || 'normal', set('sceneryDensity'))));
 gfx.append(field('Scenery distance', segmented([{ value: 'near', label: 'Near' }, { value: 'normal', label: 'Normal' }, { value: 'far', label: 'Far' }], S.sceneryDistance || 'normal', set('sceneryDistance'))));
 gfx.append(h('<div class="hint" style="margin:-8px 0 16px">How many trees, plants and garden details line the circuit, and how far away streets are built. Both scale the quality preset above.</div>'));
 gfx.append(toggle('Dynamic resolution', 'Lowers the render resolution for a moment when the frame rate drops, so driving stays smooth.', S.dynamicRes !== false, set('dynamicRes')));
+gfx.append(toggle('Steady frame pacing', 'On screens faster than 75 Hz: an even 60 frames per second while the graphics card cannot keep up with the screen, instead of an uneven mix. Off: as many frames as possible.', S.pacing !== false, set('pacing')));
 gfx.append(slider({ label: 'Resolution scale', min: 0.5, max: 1, step: 0.05, value: S.resolution, format: (v) => `${Math.round(v * 100)}%`, onInput: set('resolution') }).el);
 gfx.append(toggle('Shadows', 'Sun shadows from cars, barriers, buildings, trees and street furniture.', S.shadows, set('shadows')));
 gfx.append(toggle('Car reflections', 'Paint, glass and carbon mirror the scenery around the car. Off: a fixed sky.', S.reflections !== false, set('reflections')));
@@ -98,6 +99,7 @@ ct.append(h(`<div class="keys">
   <div><span>Mute all / music</span><span><kbd>M</kbd> <kbd>N</kbd></span></div>
   <div><span>Photo mode</span><kbd>O</kbd></div>
   <div><span>Rendering statistics</span><kbd>I</kbd></div>
+  <div><span>Developer readout</span><kbd>F3</kbd></div>
 </div>`));
 
 // ---- controller: live readout and axis binding for wheels, pedals and pads

@@ -1,6 +1,7 @@
 // Circuit environment builder.
 import * as THREE from 'three';
 import { StaticBatches } from './batcher.js';
+import { groundTiles, instancedTiles } from './tiles.js';
 import * as T from './textures.js';
 import { SURF } from '../core/track.js';
 import { Scenery, GroundGrid } from './scenery/index.js';
@@ -158,9 +159,9 @@ export async function buildWorld(scene, track, opts) {
   });
   for (const t of [tmat.map, tmat.normalMap]) { t.repeat.set(rep, rep); t.needsUpdate = true; }
   groundMaterial(tmat, renderer, { city, beach: coast ? waterY : null, dirt: coast ? 0x8a7350 : 0x5d4c38, rock: coast ? 0x8d8069 : 0x6b6963 });
-  const terrain = new THREE.Mesh(tg, tmat);
-  terrain.receiveShadow = true; terrain.renderOrder = 10; // last: most of it lies hidden under road and scenery
-  root.add(terrain); out.fixed = new Set([terrain]);
+  // in tiles, of which only those in view are drawn (batcher.js puts them in one call)
+  out.fixed = new Set();
+  for (const g of groundTiles(tg, 10)) { const m = new THREE.Mesh(g, tmat); m.receiveShadow = true; m.renderOrder = 10; root.add(m); } // last: most of it lies hidden under road and scenery
   const tx0 = b.cx - size / 2, tz0 = b.cz - size / 2;
   for (const g of hill.patches(baseFn, (x, z) => [(x - tx0) / size, 1 - (z - tz0) / size], tint)) { const m = new THREE.Mesh(g, tmat); m.receiveShadow = m.castShadow = true; m.renderOrder = 10; root.add(m); out.fixed.add(m); }
 
@@ -412,7 +413,9 @@ function buildBarriers(root, track, theme, hi, renderer, kit, wet) {
         armco.side = THREE.DoubleSide;
         for (const [a, n] of outdoors(track)) for (const g of sections(track, a, n, (i0, len) => strip(track, i0, len, 1, (i, f) => ({ lat: latAt(i), dy: hgt - 0.15 + f * 0.3, u: f }), { vScale: 4 }))) root.add(shadowed(new THREE.Mesh(g, armco)));
       }
-      const posts = new THREE.InstancedMesh(new THREE.BoxGeometry(0.12, 1.0, 0.12), armco, Math.ceil(N / 2));
+      // (a material of their own: one shared with the rails would switch shaders back and forth)
+      const postMat = stoneMaterial(new THREE.MeshStandardMaterial({ color: 0xb4b9bf, metalness: 0.5, roughness: 0.6, side: armco.side }), renderer, { cracks: false, strength: 0.6 });
+      const posts = new THREE.InstancedMesh(new THREE.BoxGeometry(0.12, 1.0, 0.12), postMat, Math.ceil(N / 2));
       const M = new THREE.Matrix4();
       let n = 0;
       for (let i = 0; i < N; i += 2) {
@@ -421,7 +424,7 @@ function buildBarriers(root, track, theme, hi, renderer, kit, wet) {
         M.makeTranslation(track.px[i] + track.nx[i] * L, track.py[i] + 0.4, track.pz[i] + track.nz[i] * L);
         posts.setMatrixAt(n++, M);
       }
-      posts.count = n; posts.castShadow = hi; root.add(posts);
+      posts.count = n; posts.castShadow = hi; root.add(instancedTiles(posts));
       // tyre walls ahead of the armco in gravel traps
       const tyreGeo = new THREE.CylinderGeometry(0.33, 0.33, 0.26, 12);
       const tyreMat = new THREE.MeshStandardMaterial({ color: 0x18191b, roughness: 0.9 });
@@ -437,7 +440,7 @@ function buildBarriers(root, track, theme, hi, renderer, kit, wet) {
           tyres.setMatrixAt(t++, M);
         }
       }
-      tyres.count = t; tyres.castShadow = hi; tyres.receiveShadow = true; root.add(tyres);
+      tyres.count = t; tyres.castShadow = hi; tyres.receiveShadow = true; root.add(instancedTiles(tyres));
       // white band (conveyor belt facing) on top
       bandMat.side = THREE.DoubleSide;
       for (const [a, n] of runs(N, (i) => runArr[i] === SURF.GRAVEL && !track.tunnel[i])) for (const g of sections(track, a, n, (i0, len) => strip(track, i0, len, 1, (i, f) => ({ lat: face(i) + side * 0.015, dy: 0.05 + f * 0.75, u: f }), { vScale: 4 }))) root.add(new THREE.Mesh(g, bandMat));

@@ -15,7 +15,7 @@ const FACES = [ // three.js cube camera: +x -x +y -y +z -z
 
 export class Reflections {
   constructor(renderer, { probe, mirror, night }) {
-    this.renderer = renderer; this.cfg = { probe, mirror }; this.level = 1; this.night = night; this.frame = 0; this.face = 0; this.full = true;
+    this.renderer = renderer; this.cfg = { probe, mirror }; this.level = 1; this.night = night; this.frame = 0; this.face = 0; this.full = true; this.probed = this.mirrored = this.waited = 0; this.drew = false;
     this.hide = new Set(); // objects that must not appear in the probe (the car itself, overlays)
     if (probe) {
       const size = probe[0], rt = this.cube = new THREE.WebGLCubeRenderTarget(size, { type: THREE.HalfFloatType, generateMipmaps: true, minFilter: THREE.LinearMipmapLinearFilter });
@@ -47,23 +47,31 @@ export class Reflections {
   update(env, camera, fx) {
     const car = fx.car; if (!car || fx.dt === 0 && !this.full) return;
     this.frame++;
-    const every = this.cfg.probe ? Math.round(this.cfg.probe[1] / this.level) : 0, probeDue = this.cube && (this.full || this.frame % every === 0);
+    this.drew = false; const every = this.cfg.probe ? Math.round(this.cfg.probe[1] / this.level) : 0; let probeDue = this.cube && (this.full || this.frame - this.probed >= every);
     // mirrors are worth drawing when they cover some pixels
     const eye = camera.position, d = eye.distanceTo(car.root.position), show = this.mirrors && car.mirrorSpots && d < 12, inside = fx.inside;
-    const gap = this.cfg.mirror ? Math.max(1, Math.round(this.cfg.mirror[2] * (inside ? 1 : 3) / this.level)) : 0, mirrorDue = show && (this.full || this.frame % gap === 0);
+    const gap = this.cfg.mirror ? Math.max(1, Math.round(this.cfg.mirror[2] * (inside ? 1 : 3) / this.level)) : 0, ready = show && (this.full || this.frame - this.mirrored >= gap);
+    // one picture per frame: a probe side that is due together with a mirror waits a
+    // frame, and where there is time between pictures both let a scenery refill go first
+    let mirrorDue = ready;
+    if (!this.full && this.waited < 3 && env.scenery?.busy && (probeDue || mirrorDue)) { if (every > 1) probeDue = false; if (gap > 1) mirrorDue = false; this.waited++; }
+    if (probeDue && mirrorDue && every > 1 && !this.full) probeDue = false;
     if (!probeDue && !mirrorDue) return;
+    if (probeDue) this.probed = this.frame; if (mirrorDue) this.mirrored = this.frame; this.drew = true; this.waited = 0;
     const r = this.renderer, prev = r.getRenderTarget(), hidden = []; const off = (o) => { if (o && o.visible) { o.visible = false; hidden.push(o); } };
     if (env.scenery?.around) env.scenery.around(true, mirrorDue);
+    env.fleet?.gather(car);
     for (const o of this.hide) off(o);
     const bgI = env.scene.backgroundIntensity;
     if (mirrorDue) {
       const list = this.full ? this.mirrors : [this.mirrors[this.seen++ % 2]]; car.root.updateMatrixWorld();
       const lids = car.mirrorHide || []; for (const o of lids) off(o);
+      env.fleet?.round(true, true);
       for (const M of list) this.mirror(env, M, car, camera, inside);
     }
     if (probeDue) {
       if (mirrorDue && env.scenery?.around) env.scenery.around(true, false);
-      off(car.root); env.scene.backgroundIntensity = 1 / env.skyGain; // the visible sky is dimmed, reflections want the real one
+      off(car.root); env.fleet?.round(true, false); env.scene.backgroundIntensity = 1 / env.skyGain; // the visible sky is dimmed, reflections want the real one
       const C = this.cam, at = car.root.position, n = this.full ? 6 : 1; C.position.set(at.x, at.y + 0.9, at.z);
       for (let k = 0; k < n; k++) {
         const f = this.face = (this.face + 1) % 6, [d2, u] = FACES[f]; this.look.fromArray(d2).add(C.position); this.up.fromArray(u);
@@ -75,6 +83,7 @@ export class Reflections {
     this.full = false;
     for (const o of hidden) o.visible = true;
     if (env.scenery?.around) env.scenery.around(false);
+    env.fleet?.round(false);
     r.setRenderTarget(prev);
   }
 

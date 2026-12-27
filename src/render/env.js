@@ -3,7 +3,7 @@
 // post/pipeline.js; sun shadows by shadows.js.
 import * as THREE from 'three';
 import { Sky } from 'three/addons/objects/Sky.js';
-import { resolveQuality, detectGPU } from './gpu.js';
+import { resolveQuality, detectGPU, slowCard, autoStep, PRESETS } from './gpu.js';
 import { TIMES, WEATHER } from '../core/data.js';
 import { starsTexture } from './textures.js';
 import { overcastSky } from './overcast.js';
@@ -30,7 +30,7 @@ import { setSharp } from './sharp.js';
 //   steam    puffs per source; lights: real lamp lights at night
 export const QUALITY = {
   low:    { pr: 1.25, scale: [0.56, 0.45], keep: 0.75, bias: -0.7, aniso: 2, samples: 0, shadow: null, bloomDiv: 0, bloomLevels: 4, ao: 0, mist: false, rays: 0, velocity: false, haze: false, dof: false, dofTaps: 16, probe: null, mirror: [192, 84, 6], road: 0, relief: 0, water: 0, steam: 0, lights: 2 },
-  medium: { pr: 1.5, scale: [0.67, 0.46], keep: 0.8, bias: -0.8, aniso: 4, samples: 0, shadow: 'medium', bloomDiv: 4, bloomLevels: 4, ao: 0, mist: true, rays: 8, velocity: false, haze: false, dof: false, dofTaps: 20, probe: [64, 4], mirror: [256, 112, 4], road: 5, relief: 1, water: 1, steam: 10, lights: 4 },
+  medium: { pr: 1.5, scale: [0.67, 0.46], keep: 0.8, bias: -0.8, aniso: 4, samples: 0, shadow: 'medium', bloomDiv: 4, bloomLevels: 4, ao: 0, mist: true, rays: 8, velocity: false, haze: false, dof: false, dofTaps: 20, probe: [64, 6], mirror: [256, 112, 4], road: 5, relief: 1, water: 1, steam: 10, lights: 4 },
   high:   { pr: 1.5, scale: [1, 0.55], keep: 1, bias: -0.5, aniso: 8, samples: 0, shadow: 'high', bloomDiv: 2, bloomLevels: 5, ao: 8, mist: true, rays: 4, velocity: true, haze: true, dof: true, dofTaps: 24, probe: [128, 1], mirror: [384, 168, 2], road: 12, relief: 4, water: 2, steam: 18, lights: 6 },
   ultra:  { pr: 2, scale: [1, 0.55], keep: 1, bias: -0.5, aniso: 16, samples: 4, shadow: 'ultra', bloomDiv: 2, bloomLevels: 6, ao: 14, mist: true, rays: 3, velocity: true, haze: true, dof: true, dofTaps: 36, probe: [256, 1], mirror: [512, 224, 1], road: 22, relief: 7, water: 2, steam: 28, lights: 8 },
 };
@@ -46,13 +46,13 @@ export class Environment {
     // the best share of the picture this card may draw, and what adapt() has it at now
     this.top = q.scale[0]; this.scale = this.top;
     // Frame-rate guard (see adapt()). The floor is the lowest render scale it may use.
-    this.integrated = cfg.gpu === 'integrated' || (cfg.gpu !== 'dedicated' && detectGPU().kind !== 'dedicated');
+    this.integrated = slowCard(cfg.gpu);
     this.keep = this.integrated ? q.keep : 1; // see Pipeline.setSize
     this.dyn = { ema: 16.7, gpu: 0, slow: 0, fast: 0, cool: 1.5, floor: this.integrated ? q.scale[1] : 0.6, before: 0, check: 0, shed: [] };
     this.frameNo = 0;
     // what the frame-rate guard settled on last time with this preset and card:
     // starting there avoids a second of slow frames and resolution changes each race
-    this.guardKey = `${this.qualityName}|${detectGPU().name}|${cfg.resolution || 1}|t1`;
+    this.guardKey = `${this.qualityName}|${detectGPU().name}|${cfg.resolution || 1}|t2`;
     const memo = Environment.guardMemo()[this.guardKey];
     if (memo) {
       this.scale = Math.min(this.top, Math.max(this.dyn.floor, memo.scale || 1));
@@ -156,7 +156,7 @@ export class Environment {
       intensity: this.night ? 0.35 : deck ? deck.sun : (time.id === 'noon' ? 3.2 : 3.0) * (1 - cloud * 0.6) * mix.sun,
     });
     const sun = this.sun = this.shadows.light;
-    if (was('shadow detail')) { this.shadows.slow = 2; this.shadows.split(); }
+    if (was('shadow detail')) this.shadows.economy();
     scene.add(sun); this.shadows.install(scene);
     const hemi = this.hemi = new THREE.HemisphereLight(this.night ? 0x1a2440 : deck ? deck.hemiSky : time.id === 'golden' ? 0xc4cbe2 : 0xc6d6ea, this.night ? 0x0a0c10 : deck ? 0x62665f : time.id === 'golden' ? 0x80664c : 0x837a68, // light thrown back by sunlit ground
       this.night ? 0.62 : deck ? deck.hemi : mix.hemi + cloud * 0.6);
@@ -245,18 +245,22 @@ export class Environment {
   // share of pixels drawn each frame (temporal upscaling fills in the rest), sun shafts,
   // reflections, shadow work, scenery detail ranges, bloom, and only then sharpness.
   // Render scale comes back up when the GPU timer shows spare time, and each effect once.
+  // A new size means new buffers and a short hitch, so after every step down the way up
+  // stays closed for a while, twice as long each time.
   adapt(frameMs, enabled = true) {
     const d = this.dyn;
     if (!enabled || !(frameMs > 0) || frameMs > 250) return;
     if (d.fresh) { d.ema = frameMs; d.fresh = false; } else d.ema += (frameMs - d.ema) * 0.08;
     d.saveT = (d.saveT || 0) + frameMs / 1000;
     if (d.saveT > 5) { d.saveT = 0; this.saveGuard(); }
-    d.cool -= frameMs / 1000;
+    this.review(frameMs);
+    d.cool -= frameMs / 1000; if (d.barred > 0) d.barred -= frameMs / 1000;
     if (d.cool > 0) return;
-    const budget = 1000 / 60;
-    // the GPU timer sees an overload at once; frame times need a while to show it
-    // (GPU time gets less slack: the browser still has to composite the page after it)
-    const load = Math.max(d.ema, (d.gpu || 0) * 1.15);
+    const budget = this.budget || 1000 / 60;
+    // Only frames that really come late count as overload. The GPU timer confirms how
+    // far over budget a late frame is, but alone it proves nothing: a chip with time to
+    // spare lowers its clock until the work just fits, and then reads as busy.
+    const late = d.ema > budget + 0.8, load = late ? Math.max(d.ema, (d.gpu || 0) * 1.15) : d.ema;
     if (load > budget + 1.5) d.slow += frameMs / 1000; else d.slow = 0;
     // spare time: the GPU timer if there is one, else frames well inside the budget
     const spare = this.timer && d.gpu ? d.gpu < budget * 0.62 && d.ema < budget + 1 : d.ema < budget * 0.85;
@@ -278,7 +282,7 @@ export class Environment {
       for (let k = 0; k < steps; k++) { const step = this.nextShed(); if (!step) break; step(); did = true; if (d.check) break; }
       if (did) { d.gpu = 0; d.fresh = true; return; }
     }
-    else if (d.fast > 2 && this.scale < this.top) { this.setScale(Math.min(this.top, this.scale * 1.06)); d.fast = 0; d.cool = 1.5; }
+    else if (d.fast > 2 && this.scale < this.top && !(d.barred > 0)) { this.setScale(Math.min(this.top, this.scale * 1.06)); d.fast = 0; d.cool = 1.5; }
     // still time to spare: give back an effect that a busy moment (a full grid) cost us.
     // Each comes back once; if it has to go again it stays off
     else if (d.fast > 4 && this.restore()) { d.fast = 0; d.cool = 3; d.gpu = 0; d.fresh = true; }
@@ -292,6 +296,14 @@ export class Environment {
     d.tried ??= new Set();
     for (let k = d.shed.length - 1; k >= 0; k--) { const n = d.shed[k]; if (!back[n] || d.tried.has(n)) continue; d.tried.add(n); d.shed.splice(k, 1); back[n](); return n; }
     return null;
+  }
+
+  // the automatic preset learns from the race: see autoStep()
+  review(frameMs) {
+    if (PRESETS.includes(this.cfg.quality) || (this.cfg.gpu && this.cfg.gpu !== 'auto')) return;
+    const d = this.dyn, budget = this.budget || 1000 / 60, over = d.shed.length >= 5 && d.ema > budget + 1.5, room = !d.shed.length && this.scale >= this.top && this.timer && d.gpu > 0 && d.gpu < budget * 0.38 && d.ema < budget + 1;
+    d.over = over ? (d.over || 0) + frameMs / 1000 : 0; d.room = room ? (d.room || 0) + frameMs / 1000 : 0;
+    if (d.over > 15) { autoStep(-1); d.over = -1e9; } else if (d.room > 40 && !autoStep().tried) { autoStep(1); d.room = -1e9; }
   }
 
   static guardMemo() {
@@ -310,7 +322,7 @@ export class Environment {
   nextShed() {
     const d = this.dyn;
     const shed = (name, fn) => () => { fn(); d.shed.push(name); this.downgraded = name; };
-    const scaleTo = (lo) => () => { const prev = this.scale; this.setScale(Math.max(lo, this.scale * (Math.max(d.ema, d.gpu || 0) > 28 ? 0.82 : 0.9))); d.before = d.ema; d.check = prev; };
+    const scaleTo = (lo) => () => { const prev = this.scale; d.hold = Math.min(160, (d.hold || 10) * 2); d.barred = d.hold; this.setScale(Math.max(lo, this.scale * (Math.max(d.ema, d.gpu || 0) > 28 ? 0.82 : 0.9))); d.before = d.ema; d.check = prev; };
     const P = this.pipeline, on = P.on;
     if (on.ao) return shed('ambient occlusion', () => { on.ao = false; P.drop('ao'); });
     if (on.velocity || on.haze) return shed('lens effects', () => { on.velocity = on.haze = false; P.drop('velocity'); P.drop('haze'); P.drop('lens'); });
@@ -321,7 +333,7 @@ export class Environment {
     if (this.scale > mid + 0.01) return scaleTo(mid);
     if (on.rays) return shed('sun shafts', () => { on.rays = false; P.drop('raysA'); P.drop('raysB'); });
     if (this.reflections && this.reflections.level > 0.5 && !d.shed.includes('reflections')) return shed('reflections', () => this.reflections.reduce());
-    if (this.shadows.castShadow && !this.shadows.cut) return shed('shadow detail', () => { this.shadows.slow = 2; this.shadows.setTile(1024); this.shadows.split(); });
+    if (this.shadows.castShadow && !this.shadows.cheap) return shed('shadow detail', () => this.shadows.economy());
     if (this.scenery && !d.shed.includes('scenery detail')) return shed('scenery detail', () => this.scenery.reduce(0.62));
     if (on.bloom) return shed('bloom', () => { on.bloom = false; });
     if (this.scale > d.floor + 0.01) return scaleTo(d.floor);
@@ -388,9 +400,12 @@ export class Environment {
     this.renderer.info.reset();
     this.beginGpuTimer();
     const I = this.frameInfo, R = this.renderer.info.render, t0 = performance.now();
+    // places of everything, once for all passes of this frame
+    this.scene.matrixWorldAutoUpdate = true; this.scene.updateMatrixWorld(); this.scene.matrixWorldAutoUpdate = false;
+    if (this.fleet) { camera.updateMatrixWorld(); this.fleet.view(camera); if (this.fleet.casts) this.fleet.fillShadows(); }
     if (this.reflections) this.reflections.update(this, camera, fx);
     I.reflectCalls = R.calls; I.reflectMs += (performance.now() - t0 - I.reflectMs) * 0.1;
-    this.shadows.arm();
+    this.shadows.crowded = !!(this.reflections?.drew || this.scenery?.busy); this.shadows.arm();
     this.pipeline.render(this.scene, camera, fx);
     I.calls = R.calls; I.triangles = R.triangles; I.cpuMs += (performance.now() - t0 - I.cpuMs) * 0.1;
     this.endGpuTimer();

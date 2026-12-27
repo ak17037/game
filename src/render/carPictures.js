@@ -3,6 +3,7 @@
 // the entry's own colour is put on when it is drawn. At night the lamps glow.
 import * as THREE from 'three';
 import { Impostors } from './scenery/impostors.js';
+import { Rotating } from './rotating.js';
 
 const box = new THREE.Box3(), size = new THREE.Vector3(), M = new THREE.Matrix4(), Q = new THREE.Quaternion(), UP = new THREE.Vector3(0, 1, 0), P = new THREE.Vector3(), S = new THREE.Vector3();
 
@@ -18,12 +19,12 @@ export class CarPictures {
     this.pics = new Impostors(renderer, items, { night, glow: true, gain: 7 }); this.undo.forEach((f) => f()); this.undo = null;
     const g = this.pics.geometry; this.cells = new THREE.InstancedBufferAttribute(new Float32Array(entries.length * 2), 2).setUsage(THREE.DynamicDrawUsage); g.setAttribute('aCell', this.cells);
     this.mesh = new THREE.InstancedMesh(g, this.pics.material, entries.length); this.mesh.instanceMatrix.setUsage(THREE.DynamicDrawUsage); this.mesh.frustumCulled = false; this.mesh.count = 0; this.mesh.visible = false; this.mesh.name = 'car-pictures';
-    const white = new THREE.Color(1, 1, 1); entries.forEach((e, i) => this.mesh.setColorAt(i, white)); this.colors = entries.map((e) => models.get(e).mats.paint.color?.clone() || new THREE.Color(e.color)); scene.add(this.mesh); this.n = 0;
+    const white = new THREE.Color(1, 1, 1); entries.forEach((e, i) => this.mesh.setColorAt(i, white)); this.colors = entries.map((e) => models.get(e).mats.paint.color?.clone() || new THREE.Color(e.color)); this.turns = new Rotating(this.mesh, ['instanceMatrix', 'instanceColor', 'aCell']); scene.add(this.mesh); this.n = 0;
   }
   begin() { this.n = 0; }
   add(i, x, y, z, yaw) {
     const k = this.item[i], n = this.n++, [w, h] = this.pics.size(k), [u, v] = this.pics.cell(k);
     this.mesh.setMatrixAt(n, M.compose(P.set(x, y, z), Q.setFromAxisAngle(UP, yaw), S.set(w, h, w))); this.mesh.setColorAt(n, this.colors[i]); this.cells.setXY(n, u, v);
   }
-  end() { const m = this.mesh; m.count = this.n; m.visible = this.n > 0; if (this.n) { m.instanceMatrix.needsUpdate = m.instanceColor.needsUpdate = this.cells.needsUpdate = true; } }
+  end() { const m = this.mesh; m.count = this.n; m.visible = this.n > 0; if (this.n) this.turns.send(this.n); }
 }

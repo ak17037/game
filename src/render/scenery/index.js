@@ -169,6 +169,7 @@ export class Scenery {
 
   // tunnels: what is visible through their portals (structures/tunnels.js)
   update(camera, focus, dt, tunnels = null) {
+    this.busy = false; // whether this frame refills the batches: others put off their extra work
     const inside = tunnels?.wedges ? 1 : 0; if (inside !== this.wasInside) { this.wasInside = inside; this.dirty = true; } this.tunnels = inside ? tunnels : null;
     const c = camera.position, L = this.last;
     this.time += dt; this.mat.uniforms.uWind.value.w = this.time % 3600;
@@ -183,7 +184,7 @@ export class Scenery {
     // refill only when the view has changed enough to matter
     if (!this.dirty && moved < 9 && turn > 0.9992 && Math.abs(camera.fov - L.fov) < 1.5) return;
     this.dirty = false; L.x = c.x; L.y = c.y; L.z = c.z; L.fx = this.dir.x; L.fy = this.dir.y; L.fz = this.dir.z; L.fov = camera.fov;
-    this.refill(camera, focus);
+    this.refill(camera, focus); this.busy = true;
   }
 
   refill(camera, focus) {
@@ -244,22 +245,22 @@ export class Scenery {
         if (e < n0) { const q = s.near.push(b, i, 1, grow, 1); if (s.near.cells) cell(s.near, q, b, i); continue; }
         if (band && e > n1 * 0.80 && e < n1 * 1.23) {
           const at = Math.sqrt(n1); this.dissolve(leafy ? s.mid : this.fadeOf(s, 'mid', pr.lods[1], s.cells), b, i, 1, grow, 1, at, -1);
-          if (leafy) { const I = this.impostors, q = this.dissolve(I, b, i, pr.w, pr.h * grow, pr.w, at, 1); I.uv[q * 2] = pr.cell[0]; I.uv[q * 2 + 1] = pr.cell[1]; }
+          if (leafy) { const I = this.impostors, q = this.dissolve(I, b, i, pr.w, pr.h * grow, pr.w, at, 1); I.picture(q, pr.cell[0], pr.cell[1]); }
           else if (s.far) this.dissolve(this.fadeOf(s, 'far', this.far[pr.far.shape], false), b, i, pr.far.w, pr.far.h * grow, pr.far.d, at, 1);
           continue;
         }
         if (e > T.card[p]) { this.card(b, i, p, grow); continue; }
         if (e < n1 || (!s.far && !s.low && pr.kind !== 'tree')) { const q = s.mid.push(b, i, 1, grow, 1); if (s.mid.cells) cell(s.mid, q, b, i); }
         else if (s.low) s.low.push(b, i, 1, grow, 1);
-        else if (pr.kind === 'tree') { const I = this.impostors, q = I.push(b, i, pr.w, pr.h * grow, pr.w); I.uv[q * 2] = pr.cell[0]; I.uv[q * 2 + 1] = pr.cell[1]; }
+        else if (pr.kind === 'tree') { const I = this.impostors, q = I.push(b, i, pr.w, pr.h * grow, pr.w); I.picture(q, pr.cell[0], pr.cell[1]); }
         else s.far.push(b, i, pr.far.w, pr.far.h * grow, pr.far.d);
       }
     }
     return seen;
   }
 
-  dissolve(batch, b, i, sx, sy, sz, at, dir) { const q = batch.push(b, i, sx, sy, sz); batch.lod[q * 2] = at; batch.lod[q * 2 + 1] = dir; if (batch.cells) cell(batch, q, b, i); return q; }
-  card(b, i, p, grow = 1) { const n = this.cardOf[p], C = this.cardBatch, [w, h] = this.cards.size(n), [u, v] = this.cards.cell(n), q = C.push(b, i, w, h * grow, 1); C.uv[q * 2] = u; C.uv[q * 2 + 1] = v; }
+  dissolve(batch, b, i, sx, sy, sz, at, dir) { const q = batch.push(b, i, sx, sy, sz); batch.fade(q, at, dir); if (batch.cells) cell(batch, q, b, i); return q; }
+  card(b, i, p, grow = 1) { const n = this.cardOf[p], C = this.cardBatch, [w, h] = this.cards.size(n), [u, v] = this.cards.cell(n), q = C.push(b, i, w, h * grow, 1); C.picture(q, u, v); }
 
   // buildings of chunks that are not loaded, and the towers beyond the map
   skyline(cam) {
@@ -298,7 +299,7 @@ export class Scenery {
         }
         if (pr.kind === 'tree') {
           if (wide) si[pr.tags.includes('conifer') || pr.id === 'cypress' ? 'cone' : 'tree'].push(b, i, pr.w, pr.h, pr.w);
-          if (!close && all && d2 < RT * RT) { const I = this.roundTrees, k = I.push(b, i, pr.w, pr.h, pr.w); I.uv[k * 2] = pr.cell[0]; I.uv[k * 2 + 1] = pr.cell[1]; }
+          if (!close && all && d2 < RT * RT) { const I = this.roundTrees, k = I.push(b, i, pr.w, pr.h, pr.w); I.picture(k, pr.cell[0], pr.cell[1]); }
         } else if (pr.kind === 'building' && pr.far && si[pr.far.shape] && (wide || (all && !close && d2 < RT * RT))) si[pr.far.shape].push(b, i, pr.far.w, pr.far.h, pr.far.d);
       }
     }
@@ -327,4 +328,4 @@ export class Scenery {
 }
 
 // carry a chunk instance's picture offset into a batch
-function cell(batch, q, b, i) { batch.uv[q * 2] = b.u[i * 2]; batch.uv[q * 2 + 1] = b.u[i * 2 + 1]; }
+function cell(batch, q, b, i) { batch.picture(q, b.u[i * 2], b.u[i * 2 + 1]); }

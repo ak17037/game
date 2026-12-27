@@ -26,7 +26,7 @@ export class HUD {
     this.track = race.track;
     this.settings = settings;
     this.t = 0;
-    this.slow = 0;
+    this.slow = 0; this.fast = 0;
     root.innerHTML = `
       <div class="hud-tower" id="tower"><div class="tower-head"><span id="lapLabel">LAP</span><b id="lapCount">1/5</b></div><div class="tower-sub"><span>POS</span><span>DRIVER</span><span>INTERVAL</span></div><ol id="towerList"></ol></div>
       <div class="hud-top">
@@ -90,7 +90,9 @@ export class HUD {
     this.lightCols = Array.from(this.el.startLights.children);
     this.map = $(root, '#minimap');
     this.g = $(root, '#gcanvas');
-    this.gTrail = [];
+    this.gTrail = new Float32Array(40); this.gAt = 0; // the last 20 points, overwritten in turn
+    // small pictures, drawn by the processor: the graphics card has better things to do
+    this.gx = this.g.getContext('2d', { willReadFrequently: true }); this.mapG = this.map.getContext('2d', { willReadFrequently: true });
     this.msgSeen = 0;
     this.bannerT = 0;
     this.buildMap();
@@ -141,7 +143,7 @@ export class HUD {
   }
 
   drawMap() {
-    const c = this.map, g = c.getContext('2d'), race = this.race, tr = this.track;
+    const c = this.map, g = this.mapG, race = this.race, tr = this.track;
     g.clearRect(0, 0, c.width, c.height);
     g.drawImage(this.mapBg, 0, 0);
     // yellow sectors
@@ -167,7 +169,7 @@ export class HUD {
   }
 
   drawG(v) {
-    const c = this.g, g = c.getContext('2d'), W = c.width, R = W / 2 - 6;
+    const c = this.g, g = this.gx, W = c.width, R = W / 2 - 6;
     g.clearRect(0, 0, W, W);
     g.strokeStyle = 'rgba(255,255,255,0.12)'; g.lineWidth = 1;
     for (const r of [1, 2, 3]) { g.beginPath(); g.arc(W / 2, W / 2, R * r / 3, 0, Math.PI * 2); g.stroke(); }
@@ -175,9 +177,9 @@ export class HUD {
     // +lat (left) shown to the left: the dot moves the way the body is pushed
     const gx = W / 2 + Math.max(-3, Math.min(3, v.gLat)) / 3 * R;
     const gy = W / 2 + Math.max(-3, Math.min(3, v.gLong)) / 3 * R;
-    this.gTrail.push([gx, gy]); if (this.gTrail.length > 40) this.gTrail.shift();
+    const T = this.gTrail, k0 = this.gAt++ % 20; T[k0 * 2] = gx; T[k0 * 2 + 1] = gy;
     g.strokeStyle = 'rgba(46,230,197,0.35)'; g.lineWidth = 2; g.beginPath();
-    this.gTrail.forEach(([x, y], k) => (k ? g.lineTo(x, y) : g.moveTo(x, y))); g.stroke();
+    for (let n = Math.min(20, this.gAt), k = 0; k < n; k++) { const j = (this.gAt - n + k) % 20; if (k) g.lineTo(T[j * 2], T[j * 2 + 1]); else g.moveTo(T[j * 2], T[j * 2 + 1]); } g.stroke();
     g.fillStyle = '#2ee6c5'; g.beginPath(); g.arc(gx, gy, 5, 0, Math.PI * 2); g.fill();
   }
 
@@ -205,7 +207,22 @@ export class HUD {
   update(dt, extra = {}) {
     const race = this.race, e = race.player, v = e.vehicle, s = this.settings;
     this.t += dt;
-    // ---------------------------------------------------- fast (every frame)
+    if (this.bannerT > 0) { this.bannerT -= dt; if (this.bannerT <= 0) setCls(this.el.banner, 'banner'); }
+    // start lights: at once, they decide the start
+    if (race.phase === 'lights' || race.phase === 'grid') {
+      setCls(this.el.startLights, 'start-lights show');
+      for (let k = 0; k < this.lightCols.length; k++) setCls(this.lightCols[k], k < race.lights ? 'sl-col on' : 'sl-col');
+    } else if (this.el.startLights._c === 'start-lights show') {
+      for (const col of this.lightCols) setCls(col, 'sl-col');
+      this.lightsHide = (this.lightsHide || 0) + dt;
+      if (this.lightsHide > 0.9) { setCls(this.el.startLights, 'start-lights'); this.lightsHide = 0; }
+    }
+    // ---------------------------------------------------- fast (20 Hz)
+    // Every change makes the browser paint the panels again, on the thread that also
+    // feeds the graphics card. Faster than this no figure can be read anyway.
+    this.fast -= dt; this.slow -= dt;
+    if (this.fast > 0) return;
+    this.fast = Math.max(0, this.fast + 1 / 20);
     const spd = Math.round(speedUnit(v.speed, s.units));
     setText(this.el.speed, String(spd));
     const gear = v.shiftTimer > 0 ? v.targetGear : v.gear;
@@ -218,29 +235,15 @@ export class HUD {
     const frac = (v.rpm - start) / (eng.redline - start);
     const n = v.p.ev ? 0 : Math.round(Math.max(0, Math.min(1, frac)) * 12);
     const flash = frac >= 1 && Math.floor(this.t * 14) % 2 === 0;
-    this.shiftLeds.forEach((led, k) => setCls(led, flash ? 'on blue' : k < n ? (k < 4 ? 'on green' : k < 8 ? 'on red' : 'on blue') : ''));
+    for (let k = 0; k < this.shiftLeds.length; k++) setCls(this.shiftLeds[k], flash ? 'on blue' : k < n ? (k < 4 ? 'on green' : k < 8 ? 'on red' : 'on blue') : '');
     setCls(this.el.gear, 'gear' + (frac >= 1 && !v.p.ev ? ' shift' : ''));
 
     // lap time and delta
     const lapT = race.phase === 'green' || race.phase === 'chequered' ? Math.max(0, race.time - e.lapStart) : 0;
     setText(this.el.lapTime, e.finished ? formatTime(e.lastLap) : formatTime(lapT));
-    this.drawG(v);
-    if (this.bannerT > 0) { this.bannerT -= dt; if (this.bannerT <= 0) setCls(this.el.banner, 'banner'); }
-
-    // start lights
-    if (race.phase === 'lights' || race.phase === 'grid') {
-      setCls(this.el.startLights, 'start-lights show');
-      this.lightCols.forEach((col, k) => setCls(col, 'sl-col' + (k < race.lights ? ' on' : '')));
-    } else if (this.el.startLights._c === 'start-lights show') {
-      this.lightCols.forEach((col) => setCls(col, 'sl-col'));
-      this.lightsHide = (this.lightsHide || 0) + dt;
-      if (this.lightsHide > 0.9) { setCls(this.el.startLights, 'start-lights'); this.lightsHide = 0; }
-    }
-
-    // ---------------------------------------------------- slow (~12 Hz)
-    this.slow -= dt;
+    // ---------------------------------------------------- slow (10 Hz: every second time)
     if (this.slow > 0) return;
-    this.slow = 1 / 12;
+    this.slow = 1 / 11;
     setText(this.el.rpm, String(Math.round(v.rpm / 10) * 10));
     // lap counter
     if (race.timeTrial) { setText(this.el.lapLabel, 'LAP'); setText(this.el.lapCount, String(Math.max(1, e.lap + 1))); }
@@ -315,6 +318,7 @@ export class HUD {
     setText(this.el.dmg, dmg > 0.03 ? `DMG ${Math.round(dmg * 100)}%` : '');
     setText(this.el.fps, (s.showFps || extra.stats) && extra.fps ? `${extra.fps} FPS · ${extra.quality || ""} ${extra.res || 100}%${extra.stats ? `\n${extra.stats}` : ''}` : '');
     this.drawMap();
+    this.drawG(v);
     // hint
     let hint = '';
     if (race.phase === 'grid' || race.phase === 'lights') hint = 'Hold <kbd>S</kbd> brake + <kbd>W</kbd> throttle · release the brake when the lights go out';

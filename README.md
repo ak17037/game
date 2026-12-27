@@ -42,6 +42,7 @@ Source layout: `src/core` (vehicle physics, track, AI, race control, save data),
 
 `src/render/env.js` holds the quality table (what Low, Medium, High and Ultra switch on) and the
 frame-rate guard, which sheds effects when frames run long and gives them back when there is time.
+Without a chosen preset, a short speed test of the graphics card picks one (`gpu.js`).
 The scene is drawn at a share of the screen's resolution and put together over several frames, so the
 picture on screen always has the screen's full resolution.
 
@@ -50,7 +51,11 @@ picture on screen always has the screen's full resolution.
 | Sharpness: temporal anti-aliasing and upscaling; texture detail | `post/temporal.js`, `sharp.js` |
 | Frame: resolve, mist, bloom, sun rays, depth of field, motion blur, haze, grading | `post/` |
 | Colour profile for each time of day and weather | `looks.js` |
-| Cascaded sun shadows | `shadows.js` |
+| Cascaded sun shadows: the world's maps are kept, the cars' maps drawn every frame | `shadows.js` |
+| All cars of the field in one set of draw calls | `fleet.js` |
+| Data rewritten while driving, in three copies so that the driver never waits | `rotating.js` |
+| Even frames on screens faster than 75 Hz | `pacer.js` |
+| Terrain and tyre walls cut into tiles | `tiles.js` |
 | Asphalt, turf, stone, paint; lamp light at night | `surface/` |
 | Sea, ponds, streams, puddles and the ripple simulation | `water/` |
 | Car reflections and door mirrors | `reflections.js` |
@@ -73,7 +78,7 @@ others. World code must not call `Math.random()`.
 What is drawn each frame is narrowed down in steps: region, then 96 m tile, then object, each tested
 against the view, the tunnel portals and a skyline of what nearer buildings and hills hide. What is
 left is drawn at one of several levels of detail that dissolve into each other, down to pictures.
-Press `I` in a race for the numbers.
+Press `I` in a race for the numbers, `F3` for the cost of a frame (CPU, GPU, draw calls, programs).
 
 ### World assets
 

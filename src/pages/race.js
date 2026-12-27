@@ -11,6 +11,7 @@ import { buildWorld } from '../render/world.js';
 import { buildCar, loadCarModels } from '../render/carModel.js';
 import { SkidMarks, Rain } from '../render/effects.js';
 import { CarPictures } from '../render/carPictures.js';
+import { CarFleet } from '../render/fleet.js';
 import { ParticlePool, pools } from '../render/pool.js';
 import { Reflections, mirrorMaterial } from '../render/reflections.js';
 import { Steam, Motes, HeatHaze, softUniforms } from '../render/atmosphere.js';
@@ -18,6 +19,8 @@ import { CarMotion } from '../render/motion.js';
 import { puddleAt } from '../render/surface/road.js';
 import { lampLit } from '../render/surface/lampMap.js';
 import { PhotoMode } from '../game/photo.js';
+import { DevOverlay } from '../game/devOverlay.js';
+import { Pacer } from '../render/pacer.js';
 import { packed } from '../render/pack.js';
 import { worldKit } from '../render/structures/kit.js';
 import { loadBake } from '../render/scenery/bakedLight.js';
@@ -89,7 +92,7 @@ const models = new Map();
 let skids, smoke, sparks, spray, rain, ghost = null, lineMesh = null;
 let paused = false, finished = false, started = false, finishScheduled = false;
 let flash = 0;
-let fxScene = null, steam = null, motes = null, haze = null, motion = null, photo = null, drops = null, debris = null, carPics = null;
+let fxScene = null, steam = null, motes = null, haze = null, motion = null, photo = null, drops = null, debris = null, carPics = null, fleet = null, fleetAt = [], pacer = null, dev = null;
 const assistState = {};
 
 async function init() {
@@ -122,24 +125,47 @@ async function init() {
   await loadCarModels(race.entries.map((e) => e.car.id));
   for (const e of race.entries) {
     const m = buildCar(e.car, { ...(e.isPlayer ? colors : null), body: e.color, accent: e.accent }, e.number, { rearWing: e.setup.rearWing, headlight: e.isPlayer && (night || wet), live: e.isPlayer, mirrors: e.isPlayer && R?.mirrors ? { targets: R.mirrors.map((k) => k.rt), materials: R.mirrors.map((k) => mirrorMaterial(k.rt)) } : null });
+    m.root.rotation.order = 'YXZ';
+    models.set(e, m);
+  }
+  { // the hypercars of the field are drawn together; one with a finish of its own stays apart
+    const all = race.entries.filter((e) => models.get(e).supercar), look = (e) => { const { baseColor, pearlColor, ...p } = models.get(e).mats.paint.userData.paint; return JSON.stringify(Object.entries(p).filter(([, v]) => typeof v === 'number').sort()); };
+    const common = all.length ? look(all[all[0].isPlayer && all.length > 1 ? 1 : 0]) : '', list = all.filter((e) => look(e) === common);
+    if (list.length > 1) { fleet = env.fleet = new CarFleet(env.scene, list, models, { shadows: env.shadows, reflective: R ? (quality === 'low' || quality === 'medium' ? 2 : 1) : 0 }); fleetAt = race.entries.map((e) => list.indexOf(e)); }
+  }
+  for (const e of race.entries) {
+    const m = models.get(e);
     if (R?.texture) env.reflect(m.root, R.texture);
     m.root.traverse((o) => { if (o.isMesh) for (const mt of [].concat(o.material)) { if (night) lampLit(mt); const users = carMats.get(mt) || carMats.set(mt, new Set()).get(mt); users.add(m); } });
-    m.root.rotation.order = 'YXZ';
     m.root.traverse((o) => { if (o.isMesh && !o.material.transparent) o.renderOrder = -3; }); // in front of nearly everything: draw first
     env.scene.add(m.root);
-    models.set(e, m);
   }
   for (const m of models.values()) m.inLight = { value: new THREE.Vector4(1, 0, 0, 0) };
   for (const [mt, users] of carMats) indoorLit(mt, { probe: !!R?.texture && mt.envMap === R.texture, noSun: !night && (!wet || !env.shadows.castShadow), own: users.size === 1 ? [...users][0].inLight : null });
+  if (fleet) {
+    if (R?.texture) env.reflect(fleet.group, R.texture);
+    if (night) for (const mt of fleet.materials) lampLit(mt);
+    fleet.indoor((mt) => ({ probe: !!R?.texture && mt.envMap === R.texture, noSun: !night && (!wet || !env.shadows.castShadow) }));
+  }
   { // cars move on their own: the temporal pass follows each inside its box
     const b = new THREE.Box3(), s = new THREE.Vector3(), I = new THREE.Matrix4(), M4 = new THREE.Matrix4();
     for (const m of models.values()) { m.root.updateMatrixWorld(true); I.copy(m.root.matrixWorld).invert(); b.makeEmpty(); m.root.traverse((o) => { if (!o.isMesh || (o.material.transparent && !o.castShadow)) return; o.geometry.boundingBox || o.geometry.computeBoundingBox(); b.union(o.geometry.boundingBox.clone().applyMatrix4(M4.multiplyMatrices(I, o.matrixWorld))); }); b.getSize(s); const half = new THREE.Vector3(Math.min(s.x / 2, 1.25) + 0.05, Math.min(b.max.y, 1.6) / 2 + 0.02, Math.min(s.z / 2, 3) + 0.05); env.pipeline.temporal.movers.push({ root: m.root, half, mid: new THREE.Vector3(0, half.y + 0.03, (b.max.z + b.min.z) / 2) }); }
   }
-  env.shadows.movers = [...models.values()].map((m) => m.root); env.shadows.statics = env.scene.children.filter((o) => !o.isLight && !env.shadows.movers.includes(o));
+  { // what throws the cars' shadows, kept apart from the standing world
+    const S = env.shadows, list = [];
+    race.entries.forEach((e, i) => { const m = models.get(e); if (fleetAt[i] >= 0 && fleet.casts) m.root.traverse((o) => { o.castShadow = false; }); else list.push(m.root); });
+    if (fleet?.casts) list.push(...fleet.casts.map((c) => c.m));
+    // one plain shadow material per kind of mesh: sharing three.js' single one makes it
+    // look for another shader whenever the kind changes from one caster to the next
+    const depth = () => new THREE.MeshDepthMaterial({ colorWrite: false }), plain = { I: depth(), B: depth(), M: depth() };
+    env.scene.traverse((o) => { if (o.isMesh && o.castShadow && !o.customDepthMaterial && [].concat(o.material).every((m) => !(m.alphaTest > 0) && !m.alphaMap)) o.customDepthMaterial = plain[o.isInstancedMesh ? 'I' : o.isBatchedMesh ? 'B' : 'M']; });
+    S.cars.children = list; S.hidden = [...models.values()].map((m) => m.root); if (fleet) S.hidden.push(fleet.group);
+    const scenery = S.onCascade; S.onCascade = (i, v) => { scenery?.(i, v); fleet?.onCascade(i); };
+  }
   if (race.entries.length > 1) carPics = new CarPictures(env.renderer, env.scene, race.entries, models, night);
   await step('Particles, skid marks and weather…', 0.82);
   const fx = settings.particles !== false;
-  skids = new SkidMarks(env.scene, quality === 'low' ? 1500 : 4000);
+  skids = new SkidMarks(env.scene, quality === 'low' ? 1500 : 4000, race.entries.length * 4);
   // every short-lived thing comes from a pool; limits follow the quality level
   const share = !fx ? 0.15 : quality === 'low' ? 0.5 : quality === 'medium' ? 0.8 : quality === 'ultra' ? 1.5 : 1.1, lim = (n) => Math.round(n * share);
   smoke = new ParticlePool(fxScene, { kind: 'puff', name: 'smoke', start: 96, limit: lim(800) });
@@ -165,6 +191,7 @@ async function init() {
   input = new Input(settings);
   audio = new AudioEngine(settings, { theme: trackDef.theme, night, wet, seed: worldSeed });
   hud = new HUD(document.getElementById('hud'), race, settings);
+  pacer = new Pacer({ enabled: settings.pacing !== false, slow: env.integrated }); dev = new DevOverlay(env, pacer);
   bindInput();
   resize();
   window.addEventListener('resize', resize);
@@ -177,7 +204,7 @@ async function init() {
   await yieldTask('controls');
   await precompile();
   window.__hr = {
-    race, track, env, world, rig, models, hud, audio, input, settings, fx: { skids, smoke, sparks, spray, steam, motes, haze, motion, fxScene }, photo, buildCar, loadCarModels,
+    race, track, env, world, rig, models, pacer, dev, hud, audio, input, settings, fx: { skids, smoke, sparks, spray, steam, motes, haze, motion, fxScene }, photo, buildCar, loadCarModels,
     tick: (sec, h = 1 / 60) => { for (let t = 0; t < sec; t += h) tick(h); },
     // simulation only (no rendering), for automated driving checks
     sim: (sec, h = 1 / 60, each) => { for (let t = 0; t < sec; t += h) { simulate(h); if (each) each(t); } },
@@ -307,6 +334,7 @@ async function precompile() {
   env.render(rig.camera, { dt: 0, shutter: 0.4 }); // also builds shadow-depth and post-processing programs
   if (other) { other.mats.paint.transparent = false; other.mats.paint.opacity = 1; }
   for (const o of hidden) o.visible = false;
+  for (const m of models.values()) m.trim?.();
   world.scenery.dirty = true; // visibility was forced above: refill on the next frame
   if (env.reflections) env.reflections.full = true;
 }
@@ -536,7 +564,9 @@ function syncModels(dt) {
     if (!v.p.ev && v.limiter > 0.05) flame = Math.max(flame, 0.6);
     if (!v.p.ev && v.controls.throttle < 0.05 && v.rpm > v.p.engine.redline * 0.7 && Math.random() < 0.08) { flame = Math.max(flame, 0.7); if (e.isPlayer) audio.oneShot('pop', 0.35); }
     const detail = carDetail(m, e.isPlayer, camDist(ps.x, ps.z) * zoom);
-    if (detail === PICTURE) { m.root.visible = false; carPics.add(at, ps.x, ps.y, ps.z, ps.yaw); } else { m.setDetail(detail); m.update(v, { night, wet, flame }); }
+    const f = fleetAt[at] ?? -1, shared = f >= 0 && detail > 0 && detail < PICTURE && !v.ghost;
+    if (f >= 0) fleet.set(f, shared ? detail : -1);
+    if (detail === PICTURE) { m.root.visible = false; carPics.add(at, ps.x, ps.y, ps.z, ps.yaw); } else { m.setDetail(shared ? -1 : detail); m.update(v, { night, wet, flame }); }
     // ghosting cars (recovered / pit lane) fade slightly
     if (e.vehicle.ghost !== m._ghost) {
       m._ghost = e.vehicle.ghost;
@@ -564,10 +594,10 @@ function wheelEffects(dt) {
   const wet = WEATHER[weatherId].wet > 0;
   // smoke and spray are unlit sprites: darken them to the scene's light level
   const lum = env.night ? 0.2 : WEATHER[weatherId].cloud > 0.7 ? 0.62 : 1;
-  for (const e of race.entries) {
-    const v = e.vehicle;
+  for (let n = 0; n < race.entries.length; n++) {
+    const e = race.entries[n], v = e.vehicle;
     const d = camDist(v.x, v.z);
-    if (d > 220) { for (let i = 0; i < 4; i++) skids.add(e.id + i, 0, 0, 0, 0, 0, 0); continue; }
+    if (d > 220) { for (let i = 0; i < 4; i++) skids.add(n * 4 + i, 0, 0, 0, 0, 0, 0); continue; }
     const sinY = Math.sin(v.yaw), cosY = Math.cos(v.yaw);
     const fzNom = v.mass * 9.81 / 4;
     for (let i = 0; i < 4; i++) {
@@ -580,7 +610,7 @@ function wheelEffects(dt) {
       let skidI = Math.max(slipI, lockI) * (v.speed > 2 ? 1 : 0);
       if (loose && v.speed > 2) skidI = Math.max(skidI, 0.35);
       const col = loose ? DIRT[w.surface] : [0.03, 0.03, 0.035];
-      skids.add(e.id + i, x, v.y, z, dirX, dirZ, skidI * (wet && !loose ? 0.4 : 1), 0.3, col);
+      skids.add(n * 4 + i, x, v.y, z, dirX, dirZ, skidI * (wet && !loose ? 0.4 : 1), 0.3, col);
       // tyre smoke from sliding rubber
       if (!loose && !wet && w.slipV > 4 && w.slip > 1.15 && Math.random() < 0.55) {
         const a = clamp((w.slipV - 4) / 12, 0.1, 0.55);
@@ -711,15 +741,18 @@ function finishRace() {
 }
 
 // ------------------------------------------------------------------ main loop
+let cpuMs = 0; // the game's own time per frame, smoothed
 let last = performance.now(), fpsAcc = 0, fpsN = 0, fps = 0, wallT = 0;
 function frame(now) {
   requestAnimationFrame(frame);
   if (!race) return;
+  if (started && !pacer.due(now)) return;
   let dt = (now - last) / 1000; last = now;
   // before the start the scene sits still behind the blurred briefing card:
   // draw it only when something changes instead of 60 times a second
   if (!started) { if (!needsRender) return; needsRender = false; dt = 0; }
   if (started && !paused && document.visibilityState === 'visible') {
+    pacer.note(dt * 1000, Math.max(env.dyn.gpu * 1.15, cpuMs)); env.budget = pacer.budget;
     env.adapt(dt * 1000, settings.dynamicRes !== false);
     if (env.downgraded && !env._told && race.time > 8 && env.dyn.shed.length >= 2) {
       // tell the driver once the guard has had to give up more than the first effect
@@ -727,7 +760,8 @@ function frame(now) {
       race.message(`Holding 60 fps: ${env.dyn.shed.join(', ')} reduced. A lower preset in Settings runs smoother on this graphics card.`, 'info');
     }
   }
-  tick(clamp(dt, 0, 0.05), now);
+  const t0 = performance.now(); tick(clamp(dt, 0, 0.05), now);
+  const cpu = performance.now() - t0; cpuMs += (cpu - cpuMs) * 0.08; dev.frame(dt * 1000, cpu, now);
 }
 
 function simulate(dt) {
@@ -783,7 +817,7 @@ function tick(dt, now = performance.now()) {
   // particles
   const scale = window.innerHeight / (2 * Math.tan(THREE.MathUtils.degToRad(rig.camera.fov) / 2));
   if (!paused) { const floor = pv.y + 0.03; smoke.update(dt); sparks.update(dt, floor); debris.update(dt, floor); drops.update(dt); if (spray) spray.update(dt); }
-  if (rain && !paused) rain.update(dt, rig.camera.position, { x: pv.vx, z: pv.vz });
+  if (rain && !paused) rain.update(dt, rig.camera.position, pv.vx, pv.vz);
   // world animation, lights and flags
   tmpV.set(ps.x, ps.y, ps.z);
   env.followShadow(tmpV);

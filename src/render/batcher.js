@@ -41,6 +41,9 @@ export class StaticBatches {
         mesh = new THREE.BatchedMesh(near.length, v, n, first.material); mesh.sortObjects = false;
         const ids = near.map((g, k) => [mesh.addGeometry(g), far[k] ? mesh.addGeometry(far[k]) : -1]), one = new THREE.Matrix4();
         const cellsOf = ids.map(([a], k) => { const i = mesh.addInstance(a); mesh.setMatrixAt(i, one); near[k].computeBoundingSphere(); return { i, near: ids[k][0], far: ids[k][1], s: near[k].boundingSphere.clone(), coarse: false, on: true }; });
+        // every section already stands in its place, so the table that says which matrix
+        // belongs to which draw never matters: send it once, not in every pass of every frame
+        const table = mesh._indirectTexture; table.needsUpdate = true; Object.defineProperty(table, 'needsUpdate', { set() { /* see above */ } });
         this.list.push({ mesh, cells: cellsOf }); this.stats.sections += cellsOf.length; for (const g of [...near, ...far]) g?.dispose();
       }
       mesh.castShadow = first.castShadow; mesh.receiveShadow = first.receiveShadow; mesh.renderOrder = first.renderOrder; mesh.name = `static-${first.material.name || 'batch'}`; mesh.matrixAutoUpdate = false; root.add(mesh); this.stats.batches++;
