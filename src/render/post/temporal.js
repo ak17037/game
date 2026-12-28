@@ -34,7 +34,7 @@ export const GATHER = `${HEAD}layout(location = 0) out highp vec4 outMean; layou
 layout(location = 2) out highp vec4 outSpread;
 #endif
 uniform sampler2D tColor; uniform highp sampler2D tDepth, tBefore; uniform vec4 uLow; uniform vec2 uJit, uJitBefore; uniform mat4 uReproj;
-uniform int uCars; uniform mat4 uCarIn[${CARS}], uCarOut[${CARS}]; uniform vec3 uCarMid[${CARS}], uCarHalf[${CARS}]; uniform float uCarNew[${CARS}], uCabin;
+uniform int uCars; uniform mat4 uCarIn[${CARS}], uCarOut[${CARS}]; uniform vec3 uCarMid[${CARS}], uCarHalf[${CARS}]; uniform float uCarNew[${CARS}], uCabin; uniform vec4 uCarAt[${CARS}]; // uCarAt: where on the picture a car is (middle, half size)
 #define C(X, Y) enc(texelFetch(tColor, clamp(b + ivec2(X, Y), ivec2(0), top), 0).rgb)
 #define D(X, Y) texelFetch(tDepth, clamp(b + ivec2(X, Y), ivec2(0), top), 0).r
 void main(){
@@ -57,7 +57,7 @@ void main(){
   if (z.x < min(near, front)) { near = z.x; from = vec2(-1.0); } if (z.y < min(near, front)) { near = z.y; from = vec2(1.0, -1.0); } if (z.z < min(near, front)) { near = z.z; from = vec2(-1.0, 1.0); } if (z.w < min(near, front)) { near = z.w; from = vec2(1.0); }
   vec4 ndc = vec4((gl_FragCoord.xy - uJit + from) * uLow.zw * 2.0 - 1.0, near * 2.0 - 1.0, 1.0), was = uReproj * ndc;
   float anew = 0.0;
-  if (near < 1.0) for (int i = 0; i < uCars; i++) { vec4 q = uCarIn[i] * ndc; q.xyz /= q.w; if (all(lessThan(abs(q.xyz - uCarMid[i]), uCarHalf[i]))) { was = uCarOut[i] * vec4(q.xyz, 1.0); anew = uCarNew[i]; break; } }
+  if (near < 1.0) for (int i = 0; i < uCars; i++) { vec2 e = abs(ndc.xy - uCarAt[i].xy) - uCarAt[i].zw; if (max(e.x, e.y) > 0.0) continue; vec4 q = uCarIn[i] * ndc; q.xyz /= q.w; if (all(lessThan(abs(q.xyz - uCarMid[i]), uCarHalf[i]))) { was = uCarOut[i] * vec4(q.xyz, 1.0); anew = uCarNew[i]; break; } }
   vec3 dev = sqrt(max(m2 - m1 * m1, 0.0));
 #ifdef LDR
   outMean = vec4(rgb(m1), sqrt(max(dev.x, max(dev.y, dev.z)))); // the spread rides along: one look-up less for every finished pixel
@@ -141,7 +141,7 @@ export class Temporal {
     this.movers = [];
     this.fresh = new Float32Array(CARS); this.cabin = 0;
     this.pos = new THREE.Vector3(1e9, 0, 0); this.dir = new THREE.Vector3(); this.d = new THREE.Vector3();
-    this.in = Array.from({ length: CARS }, () => new THREE.Matrix4()); this.out = Array.from({ length: CARS }, () => new THREE.Matrix4()); this.mid = Array.from({ length: CARS }, () => new THREE.Vector3()); this.half = Array.from({ length: CARS }, () => new THREE.Vector3());
+    this.in = Array.from({ length: CARS }, () => new THREE.Matrix4()); this.out = Array.from({ length: CARS }, () => new THREE.Matrix4()); this.mid = Array.from({ length: CARS }, () => new THREE.Vector3()); this.half = Array.from({ length: CARS }, () => new THREE.Vector3()); this.at = Array.from({ length: CARS }, () => new THREE.Vector4()); this.box = new THREE.Vector4();
   }
   // shift the camera by part of a pixel; call after() once everything is drawn
   before(camera, w, h, scale) {
@@ -149,13 +149,20 @@ export class Temporal {
     const e = camera.projectionMatrix.elements; this.p8 = e[8]; this.p9 = e[9]; e[8] -= this.jit.x * 2 / w; e[9] -= this.jit.y * 2 / h; camera.projectionMatrixInverse.copy(camera.projectionMatrix).invert();
   }
   after(camera) { const e = camera.projectionMatrix.elements; e[8] = this.p8; e[9] = this.p9; camera.projectionMatrixInverse.copy(camera.projectionMatrix).invert(); }
+  // the part of the picture that a car's box covers, a little generous; all of it when the
+  // box reaches behind the camera
+  bound(vp, c, out) {
+    let x0 = 9, x1 = -9, y0 = 9, y1 = -9; const m = this.m.multiplyMatrices(vp, c.root.matrixWorld), q = this.box;
+    for (let k = 0; k < 8; k++) { q.set(c.mid.x + (k & 1 ? c.half.x : -c.half.x), c.mid.y + (k & 2 ? c.half.y : -c.half.y), c.mid.z + (k & 4 ? c.half.z : -c.half.z), 1).applyMatrix4(m); if (q.w < 0.05) { out.set(0, 0, 9, 9); return; } const x = q.x / q.w, y = q.y / q.w; x0 = Math.min(x0, x); x1 = Math.max(x1, x); y0 = Math.min(y0, y); y1 = Math.max(y1, y); }
+    out.set((x0 + x1) / 2, (y0 + y1) / 2, (x1 - x0) / 2 + 0.01, (y1 - y0) / 2 + 0.01);
+  }
   // vp: this frame's view-projection without the shift, prev: the last one's
   // returns true after a cut, when nothing old can be used
   motion(vp, prev, camera) {
     this.inv.copy(vp).invert(); this.reproj.multiplyMatrices(prev, this.inv); camera.getWorldDirection(this.d);
     const cut = this.reset || camera.position.distanceTo(this.pos) > 14 || this.d.dot(this.dir) < 0.6; this.reset = false; this.pos.copy(camera.position); this.dir.copy(this.d);
     let n = 0; const near = this.movers.filter((c) => { const e = c.root.matrixWorld.elements, p = camera.position; return c.root.visible && (!c.on || c.on()) && (c.far = c.first ? -c.first : (e[12] - p.x) ** 2 + (e[13] - p.y) ** 2 + (e[14] - p.z) ** 2) < 9000; }).sort((a, b) => a.far - b.far);
-    for (const c of near) { if (n === CARS) break; this.in[n].copy(c.root.matrixWorld).invert().multiply(this.inv); this.out[n].multiplyMatrices(prev, c.last ??= c.root.matrixWorld.clone()); this.mid[n].copy(c.mid); this.half[n].copy(c.half); this.fresh[n] = c.fresh ? c.fresh() : 0; n++; }
+    for (const c of near) { if (n === CARS) break; this.in[n].copy(c.root.matrixWorld).invert().multiply(this.inv); this.out[n].multiplyMatrices(prev, c.last ??= c.root.matrixWorld.clone()); this.mid[n].copy(c.mid); this.half[n].copy(c.half); this.fresh[n] = c.fresh ? c.fresh() : 0; this.bound(vp, c, this.at[n]); n++; }
     for (const c of this.movers) (c.last ??= new THREE.Matrix4()).copy(c.root.matrixWorld); this.cars = n; return cut;
   }
 }

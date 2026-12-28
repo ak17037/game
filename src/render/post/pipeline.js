@@ -82,7 +82,7 @@ export class Pipeline {
     this.shader('resolve', S.RESOLVE, { ...cam(), tColor: U(null), tAO: U(null), uAOPx: U(v2()), uAOAmount: U(0.85), uMist: U(new THREE.Vector4(0, 0.35, 0, 0)), uMistColor: U(new THREE.Color()), uSunColor: U(new THREE.Color()), uSunDir: U(this.sunDir), uCamPos: U(new THREE.Vector3()) }, rd);
     if (this.temporal) {
       const T = this.temporal, both = { tColor: U(null), uLow: U(new THREE.Vector4()), uJit: U(T.jit) };
-      this.shader('gather', GATHER, { ...both, tDepth: { value: this.scene.depthTexture }, uReproj: U(T.reproj), tBefore: U(null), uJitBefore: U(T.jitBefore), uCars: U(0), uCarIn: U(T.in), uCarOut: U(T.out), uCarMid: U(T.mid), uCarHalf: U(T.half), uCarNew: U(T.fresh), uCabin: U(0) });
+      this.shader('gather', GATHER, { ...both, tDepth: { value: this.scene.depthTexture }, uReproj: U(T.reproj), tBefore: U(null), uJitBefore: U(T.jitBefore), uCars: U(0), uCarIn: U(T.in), uCarOut: U(T.out), uCarMid: U(T.mid), uCarHalf: U(T.half), uCarAt: U(T.at), uCarNew: U(T.fresh), uCabin: U(0) });
       this.shader('temporal', TEMPORAL, { ...both, tHist: U(null), tMean: U(null), tSpread: U(null), tMove: U(null), uOut: U(new THREE.Vector4()), uReset: U(1), uTight: U(1.7), uTick: tick });
       if (this.f.slim) { this.shader('gatherL', GATHER, this.mat.gather.uniforms, { LDR: 1 }); this.shader('temporalL', TEMPORAL, this.mat.temporal.uniforms, { LDR: 1 }); }
     }

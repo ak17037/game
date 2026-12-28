@@ -42,6 +42,7 @@ import { page } from '../core/pages.js';
 import { City } from '../core/roam/city.js';
 import { RoamSession } from '../core/roam/session.js';
 import { buildRoam, loadCityKit } from '../render/roam/world.js';
+import { CityLife, loadLife } from '../render/life/index.js';
 
 for (const a of document.querySelectorAll('a[data-page]')) a.setAttribute('href', page(a.dataset.page));
 
@@ -74,7 +75,7 @@ const worldSeed = getWorldSeed();
 const kitLoad = location.protocol === 'file:' ? Promise.resolve(null) : worldKit().catch((e) => { console.warn('world kit not loaded:', e?.message || e); return null; });
 const bakeLoad = location.protocol === 'file:' ? Promise.resolve(null) : loadBake(assetBase()).catch(() => null);
 const scanLoad = fetchScans(settings, QUALITY[resolveQuality(settings.quality, settings.gpu)].scans);
-const cityKit = roam ? loadCityKit() : null;
+const cityKit = roam ? loadCityKit() : null, lifeLoad = roam ? loadLife(settings) : null;
 let trackDef = roam ? { id: 'roam', name: 'Free Roam', theme: 'city', generated: true, defaultTime: 'golden', tunnels: [] } : trackById(trackId);
 const car = carById(save0.garage.carId);
 const colors = save0.garage.colors[car.id] || { body: car.color, accent: car.accent };
@@ -105,7 +106,7 @@ const models = new Map();
 let skids, smoke, sparks, spray, rain, ghost = null, lineMesh = null;
 let paused = false, finished = false, started = false, finishScheduled = false;
 let flash = 0;
-let fxScene = null, steam = null, motes = null, haze = null, motion = null, flames = null, photo = null, drops = null, debris = null, carPics = null, fleet = null, fleetAt = [], pacer = null, dev = null;
+let fxScene = null, steam = null, motes = null, haze = null, motion = null, flames = null, photo = null, drops = null, debris = null, carPics = null, fleet = null, fleetAt = [], life = null, pacer = null, dev = null;
 const assistState = {};
 
 async function init() {
@@ -175,6 +176,10 @@ async function init() {
     const mine = models.get(race.player), C = mine.cockpit, V3 = (x, y, z) => new THREE.Vector3(x, y, z);
     if (C) env.pipeline.temporal.movers.push({ root: C.face.root, first: 3, on: () => C.on, mid: C.face.mid, half: C.face.half, fresh: () => C.display.fresh }, { root: C.wheel, first: 2, on: () => C.on, mid: V3(0, 0, -0.03), half: V3(0.225, 0.225, 0.095) }, { root: C.shell, first: 1, on: () => C.on, mid: V3(0, 0.86, (mine.bounds.zF + mine.bounds.zR) / 2), half: V3(1.22, 0.60, (mine.bounds.zF - mine.bounds.zR) / 2 + 0.1) });
   }
+  if (roam) { // traffic, people and the changing lights of the city
+    life = new CityLife({ scene: env.scene, city: track, models: await lifeLoad, q: env.q.life, settings, night, wet, shadows: env.shadows, scenery: world.scenery, noSun: !night && (!wet || !env.shadows.castShadow) });
+    race.life = life; env.attachLife(life); env.pipeline.temporal?.movers.push(...life.movers);
+  }
   { // what throws the cars' shadows, kept apart from the standing world
     const S = env.shadows, list = [];
     race.entries.forEach((e, i) => { const m = models.get(e); if (fleetAt[i] >= 0 && fleet.casts) m.root.traverse((o) => { o.castShadow = false; }); else list.push(m.root); });
@@ -183,6 +188,7 @@ async function init() {
     // look for another shader whenever the kind changes from one caster to the next
     const depth = () => new THREE.MeshDepthMaterial({ colorWrite: false }), plain = { I: depth(), B: depth(), M: depth() };
     env.scene.traverse((o) => { if (o.isMesh && o.castShadow && !o.customDepthMaterial && [].concat(o.material).every((m) => !(m.alphaTest > 0) && !m.alphaMap)) o.customDepthMaterial = plain[o.isInstancedMesh ? 'I' : o.isBatchedMesh ? 'B' : 'M']; });
+    if (life) list.push(...life.casters);
     S.cars.children = list; S.hidden = [...models.values()].map((m) => m.root); if (fleet) S.hidden.push(fleet.group);
     const scenery = S.onCascade; S.onCascade = (i, v) => { scenery?.(i, v); fleet?.onCascade(i); };
   }
@@ -225,12 +231,12 @@ async function init() {
   rig.update(0.016, race.player.vehicle, pose(race.player), models.get(race.player), {});
   syncModels(0);
   const ps0 = pose(race.player);
-  await world.scenery.prime(rig.camera, tmpV.set(ps0.x, ps0.y, ps0.z), yieldTask);
+  await world.scenery.prime(rig.camera, tmpV.set(ps0.x, ps0.y, ps0.z), yieldTask); life?.prime(rig.camera, race.player.vehicle);
   env.applyEnv();
   await yieldTask('controls');
   await precompile();
   window.__hr = {
-    race, track, env, world, rig, models, pacer, dev, hud, audio, input, settings, fx: { skids, smoke, sparks, spray, steam, motes, haze, motion, flames, fxScene }, photo, buildCar, loadCarModels,
+    race, track, env, world, rig, models, life, pacer, dev, hud, audio, input, settings, fx: { skids, smoke, sparks, spray, steam, motes, haze, motion, flames, fxScene }, photo, buildCar, loadCarModels,
     tick: (sec, h = 1 / 60) => { for (let t = 0; t < sec; t += h) tick(h); },
     // simulation only (no rendering), for automated driving checks
     sim: (sec, h = 1 / 60, each) => { for (let t = 0; t < sec; t += h) { simulate(h); if (each) each(t); } },
@@ -304,7 +310,7 @@ function airEffects(dt, scale) {
 // hidden objects (exhaust flames, far LODs, brake glow) and the faded paint of
 // a recovering car would otherwise compile mid-race and freeze a frame.
 async function precompile() {
-  const hidden = [], cool = world.scenery.warm?.();
+  const hidden = [], cool = world.scenery.warm?.(), still = life?.warm();
   // (smoke, sparks and the rest wait in a scene of their own)
   for (const s of [env.scene, fxScene]) s.traverse((o) => { if (!o.visible) { hidden.push(o); o.visible = true; } });
   const other = [...models.values()].find((m) => m !== models.get(race.player));
@@ -363,7 +369,7 @@ async function precompile() {
   if (other) { other.mats.paint.transparent = false; other.mats.paint.opacity = 1; }
   for (const o of hidden) o.visible = false;
   for (const m of models.values()) m.trim?.();
-  cool?.();
+  cool?.(); still?.();
   world.scenery.dirty = true; // visibility was forced above: refill on the next frame
   if (env.reflections) env.reflections.full = true;
 }
@@ -660,6 +666,12 @@ function onImpact(e, speed, x, z) {
   if (e.isPlayer) flash = Math.min(0.5, speed * 0.03);
 }
 
+// traffic and people, and the horns that are heard of them
+function updateLife(dt) {
+  life.update(dt, rig.camera, race.player.vehicle); const E = life.traffic.events, m = rig.camera.matrixWorld.elements;
+  for (const e of E) { const d = camDist(e.x, e.z); if (e.type === 'horn' && d < 90) { audio.hornPitch = e.pitch; audio.oneShot('horn', e.k / (1 + (d / 14) ** 2) ** 0.7, ((e.x - rig.camera.position.x) * m[0] + (e.z - rig.camera.position.z) * m[2]) / Math.max(d, 1)); } } E.length = 0;
+}
+
 function camDist(x, z) { const c = rig.camera.position; return Math.hypot(c.x - x, c.z - z); }
 
 const DIRT = { [SURF.GRASS]: [0.36, 0.34, 0.22], [SURF.GRAVEL]: [0.62, 0.56, 0.45], [SURF.RUNOFF]: [0.5, 0.5, 0.5] };
@@ -871,6 +883,7 @@ function sceneryStats() {
     `${(1000 / Math.max(1, fps)).toFixed(1)} ms frame · ${env.dyn?.gpu ? `${env.dyn.gpu.toFixed(1)} ms GPU · ` : ''}${f.cpuMs.toFixed(1)} ms submit · ${f.calls} draw calls · ${kilo(f.triangles)} triangles`,
     `chunks ${s.visibleChunks}/${s.chunks} · ${kilo(s.drawn)} of ${kilo(s.loaded)} instances · ${kilo(s.hidden + s.hiddenTiles)} hidden behind others · ${kilo(s.cards)} pictures · road pieces ${world.batches.stats.seen}/${world.batches.stats.sections}`,
     `shadows ${sh.calls} calls ${sh.ms.toFixed(1)} ms · reflections ${f.reflectCalls} calls ${f.reflectMs.toFixed(1)} ms · particles ${live}/${room} slots`,
+    ...(life ? [`traffic ${life.stats.carsDrawn}/${life.stats.cars} · people ${life.stats.peopleDrawn}/${life.stats.people} (${life.stats.full} with a skeleton) · ${life.stats.ms.toFixed(2)} ms`] : []),
     `${mem.geometries} geometries (packed ${(packed.before / 1048576).toFixed(1)} → ${(packed.after / 1048576).toFixed(1)} MB) · ${mem.textures} textures${heap}`,
   ].join('\n');
 }
@@ -895,7 +908,7 @@ function tick(dt, now = performance.now()) {
   tmpV.set(ps.x, ps.y, ps.z);
   env.followShadow(tmpV);
   tunnelLight(paused ? 0 : dt);
-  world.scenery.update(rig.camera, tmpV, paused ? 0 : dt, world.tunnels);
+  world.scenery.update(rig.camera, tmpV, paused ? 0 : dt, world.tunnels); if (life) updateLife(paused || !started ? 0 : dt);
   world.water.update(paused ? 0 : dt, env, rig.camera, tmpV);
   world.batches.update(rig.camera, world.tunnels, world.scenery.horizon);
   airEffects(paused ? 0 : dt, scale); drawFlames();

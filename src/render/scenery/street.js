@@ -8,7 +8,8 @@ const W1 = cell(C.white), WHITE = [1, 1, 1];
 const lods = (fn) => [0, 1].map((lod) => { const g = new Geo(); fn(g, lod); return g.build(); });
 const P = (id, kind, w, d, h, fn, extra = {}) => ({ id, kind, tags: [kind], w, d, h, lods: lods(fn), ...extra });
 
-export function streetPrototypes(theme) {
+// live: the traffic lights change (render/life/), so the lamps of the posts are dark glass
+export function streetPrototypes(theme, { live = false } = {}) {
   const col = (g, c, t = 0) => g.paint(c, t);
   const list = [
     // ---------------------------------------------------------------- lamps
@@ -24,7 +25,7 @@ export function streetPrototypes(theme) {
     P('signRound', 'sign', 0.7, 0.1, 2.8, (g, lod) => { col(g, 0x8b9094); g.tube(0, -0.4, 0, 0.035, 0.035, 3, 4, W1); const r = signRect(0), n = lod ? 8 : 14, um = (r[0] + r[2]) / 2, vm = (r[1] + r[3]) / 2, h = (r[2] - r[0]) / 2; col(g, 0xffffff); g.cell = 1; for (let k = 0; k < n; k++) { const a = (k / n) * 6.2832, b = ((k + 1) / n) * 6.2832, i0 = g.vert([Math.cos(a) * 0.36, 2.45 + Math.sin(a) * 0.36, 0.05], [0, 0, 1], um + Math.cos(a) * h * 0.95, vm + Math.sin(a) * h * 0.95, 1); g.vert([Math.cos(b) * 0.36, 2.45 + Math.sin(b) * 0.36, 0.05], [0, 0, 1], um + Math.cos(b) * h * 0.95, vm + Math.sin(b) * h * 0.95, 1); g.vert([0, 2.45, 0.05], [0, 0, 1], um, vm, 1); g.i.push(i0, i0 + 1, i0 + 2); } g.cell = 0; }),
     P('signTri', 'sign', 0.8, 0.1, 2.8, (g) => { col(g, 0x8b9094); g.tube(0, -0.4, 0, 0.035, 0.035, 3, 4, W1); col(g, 0xffffff); g.cell = 1; g.tri([-0.45, 2.05, 0.05], [0.45, 2.05, 0.05], [0, 2.85, 0.05], signRect(4)); g.cell = 0; }),
     P('signPlate', 'sign', 0.7, 0.1, 2.8, (g) => { col(g, 0x8b9094); g.tube(0, -0.4, 0, 0.035, 0.035, 3, 4, W1); g.box(0, 2.08, 0, 0.72, 0.72, 0.03, W1); col(g, 0xffffff); g.cell = 1; g.wall(-0.35, 0.04, 0.35, 0.04, 2.1, 2.78, signRect(8)); g.cell = 0; }),
-    P('trafficLight', 'sign', 0.4, 3.4, 5.6, (g, lod) => { col(g, 0x2b2f33); g.tube(0, -0.4, 0, 0.1, 0.08, 6, lod ? 4 : 6, W1); g.box(0, 5.45, 1.6, 0.1, 0.12, 3.2, W1); for (const [z, y] of [[3, 4.45], [0.24, 2.4]]) { col(g, 0x16181a); g.box(0, y, z, 0.34, 1.05, 0.34, W1); [[0xff3a2a, 0.72], [0x5a4210, 0.4], [0x12402a, 0.08]].forEach(([c, o]) => { col(g, c); for (const s of [1, -1]) g.wall(s * 0.175, z + s * 0.11, s * 0.175, z - s * 0.11, y + o, y + o + 0.24, o > 0.7 ? cell(C.glow) : W1); }); } }),
+    P('trafficLight', 'sign', 0.4, 3.4, 5.6, (g, lod) => { col(g, 0x2b2f33); g.tube(0, -0.4, 0, 0.1, 0.08, 6, lod ? 4 : 6, W1); g.box(0, 5.45, 1.6, 0.1, 0.12, 3.2, W1); for (const [z, y] of [[3, 4.45], [0.24, 2.4]]) { col(g, 0x16181a); g.box(0, y, z, 0.34, 1.05, 0.34, W1); [[live ? 0x2a0c09 : 0xff3a2a, 0.72], [live ? 0x2a1f08 : 0x5a4210, 0.4], [live ? 0x08210f : 0x12402a, 0.08]].forEach(([c, o]) => { col(g, c); for (const s of [1, -1]) g.wall(s * 0.175, z + s * 0.11, s * 0.175, z - s * 0.11, y + o, y + o + 0.24, o > 0.7 && !live ? cell(C.glow) : W1); }); } }),
     // ---------------------------------------------------------------- furniture
     P('bench', 'prop', 1.8, 0.7, 0.9, (g) => { col(g, 0x8a5f3a); g.box(0, 0.42, 0, 1.8, 0.07, 0.5, cell(C.planks)); g.box(0, 0.62, -0.24, 1.8, 0.32, 0.06, cell(C.planks)); col(g, 0x2f3336); for (const x of [-0.7, 0.7]) g.box(x, 0, 0, 0.08, 0.44, 0.46, W1, { top: null }); }),
     P('bin', 'prop', 0.5, 0.5, 1, (g, lod) => { col(g, 0x2e4a3c); g.tube(0, 0, 0, 0.22, 0.27, 0.9, lod ? 5 : 8, W1); col(g, 0x1c1f21); g.tube(0, 0.9, 0, 0.29, 0.12, 0.14, lod ? 5 : 8, W1, { cap: true }); }),

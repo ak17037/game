@@ -549,7 +549,7 @@ function within(s, a, b, L) { return a <= b ? s >= a && s <= b : s >= a || s <= 
 function fmt(t) { const m = Math.floor(t / 60), s = t - m * 60; return `${m}:${s.toFixed(3).padStart(6, '0')}`; }
 
 // 2D oriented-box overlap (separating axis test) between two vehicles.
-function obb(A, B) {
+export function obb(A, B) {
   const boxes = [A, B].map((v) => {
     const s = Math.sin(v.yaw), c = Math.cos(v.yaw);
     return { x: v.x, z: v.z, f: [s, c], l: [c, -s], hl: v.car.dims.length / 2 - 0.05, hw: v.car.dims.width / 2 - 0.08 };
@@ -575,7 +575,7 @@ function obb(A, B) {
   return { n: nrm, pen: minPen, cx: cp[0], cz: cp[1], frontA, frontB, impact: 0 };
 }
 
-function resolve(A, B, h) {
+export function resolve(A, B, h) {
   const n = h.n;
   const mA = A.mass, mB = B.mass;
   const IA = mA * A.p.yawRadius ** 2, IB = mB * B.p.yawRadius ** 2;

@@ -16,7 +16,7 @@ export function catalogue(geo = null) {
     id, kind: k.kind, tags: k.tags, w: k.w, d: k.d, h: k.h, kit: true, far: k.kind === 'building' ? { shape: 'block', w: k.w, h: k.solid, d: k.d } : null,
     lods: geo ? [geo[`${id}_0`], geo[`${id}_1`] || geo[`${id}_0`]] : [],
   }));
-  return [...buildingPrototypes('city').filter((p) => OWN.has(p.id)), ...kit, ...treePrototypes('city'), ...plantPrototypes('city'), ...streetPrototypes('city'), ...homePrototypes()];
+  return [...buildingPrototypes('city').filter((p) => OWN.has(p.id)), ...kit, ...treePrototypes('city'), ...plantPrototypes('city'), ...streetPrototypes('city', { live: true }), ...homePrototypes()];
 }
 // what the plan and the worker need to know of them
 export const sizes = (protos) => protos.map(({ id, kind, tags, w, d, h, kit, front, spread }) => ({ id, kind, tags: tags || [], w, d, h, kit: !!kit, front: front || 0, spread: spread || 0 }));

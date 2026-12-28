@@ -17,13 +17,15 @@ export class RoamSession extends Race {
   // distance and top speed are all there is to keep
   score(e, dt) { const v = e.vehicle; if (v.speed > 0.3) e.driven += v.speed * dt; e.dist = e.driven; e.topSpeed = Math.max(e.topSpeed, v.speed); e.maxG = Math.max(e.maxG, Math.hypot(v.gLat, v.gLong)); }
   aeroInteraction() { for (const e of this.entries) { e.vehicle.tow = 0; e.vehicle.drsOpen = e.vehicle.drsAvailable = false; } }
+  // the city's traffic (life/traffic.js) meets the player at the pace of the physics
+  collisions() { this.life?.traffic.physics(1 / 240, this.player.vehicle, this.events); }
   updateFlags() {}
   updatePositions() { this.order = this.entries; }
   pitLogic() {}
 
   // back on the nearest road, repaired
   recoverCar(e) {
-    const v = e.vehicle, r = this.track.rescue(v.x, v.z, v.yaw); this.put(v, r.x, r.y, r.z, r.yaw); for (const k in v.damage) if (typeof v.damage[k] === 'number') v.damage[k] = 0; v.damagePull = 0;
+    const v = e.vehicle, r = this.track.rescue(v.x, v.z, v.yaw); this.put(v, r.x, r.y, r.z, r.yaw); for (const k in v.damage) if (typeof v.damage[k] === 'number') v.damage[k] = 0; v.damagePull = 0; this.life?.traffic.makeRoom(r.x, r.z);
     this.message('Back on the road, car repaired', 'info');
   }
 }

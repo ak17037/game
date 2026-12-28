@@ -115,6 +115,33 @@ the sea on one side.
 | Chunks streamed around the camera, at most one handed to the graphics card per frame | `src/render/roam/stream.js` |
 | Land, water, street materials; the scenery renderer with the city's catalogue | `src/render/roam/` |
 
+#### Traffic and people
+
+Free Roam's streets have traffic, pedestrians and working traffic lights. The behaviour has no
+three.js in it, so it can be checked without a browser; the drawing is separate.
+
+| Part | Where |
+| --- | --- |
+| Lanes, turns, signals, pavements and crossings, worked out from the city plan | `src/core/roam/life/network.js` |
+| Cars: follow lanes, keep their distance, give way, avoid the player, crash and recover | `src/core/roam/life/traffic.js` |
+| People: stroll, wait at crossings, jump clear of the player's car | `src/core/roam/life/walkers.js` |
+| Cars on screen: one draw call per model and level of detail; wheels and lamps in the shader | `src/render/life/cars.js` |
+| People on screen: skeletons for the nearest, a texture of bone matrices for all others | `src/render/life/crowd.js` |
+| Budget, signal lamps, contact shadows, headlamp beams | `src/render/life/index.js` |
+
+How many there are follows from the quality level (`life` in `QUALITY`, `src/render/env.js`) and the
+Traffic and Pedestrians settings (Off, Few, Normal, Many). The frame-rate guard halves both when
+frames run long. The models and animations are made by Blender from code:
+
+```
+blender -b --factory-startup -P tools/life/cars.py      # assets/life/cars.glb
+blender -b --factory-startup -P tools/life/people.py    # assets/life/people.glb: 6 characters, idle, walk, run
+node tools/city/life.mjs --seed 17037 42                # jams? red lights? does anybody touch a pedestrian?
+```
+
+Add `-- --preview <folder>` to either Blender command to render preview pictures. Opened from
+disk, the page has no traffic or people, as it has no Blender kit.
+
 Scenery density and Scenery distance in Settings apply to the city too. Opened from disk, the page
 builds chunks itself and does without the Blender kit and the tunnel.
 

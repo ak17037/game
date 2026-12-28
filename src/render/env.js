@@ -36,11 +36,16 @@ import { scans } from './surface/scans.js';
 //   scans    photographed surfaces (surface/scans.js): 0 none, 1 plain, 2 + close-range detail
 //            and no visible repeat; rooms: rooms behind windows; decals: metres of road per mark
 //   steam    puffs per source; lights: real lamp lights at night
+//   life     Free Roam's traffic and people (render/life/): how many cars there are at most and
+//            within which distance (m), where they change to a simpler model; the same for
+//            people, how many of them have a whole skeleton and how near; how far off they
+//            throw shadows; cars whose motion the temporal pass knows; how far behind the
+//            camera cars are drawn for the mirrors. Settings scale the numbers or switch them off
 export const QUALITY = {
-  low:    { pr: 1.25, scale: [0.75, 0.38], draw: 420e3, bias: -0.7, aniso: 2, samples: 0, shadow: null, bloomDiv: 0, bloomLevels: 4, ao: 0, mist: false, rays: 0, velocity: false, haze: false, dof: false, dofTaps: 16, flames: { discs: 4, range: 60, flash: false }, probe: null, mirror: null, road: 0, relief: 0, water: 0, scans: 0, rooms: false, decals: 0, steam: 0, lights: 2 },
-  medium: { pr: 1.5, scale: [0.80, 0.38], draw: 430e3, bias: -0.8, aniso: 4, samples: 0, shadow: 'medium', bloomDiv: 6, bloomLevels: 3, ao: 0, mist: true, rays: 8, velocity: false, haze: false, dof: false, dofTaps: 20, flames: { discs: 5, range: 110, flash: false }, probe: [128, 6], mirror: 4, road: 3, relief: 1, water: 1, scans: 1, rooms: false, decals: 20, steam: 10, lights: 4 },
-  high:   { pr: 1.5, scale: [1, 0.55], draw: 0, bias: -0.5, aniso: 8, samples: 0, shadow: 'high', bloomDiv: 2, bloomLevels: 5, ao: 8, mist: true, rays: 4, velocity: true, haze: true, dof: true, dofTaps: 24, flames: { discs: 7, range: 180, flash: true }, probe: [128, 1], mirror: 1, road: 12, relief: 4, water: 2, scans: 2, rooms: true, decals: 13, steam: 18, lights: 6 },
-  ultra:  { pr: 2, scale: [1, 0.55], draw: 0, bias: -0.5, aniso: 16, samples: 4, shadow: 'ultra', bloomDiv: 2, bloomLevels: 6, ao: 14, mist: true, rays: 3, velocity: true, haze: true, dof: true, dofTaps: 36, flames: { discs: 9, range: 260, flash: true }, probe: [256, 1], mirror: 1, road: 22, relief: 7, water: 2, scans: 2, rooms: true, decals: 10, steam: 28, lights: 8 },
+  low:    { pr: 1.25, scale: [0.75, 0.38], draw: 420e3, bias: -0.7, aniso: 2, samples: 0, shadow: null, bloomDiv: 0, bloomLevels: 4, ao: 0, mist: false, rays: 0, velocity: false, haze: false, dof: false, dofTaps: 16, flames: { discs: 4, range: 60, flash: false }, probe: null, mirror: null, road: 0, relief: 0, water: 0, scans: 0, rooms: false, decals: 0, steam: 0, lights: 2, life: { cars: 26, reach: 160, carLod: [10, 32], people: 34, walk: 70, lod: [6, 16], full: 0, near: 0, shade: 0, movers: 0, around: 0 } },
+  medium: { pr: 1.5, scale: [0.80, 0.38], draw: 430e3, bias: -0.8, aniso: 4, samples: 0, shadow: 'medium', bloomDiv: 6, bloomLevels: 3, ao: 0, mist: true, rays: 8, velocity: false, haze: false, dof: false, dofTaps: 20, flames: { discs: 5, range: 110, flash: false }, probe: [128, 6], mirror: 4, road: 3, relief: 1, water: 1, scans: 1, rooms: false, decals: 20, steam: 10, lights: 4, life: { cars: 64, reach: 210, carLod: [17, 48], people: 90, walk: 95, lod: [9, 26], full: 3, near: 12, shade: 38, movers: 3, around: 45 } },
+  high:   { pr: 1.5, scale: [1, 0.55], draw: 0, bias: -0.5, aniso: 8, samples: 0, shadow: 'high', bloomDiv: 2, bloomLevels: 5, ao: 8, mist: true, rays: 4, velocity: true, haze: true, dof: true, dofTaps: 24, flames: { discs: 7, range: 180, flash: true }, probe: [128, 1], mirror: 1, road: 12, relief: 4, water: 2, scans: 2, rooms: true, decals: 13, steam: 18, lights: 6, life: { cars: 92, reach: 270, carLod: [28, 85], people: 150, walk: 130, lod: [16, 45], full: 6, near: 18, shade: 60, movers: 5, around: 70 } },
+  ultra:  { pr: 2, scale: [1, 0.55], draw: 0, bias: -0.5, aniso: 16, samples: 4, shadow: 'ultra', bloomDiv: 2, bloomLevels: 6, ao: 14, mist: true, rays: 3, velocity: true, haze: true, dof: true, dofTaps: 36, flames: { discs: 9, range: 260, flash: true }, probe: [256, 1], mirror: 1, road: 22, relief: 7, water: 2, scans: 2, rooms: true, decals: 10, steam: 28, lights: 8, life: { cars: 124, reach: 330, carLod: [40, 120], people: 220, walk: 170, lod: [24, 70], full: 10, near: 26, shade: 90, movers: 5, around: 90 } },
 };
 
 // A surface seen edge-on far away now and then works out as "not a number". The wet road
@@ -318,7 +323,7 @@ export class Environment {
   restore() {
     const d = this.dyn, P = this.pipeline, back = {
       'close-up surface detail': () => { scans.fine.value = 1; },
-      bloom: () => { P.on.bloom = !!P.f.bloomDiv; }, 'scenery detail': () => this.scenery?.reduce(1), reflections: () => { if (this.reflections) this.reflections.level = 1; },
+      bloom: () => { P.on.bloom = !!P.f.bloomDiv; }, 'city life': () => this.life?.reduce(1), 'scenery detail': () => this.scenery?.reduce(1), reflections: () => { if (this.reflections) this.reflections.level = 1; },
       'sun shafts': () => { P.on.rays = !!P.f.rays; }, 'lens effects': () => { P.on.velocity = !!P.f.velocity; P.on.haze = !!P.f.haze; }, 'ambient occlusion': () => { P.on.ao = !!P.f.ao; },
     };
     d.tried ??= new Set();
@@ -364,6 +369,7 @@ export class Environment {
     if (this.reflections && this.reflections.level > 0.5 && !d.shed.includes('reflections')) return shed('reflections', () => this.reflections.reduce());
     if (this.shadows.castShadow && !this.shadows.cheap) return shed('shadow detail', () => this.shadows.economy());
     if (scans.level > 1 && scans.fine.value) return shed('close-up surface detail', () => { scans.fine.value = 0; });
+    if (this.life && !d.shed.includes('city life')) return shed('city life', () => this.life.reduce(0.5));
     if (this.scenery && !d.shed.includes('scenery detail')) return shed('scenery detail', () => this.scenery.reduce(0.62));
     if (on.bloom) return shed('bloom', () => { on.bloom = false; });
     if (this.scale > d.floor + 0.01) return scaleTo(d.floor);
@@ -375,6 +381,9 @@ export class Environment {
     this.scenery = scenery;
     if (scenery && this.dyn.shed.includes('scenery detail')) scenery.reduce(0.62);
   }
+
+  // traffic and people of Free Roam: the guard can halve them
+  attachLife(life) { this.life = life; if (life && this.dyn.shed.includes('city life')) life.reduce(0.5); }
 
   // An integrated chip has a number of pixels to spend, not a share of the screen
   fit(w, h) {
