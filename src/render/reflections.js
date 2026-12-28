@@ -73,7 +73,8 @@ export class Reflections {
     }
     if (probeDue) {
       if (mirrorDue && env.scenery?.around) env.scenery.around(true, false);
-      off(car.root); env.fleet?.round(true, false); env.scene.backgroundIntensity = 1 / env.skyGain; // the visible sky is dimmed, reflections want the real one
+      for (const o of car.root.children) if (!o.isLight) off(o); // its headlight stays: with one light less three.js looks for other shaders for the whole world, twice a frame
+      env.fleet?.round(true, false); env.scene.backgroundIntensity = 1 / env.skyGain; // the visible sky is dimmed, reflections want the real one
       const C = this.cam, at = car.root.position, n = this.full ? 6 : 1; C.position.set(at.x, at.y + 0.9, at.z);
       for (let k = 0; k < n; k++) {
         const f = this.face = (this.face + 1) % 6, [d2, u] = FACES[f]; this.look.fromArray(d2).add(C.position); this.up.fromArray(u);

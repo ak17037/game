@@ -22,7 +22,7 @@ export function roadDecals(track, seed, { wet = false, gap = 13 } = {}) {
     for (let r = 0; r < rows; r++) for (let c = 0; c < 2; c++) { const a = k0 + r * 3 + c; idx.push(a, a + 3, a + 1, a + 1, a + 3, a + 4); }
   }
   const g = new THREE.BufferGeometry(); g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3)); g.setAttribute('normal', new THREE.Float32BufferAttribute(nor, 3)); g.setAttribute('uv', new THREE.Float32BufferAttribute(uv, 2)); g.setIndex(idx);
-  const m = new THREE.MeshStandardMaterial({ map: scans.tex.decal_a, transparent: true, depthWrite: false, side: THREE.DoubleSide, envMapIntensity: wet ? 0.8 : 0.28, polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -2, opacity: 0.9 }); m.name = 'road-decals';
+  const m = new THREE.MeshStandardMaterial({ map: scans.tex.decal_a, transparent: true, depthWrite: false, side: THREE.DoubleSide, forceSinglePass: true, envMapIntensity: wet ? 0.8 : 0.28, polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -2, opacity: 0.9 }); m.name = 'road-decals';
   patch(m, 'road-decal', (sh) => {
     sh.uniforms.uDecalB = { value: scans.tex.decal_b };
     let f = `uniform sampler2D uDecalB;\n${FRAME}\n${sh.fragmentShader}`;
