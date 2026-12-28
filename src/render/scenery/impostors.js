@@ -13,7 +13,8 @@ const VERT = 'attribute vec4 aFlag; attribute vec3 color; varying vec2 vU; varyi
 const FRAG = {
   color: 'varying vec2 vU; varying vec3 vC; uniform sampler2D tMap; void main() { gl_FragColor = vec4( sqrt( texture2D( tMap, vU ).rgb * vC ), 1.0 ); }',
   shape: 'varying vec3 vN; varying float vT; void main() { gl_FragColor = vec4( normalize( vN ) * 0.5 + 0.5, 0.25 + 0.75 * vT ); }',
-  glow: 'varying vec2 vU; uniform sampler2D tMap; void main() { gl_FragColor = vec4( texture2D( tMap, vU ).rgb, 1.0 ); }',
+  // uKit: the picture has no glow of its own; its window panes are told by its alpha
+  glow: 'varying vec2 vU; uniform sampler2D tMap; uniform float uKit; void main() { vec4 c = texture2D( tMap, vU ); float on = step( 0.45, fract( sin( dot( floor( vU * 150.0 ), vec2( 12.9898, 78.233 ) ) ) * 43758.5453 ) ); gl_FragColor = vec4( mix( c.rgb, vec3( 0.62, 0.44, 0.22 ) * c.a * on, uKit ), 1.0 ); }',
 };
 
 export class Impostors {
@@ -25,10 +26,10 @@ export class Impostors {
     const keep = { t: renderer.getRenderTarget(), c: renderer.getClearColor(new THREE.Color()), a: renderer.getClearAlpha(), auto: renderer.autoClear, sm: renderer.shadowMap.autoUpdate };
     renderer.autoClear = false; renderer.shadowMap.autoUpdate = false;
     for (const kind of kinds) {
-      const rt = this.rt[kind], mat = new THREE.ShaderMaterial({ vertexShader: VERT, fragmentShader: FRAG[kind], uniforms: { tMap: { value: kind === 'glow' ? glow : map } }, side: THREE.DoubleSide, toneMapped: false });
+      const rt = this.rt[kind], mat = new THREE.ShaderMaterial({ vertexShader: VERT, fragmentShader: FRAG[kind], uniforms: { tMap: { value: kind === 'glow' ? glow : map }, uKit: { value: 0 } }, side: THREE.DoubleSide, toneMapped: false });
       renderer.setRenderTarget(rt); renderer.setClearColor(kind === 'shape' ? 0x808080 : 0x000000, 0); renderer.clear();
       items.forEach((it, n) => {
-        const r = Math.hypot(it.w, it.d) / 2 * 1.02, dist = 300; cam.left = -r; cam.right = r; cam.top = it.h * 1.01; cam.bottom = 0; cam.updateProjectionMatrix();
+        const r = Math.hypot(it.w, it.d) / 2 * 1.02, dist = 300; mat.uniforms.tMap.value = it.kit || (kind === 'glow' ? glow : map); mat.uniforms.uKit.value = it.kit ? 1 : 0; cam.left = -r; cam.right = r; cam.top = it.h * 1.01; cam.bottom = 0; cam.updateProjectionMatrix();
         holder.clear(); const undo = []; if (it.geometry) holder.add(new THREE.Mesh(it.geometry, mat)); else { it.root.updateMatrixWorld(true); it.root.traverse((o) => { if (!o.isMesh || !o.visible || [].concat(o.material)[0].transparent && kind === 'shape') return; const m = new THREE.Mesh(o.geometry, plain([].concat(o.material)[0], kind, it.paint)); m.matrixAutoUpdate = false; m.matrix.copy(it.inverse).multiply(o.matrixWorld); holder.add(m); undo.push(m.material); }); }
         for (let k = 0; k < VIEWS; k++) {
           const a = k / VIEWS * Math.PI * 2, cx = (n % PER_ROW) * VIEWS + k, cy = Math.floor(n / PER_ROW);

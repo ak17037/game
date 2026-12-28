@@ -34,10 +34,12 @@ starts in a window) and keeps its own saved game.
 | `tuning.html` | Car setup with live aero and balance readouts and a predicted lap |
 | `tracks.html` | Circuit guide: map, elevation, corners and records |
 | `race.html` | The race itself |
+| `roam.html` | Free Roam: an open city with no race |
 | `results.html` | Classification, lap chart, telemetry and stewards' decisions |
 | `profile.html` | Career stats, personal records and recent sessions |
 | `rules.html` | Rulebook and an explanation of the physics model |
 | `settings.html` | Graphics, assists, camera, controls and audio |
+| `credits.html` | Work by others in the game, with authors and licences |
 
 ## Develop
 
@@ -96,6 +98,34 @@ What is drawn each frame is narrowed down in steps: region, then 96 m tile, then
 against the view, the tunnel portals and a skyline of what nearer buildings and hills hide. What is
 left is drawn at one of several levels of detail that dissolve into each other, down to pictures.
 Press `I` in a race for the numbers, `F3` for the cost of a frame (CPU, GPU, draw calls, programs).
+
+### Free Roam
+
+`roam.html` is the race page (`src/pages/race.js`) without a race. The world seed lays out a city
+1.7 km across: a street grid with arterials, a highway loop with one tunnel, a park with a lake and
+the sea on one side.
+
+| Part | Where |
+| --- | --- |
+| Roads, with the same interface as `Track`, so the vehicle model drives on them unchanged | `src/core/roam/roads.js` |
+| Districts, buildings, street furniture, trees | `src/core/roam/city.js` |
+| Solid boxes: what cars collide with, what the camera stays in front of | `src/core/roam/solids.js` |
+| One 128 m chunk as plain arrays, built in a worker | `src/core/roam/chunk.js`, `src/workers/roam.js` |
+| A session without laps, rivals or rules | `src/core/roam/session.js` |
+| Chunks streamed around the camera, at most one handed to the graphics card per frame | `src/render/roam/stream.js` |
+| Land, water, street materials; the scenery renderer with the city's catalogue | `src/render/roam/` |
+
+Scenery density and Scenery distance in Settings apply to the city too. Opened from disk, the page
+builds chunks itself and does without the Blender kit and the tunnel.
+
+Part of the buildings come from the scene "drone City" by John C. (CC BY 3.0, see the Credits page).
+The source file is not in the repository: put it at `assets-src/drone-city.blend` to make the kit again.
+
+```
+blender -b --factory-startup --disable-autoexec assets-src/drone-city.blend -P tools/city/kit.py -- <temporary folder>
+node tools/textures/encode.mjs <temporary folder> <path of the Godot 4.7 console program> kit
+node tools/city/check.mjs --seed 17037 42       # repeatable? roads clear and connected? do walls stop cars?
+```
 
 ### Cars and cockpits
 

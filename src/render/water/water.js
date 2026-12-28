@@ -129,7 +129,8 @@ void main() {
   vec2 s = vec2( hrN( vR * 9.0 ) - 0.5, hrN( vR * 9.0 + 17.0 ) - 0.5 ) * 0.05 * ( 1.0 - pool );
   if ( dist < 40.0 ) s += rainRings( vW.xz, uTime ) * 0.09 * pool * uRain * ( 1.0 - dist / 40.0 );
   { vec2 u = ( vW.xz - uRipRect.xy ) * uRipRect.z; if ( u.x > 0.0 && u.y > 0.0 && u.x < 1.0 && u.y < 1.0 ) s += textureLod( uRip, u, 0.0 ).ba * pool; }
-  vec3 N = normalize( vec3( - s.x, 1.0, - s.y ) ), R = reflect( - V, N ); R.y = abs( R.y ) + ( 1.0 - pool ) * ( j - 0.3 ) * 0.10; float nv = max( dot( N, V ), 0.03 ), fres = 0.02 + 0.98 * pow( 1.0 - nv, 5.0 );
+  // on a slope the mirror tilts with the road, or its rays would run into the asphalt ahead
+  vec3 G = normalize( cross( dFdx( vW ), dFdy( vW ) ) ); G *= sign( G.y ); vec3 N = normalize( G + vec3( - s.x, 0.0, - s.y ) ), R = reflect( - V, N ); R -= 2.0 * min( dot( R, G ), 0.0 ) * G; R.y = R.y + ( 1.0 - pool ) * ( j - 0.3 ) * 0.10; float nv = max( dot( N, V ), 0.03 ), fres = 0.02 + 0.98 * pow( 1.0 - nv, 5.0 );
   float gain = fres * mix( 0.42, 1.0, pool ) * smoothstep( 0.2, 0.6, uIndoorRect.z > 0.0 ? indoor( vW ).x : 1.0 ); // tunnels stay dry
   if ( gain < 0.015 ) discard;
   vec3 d = normalize( ( viewMatrix * vec4( normalize( R ), 0.0 ) ).xyz ); float st = 0.22 + dist * 0.014, t = st * ( 0.4 + j ); vec4 hit = vec4( 0.0 );

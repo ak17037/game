@@ -1,4 +1,6 @@
-// node tools/textures/encode.mjs <folder from pack.py> [path of Godot 4.7 or later]
+// node tools/textures/encode.mjs <folder from pack.py> [path of Godot 4.7 or later] [kit]
+//
+// kit: only the atlas of Free Roam's buildings (tools/city/kit.py), into assets/city/.
 //
 // Pictures -> KTX2 (Basis Universal UASTC, Zstandard, all mip levels) in assets/surfaces/.
 // Surfaces that a material chooses between while drawing become the layers of one file.
@@ -9,13 +11,13 @@ import path from 'node:path';
 import { promisify } from 'node:util';
 import { zstdCompressSync, zstdDecompressSync, constants as Z } from 'node:zlib';
 
-const [from, godot = process.env.GODOT || 'godot'] = process.argv.slice(2), here = import.meta.dirname, out = path.join(here, '../../assets/surfaces'), run = promisify(execFile);
+const [from, godot = process.env.GODOT || 'godot', only] = process.argv.slice(2), here = import.meta.dirname, out = path.join(here, '../../assets', only === 'kit' ? 'city' : 'surfaces'), run = promisify(execFile);
 const tmp = path.join(tmpdir(), `hr-ktx-${process.pid}`); mkdirSync(tmp, { recursive: true }); mkdirSync(out, { recursive: true });
 writeFileSync(path.join(tmp, 'project.godot'), 'config_version=5\n');
 
-const FILES = [
+const FILES = (only === 'kit' ? [['kit_atlas', ['kit_atlas'], 'a']] : [
   ['road', ['road']], ['ground', ['ground0', 'ground1', 'ground2', 'ground3']], ['wall', [0, 1, 2, 3, 4, 5, 6, 7].map((k) => `wall${k}`)], ['decal', ['decal']], ['rooms', ['rooms'], 'a'],
-].flatMap(([name, parts, kinds = 'ab']) => [...kinds].map((k) => ({ name: `${name}_${k}`, parts: parts.map((p) => `${p}_${k}`), srgb: k === 'a' })));
+]).flatMap(([name, parts, kinds = 'ab']) => [...kinds].map((k) => ({ name: `${name}_${k}`, parts: parts.map((p) => `${p}_${k}`), srgb: k === 'a' })));
 
 // loss: how much noise the encoder may add to make the file smaller. Slopes take less
 async function encode(png, srgb) {

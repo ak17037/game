@@ -27,7 +27,8 @@ export class CameraRig {
     this.qa = new THREE.Quaternion(); this.qb = new THREE.Quaternion(); this.euler = new THREE.Euler(0, 0, 0, 'YXZ');
     // trackside camera positions
     this.tv = [];
-    for (let s = 0; s < track.length; s += 170) {
+    if (track.tvSpots) for (const [x, y, z] of track.tvSpots()) this.tv.push({ s: 0, pos: new THREE.Vector3(x, y, z) });
+    else for (let s = 0; s < track.length; s += 170) {
       const i = track.wrap(Math.round(s / track.ds));
       const side = track.curv[i] > 0 ? -1 : 1;
       const bar = side > 0 ? track.barL[i] : track.barR[i];
@@ -79,6 +80,7 @@ export class CameraRig {
       // instead of ending up inside a grandstand
       const t = this.track, q = t.project(this.pos.x, this.pos.z, v.q.i ?? -1, this.q ??= {}), lim = (q.lat > 0 ? t.barL : t.barR)[q.i] - 0.4, over = Math.abs(q.lat) - lim;
       if (over > 0) { const k = Math.sign(q.lat) * over; this.pos.x -= t.nx[q.i] * k; this.pos.z -= t.nz[q.i] * k; this.pos.y = Math.max(this.pos.y, pose.y + h + Math.min(1.6, over * 0.5)); }
+      t.clearSight?.(pose.x, pose.y, pose.z, this.pos); // in a city: in front of the wall behind the car
       // under a tunnel ceiling the camera stays below it, lamps and fans included
       const top = t.tunnel ? q.y + t.ceiling(q.i, q.lat) - 1.15 : Infinity; if (this.pos.y > top) this.pos.y = top;
       this.look.set(pose.x + Math.sin(this.yaw) * 4, pose.y + 0.9, pose.z + Math.cos(this.yaw) * 4);
@@ -112,7 +114,9 @@ export class CameraRig {
       // TV: nearest trackside camera ahead of or just behind the car
       const s = v.q.s;
       let best = this.tv[0], bd = Infinity;
-      for (const c of this.tv) {
+      if (this.track.tvSpots) { // in a city: the nearest one, kept until another is clearly nearer
+        for (const c of this.tv) { const d = Math.hypot(c.pos.x - pose.x, c.pos.z - pose.z) * (c === this.tvCam ? 0.7 : 1); if (d < bd) { bd = d; best = c; } }
+      } else for (const c of this.tv) {
         let d = c.s - s; const L = this.track.length;
         if (d < -L / 2) d += L; if (d > L / 2) d -= L;
         const score = d > -60 && d < 120 ? Math.abs(d - 30) : 1e9;

@@ -28,7 +28,7 @@ export function mountNav(active) {
       <a class="btn primary small nav-cta" href="${page('race')}" title="Start the configured event">Race now <span class="arrow">→</span></a>
     </header>`);
   document.body.prepend(nav);
-  const foot = h(`<footer class="footer"><span>Horizon Run · ${esc(d.profile.name)} #${d.profile.number}</span><span>Physics 240 Hz · Magic-formula tyres · Ground-effect aero</span></footer>`);
+  const foot = h(`<footer class="footer"><span>Horizon Run · ${esc(d.profile.name)} #${d.profile.number}</span><span>Physics 240 Hz · Magic-formula tyres · Ground-effect aero</span><a href="${page('credits')}">Credits</a></footer>`);
   document.body.append(foot);
 }
 

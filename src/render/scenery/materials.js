@@ -171,7 +171,23 @@ function leafFragment(sh, { night, uniforms }) {
   sh.fragmentShader = f;
 }
 
-export function sceneryMaterials({ renderer, city, foliage, night, wet, sway, steps = 1, wind = 0.5 }) {
+// Buildings of the Blender kit (Free Roam): photographs, in which alpha marks the glass.
+// They are small photographs, so near the camera the grain of a scanned wall is laid over
+// them; at night the rooms behind some of them are lit.
+function kitFragment(sh, { night, detail }) {
+  const X = detail && scans.level ? scans.tex : null; if (X) sh.uniforms.uWallA = { value: X.wall_a }; if (night) Object.assign(sh.uniforms, lampUniforms);
+  sh.vertexShader = `varying vec4 vKit; varying vec3 vKitN;\n${after(sh.vertexShader, '#include <begin_vertex>', 'vKit = vec4( position, 0.0 ); vKitN = normal;\n#ifdef USE_INSTANCING\n	vKit.w = fract( sin( dot( floor( instanceMatrix[ 3 ].xz ), vec2( 0.137, 0.311 ) ) ) * 43758.5453 );\n#endif')}`;
+  let f = `varying float vBake; varying float vRise; varying vec4 vKit; varying vec3 vKitN;\n${X ? 'uniform sampler2DArray uWallA;' : ''}\n${night ? LAMP_PARS : ''}\n${sh.fragmentShader}`;
+  f = after(f, '#include <map_fragment>', `	float ktGlass = smoothstep( 0.35, 0.75, sampledDiffuseColor.a ), ktAlong = abs( vKitN.x ) > abs( vKitN.z ) ? vKit.z : vKit.x;
+	${X ? `{ float d = length( vViewPosition ), k = ( 1.0 - smoothstep( 26.0, 60.0, d ) ) * ( 1.0 - ktGlass ); vec2 q = abs( vKitN.y ) > 0.7 ? vKit.xz : vec2( ktAlong, vKit.y ); vec3 g = texture( uWallA, vec3( q / 2.3, 0.0 ) ).rgb; if ( k > 0.0 ) diffuseColor.rgb *= mix( vec3( 1.0 ), vec3( dot( g, vec3( 0.333 ) ) ) / 0.45, k * 0.9 ); }` : ''}`);
+  f = after(f, '#include <roughnessmap_fragment>', '	roughnessFactor = mix( roughnessFactor, 0.55, ktGlass ); // no mirror: the outline of a pane in so small a photo is only a guess');
+  if (night) f = after(f, '#include <emissivemap_fragment>', `	{ vec2 room = floor( vec2( ktAlong / 2.7 + 40.0, vKit.y / 3.1 ) ); float h = fract( sin( dot( room, vec2( 12.9898, 78.233 ) ) + vKit.w * 91.7 + ( abs( vKitN.x ) > 0.5 ? 3.1 : 0.0 ) ) * 43758.5453 );
+	  totalEmissiveRadiance += ktGlass * step( 0.58, h ) * mix( vec3( 1.0, 0.70, 0.38 ), vec3( 0.80, 0.88, 1.0 ), step( 0.93, h ) ) * ( 0.25 + 0.75 * fract( h * 17.0 ) ) * 0.8; }`);
+  if (night) f = after(f, '#include <lights_fragment_end>', '	reflectedLight.indirectDiffuse += material.diffuseColor * lampLight( vHrWorld, vRise );');
+  sh.fragmentShader = after(f, '#include <lights_fragment_end>', '	reflectedLight.indirectDiffuse *= 0.06 + 0.94 * vBake; reflectedLight.indirectSpecular *= smoothstep( 0.0, 0.55, vBake );');
+}
+
+export function sceneryMaterials({ renderer, city, foliage, night, wet, sway, steps = 1, wind = 0.5, kit = null }) {
   const uniforms = { uWind: { value: new THREE.Vector4(0.83, 0.56, wind, 0) }, uLeaf: { value: new THREE.Vector2(night ? 0 : 1, 0) }, uLodZoom: { value: 1 } };
   const reliefMap = steps > 0 ? relief(renderer, city.map, city.map.image.width, city.bare) : null;
   const solidBase = () => new THREE.MeshStandardMaterial({
@@ -188,8 +204,10 @@ export function sceneryMaterials({ renderer, city, foliage, night, wet, sway, st
   leafy.shadowSide = THREE.DoubleSide;
   // shadows move with the leaves that cast them
   const leafyDepth = patch(new THREE.MeshDepthMaterial({ map: foliage, alphaTest: 0.5, side: THREE.DoubleSide }), `leaf-depth-${sway ? 1 : 0}`, (sh) => { vertex(sh, { leaf: true, sway, uniforms }); });
+  const kitBase = () => new THREE.MeshStandardMaterial({ map: kit, vertexColors: true, roughness: wet ? 0.74 : 0.86, metalness: 0, envMapIntensity: 1 }), kitEdit = (sh) => { vertex(sh, {}); if (night) worldPos(sh); kitFragment(sh, { night, detail: steps > 0 }); }, kitKey = `kit-${night ? 1 : 0}${steps > 0 && scans.level ? 'd' : ''}`;
+  const kitMat = kit ? patch(kitBase(), kitKey, kitEdit) : null, kitFade = kit ? patch(kitBase(), `${kitKey}-fade`, (sh) => { kitEdit(sh); fading(sh, uniforms); }) : null; if (kit) { kitMat.name = 'scenery-kit'; kitFade.name = 'scenery-kit-fade'; }
   // rain soaks in: wet walls and leaves are a little darker than dry ones
-  if (wet) for (const m of [solid, solidFade, leafy]) m.color.setScalar(0.85);
+  if (wet) for (const m of [solid, solidFade, leafy, kitMat, kitFade]) if (m) m.color.setScalar(0.85);
   solid.name = 'scenery-solid'; solidFade.name = 'scenery-solid-fade'; leafy.name = 'scenery-foliage';
-  return { solid, solidFade, leafy, leafyDepth, uniforms, dispose() { solid.dispose(); solidFade.dispose(); leafy.dispose(); leafyDepth.dispose(); reliefMap?.userData.target.dispose(); } };
+  return { solid, solidFade, leafy, leafyDepth, uniforms, kit: kitMat, kitFade, dispose() { kitMat?.dispose(); kitFade?.dispose(); solid.dispose(); solidFade.dispose(); leafy.dispose(); leafyDepth.dispose(); reliefMap?.userData.target.dispose(); } };
 }

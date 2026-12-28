@@ -31,13 +31,16 @@ import { worldKit } from '../render/structures/kit.js';
 import { loadBake } from '../render/scenery/bakedLight.js';
 import { assetBase } from '../render/loader.js';
 import { indoorLit, indoorAt } from '../render/structures/indoor.js';
-import { cleanSeed, cityCharacter } from '../core/seed.js';
+import { cleanSeed, cityCharacter, cityName } from '../core/seed.js';
 import { getWorldSeed, setWorldSeed } from '../core/data.js';
 import { Input, driverAssist } from '../game/input.js';
 import { CameraRig } from '../game/camera.js';
 import { AudioEngine } from '../game/audio.js';
 import { HUD } from '../game/hud.js';
 import { page } from '../core/pages.js';
+import { City } from '../core/roam/city.js';
+import { RoamSession } from '../core/roam/session.js';
+import { buildRoam, loadCityKit } from '../render/roam/world.js';
 
 for (const a of document.querySelectorAll('a[data-page]')) a.setAttribute('href', page(a.dataset.page));
 
@@ -54,7 +57,9 @@ async function step(text, frac) { performance.mark(`load: ${text}`); loadingText
 const save0 = load();
 const settings = save0.settings;
 const ev = save0.event;
-let mode = ev.mode;
+// roam.html is this page without a race: an open city in place of a circuit
+const roam = document.body.dataset.mode === 'roam';
+let mode = roam ? 'roam' : ev.mode;
 let trackId = ev.trackId;
 const champ = mode === 'championship' ? save0.championship : null;
 if (mode === 'championship') {
@@ -68,7 +73,8 @@ const worldSeed = getWorldSeed();
 const kitLoad = location.protocol === 'file:' ? Promise.resolve(null) : worldKit().catch((e) => { console.warn('world kit not loaded:', e?.message || e); return null; });
 const bakeLoad = location.protocol === 'file:' ? Promise.resolve(null) : loadBake(assetBase()).catch(() => null);
 const scanLoad = fetchScans(settings, QUALITY[resolveQuality(settings.quality, settings.gpu)].scans);
-let trackDef = trackById(trackId);
+const cityKit = roam ? loadCityKit() : null;
+let trackDef = roam ? { id: 'roam', name: 'Free Roam', theme: 'city', generated: true, defaultTime: 'golden', tunnels: [] } : trackById(trackId);
 const car = carById(save0.garage.carId);
 const colors = save0.garage.colors[car.id] || { body: car.color, accent: car.accent };
 const setup = currentSetup();
@@ -102,14 +108,14 @@ let fxScene = null, steam = null, motes = null, haze = null, motion = null, flam
 const assistState = {};
 
 async function init() {
-  document.getElementById('evTitle').textContent = `${trackDef.name} · ${MODES[mode].name}`;
-  document.getElementById('evSub').textContent = `${trackDef.generated ? `${cityCharacter(worldSeed).name} · seed ${worldSeed} · ` : ''}${car.name} · ${laps} lap${laps > 1 ? "s" : ""} · ${WEATHER[weatherId].name} · ${TIMES[timeId].name}`;
+  document.getElementById('evTitle').textContent = roam ? `Free Roam · ${cityName(worldSeed)}` : `${trackDef.name} · ${MODES[mode].name}`;
+  document.getElementById('evSub').textContent = `${trackDef.generated ? `${cityCharacter(worldSeed).name} · seed ${worldSeed} · ` : ''}${car.name} · ${roam ? '' : `${laps} lap${laps > 1 ? "s" : ""} · `}${WEATHER[weatherId].name} · ${TIMES[timeId].name}`;
   await step('Surveying circuit…', 0.1);
   const kit = await kitLoad;
   if (!kit) trackDef = Object.assign(Object.create(trackDef), { tunnels: [] }); // without its model a tunnel must not exist for the physics either
-  track = new Track(trackDef);
+  track = roam ? new City(worldSeed, { tunnel: !!kit }) : new Track(trackDef);
   await step('Gridding cars…', 0.22);
-  race = new Race(track, cfg);
+  race = roam ? new RoamSession(track, cfg) : new Race(track, cfg);
   for (const e of race.entries) { e.posHist = [e.position]; e._lapSeen = 0; }
   await step('Lighting the scene…', 0.35);
   const canvas = document.getElementById('scene');
@@ -122,7 +128,7 @@ async function init() {
   if (R && env.dyn.shed.includes('reflections')) R.reduce();
   await step('Building terrain, barriers and grandstands…', 0.5);
   const quality = env.qualityName;
-  world = await buildWorld(env.scene, track, { theme: trackDef.theme, night, wet, quality, pause: yieldTask, renderer: env.renderer, settings, features: env.q, kit, ao: await bakeLoad, seed: worldSeed, shadows: env.shadows, reflective: !!env.reflections, wind: WEATHER[weatherId].wet ? 1.1 : timeId === 'morning' ? 0.35 : 0.6 });
+  world = await (roam ? buildRoam : buildWorld)(env.scene, track, { cityKit, theme: trackDef.theme, night, wet, quality, pause: yieldTask, renderer: env.renderer, settings, features: env.q, kit, ao: await bakeLoad, seed: worldSeed, shadows: env.shadows, reflective: !!env.reflections, wind: WEATHER[weatherId].wet ? 1.1 : timeId === 'morning' ? 0.35 : 0.6 });
   env.attachScenery(world.scenery);
   const flash = settings.flames !== false && env.q.flames.flash ? ExhaustFlames.light() : null; if (flash) env.scene.add(flash);
   if (wet && R?.texture) env.reflect(world.road, R.texture, true); // the wet road mirrors what stands around the car
@@ -135,7 +141,7 @@ async function init() {
   for (const e of race.entries) {
     const m = buildCar(e.car, { ...(e.isPlayer ? colors : null), body: e.color, accent: e.accent }, e.number, { rearWing: e.setup.rearWing, headlight: e.isPlayer && (night || wet), live: e.isPlayer, mirrors: e.isPlayer && R?.mirrors ? { targets: R.mirrors.map((k) => k.rt), materials: R.mirrors.map((k) => mirrorMaterial(k.rt)) } : null });
     m.root.rotation.order = 'YXZ';
-    if (e.isPlayer && cabin) m.cockpit = new Cockpit(cabin, m, e.car, { suit: new THREE.Color(e.color).multiplyScalar(0.8), accent: e.accent, night, units: settings.units, track, mirror: R?.mirrors ? R.mirrors[0].rt : null, fill: night ? new THREE.Color(0.10, 0.11, 0.145) : env.fogColor.clone().multiplyScalar(0.62) });
+    if (e.isPlayer && cabin) m.cockpit = new Cockpit(cabin, m, e.car, { suit: new THREE.Color(e.color).multiplyScalar(0.8), accent: e.accent, night, units: settings.units, track: roam ? { N: track.loopN, px: track.px, pz: track.pz } : track, mirror: R?.mirrors ? R.mirrors[0].rt : null, fill: night ? new THREE.Color(0.10, 0.11, 0.145) : env.fogColor.clone().multiplyScalar(0.62) });
     models.set(e, m);
   }
   { // the hypercars of the field are drawn together; one with a finish of its own stays apart
@@ -230,7 +236,7 @@ async function init() {
   document.getElementById('loading').classList.add('done');
   const btn = document.getElementById('btnStart');
   btn.disabled = false;
-  btn.innerHTML = 'Go to the grid <span class="arrow">→</span>';
+  btn.innerHTML = `${roam ? 'Start driving' : 'Go to the grid'} <span class="arrow">→</span>`;
   ready = true; needsRender = true;
 }
 
@@ -295,7 +301,7 @@ function airEffects(dt, scale) {
 // hidden objects (exhaust flames, far LODs, brake glow) and the faded paint of
 // a recovering car would otherwise compile mid-race and freeze a frame.
 async function precompile() {
-  const hidden = [];
+  const hidden = [], cool = world.scenery.warm?.();
   // (smoke, sparks and the rest wait in a scene of their own)
   for (const s of [env.scene, fxScene]) s.traverse((o) => { if (!o.visible) { hidden.push(o); o.visible = true; } });
   const other = [...models.values()].find((m) => m !== models.get(race.player));
@@ -349,10 +355,12 @@ async function precompile() {
     r.setRenderTarget(prevTarget);
   }
   airEffects(0, 600); world.water.update(0, env, rig.camera, tmpV);
-  env.pipeline.warm = true; env.render(rig.camera, { dt: 0, shutter: 0.4 }); env.pipeline.warm = false; // also builds shadow-depth and post-processing programs
+  if (cool && env.reflections) env.reflections.full = true; // reflections draw into another kind of picture
+  env.pipeline.warm = true; env.render(rig.camera, { dt: 0, shutter: 0.4, car: cool ? models.get(race.player) : undefined }); if (cool && env.q.dof && settings.dof !== false) { const P = env.pipeline, a = P.dof.aperture; P.on.dof = true; P.dof.aperture = 0.5; env.render(rig.camera, { dt: 0, shutter: 0.4 }); P.on.dof = false; P.dof.aperture = a; } /* the TV camera's lens */ env.pipeline.warm = false; // also builds shadow-depth and post-processing programs
   if (other) { other.mats.paint.transparent = false; other.mats.paint.opacity = 1; }
   for (const o of hidden) o.visible = false;
   for (const m of models.values()) m.trim?.();
+  cool?.();
   world.scenery.dirty = true; // visibility was forced above: refill on the next frame
   if (env.reflections) env.reflections.full = true;
 }
@@ -385,7 +393,7 @@ function pose(e) {
 }
 
 function buildRacingLine() {
-  if (settings.racingLine === 'off') return;
+  if (settings.racingLine === 'off' || roam) return;
   const N = track.N, prof = speedProfile(track, race.player.vehicle, 0.97);
   const pos = [], col = [], idx = [];
   const w = 0.45;
@@ -518,6 +526,11 @@ function bindInput() {
   pitBtn.addEventListener('click', () => { const e = race.player; if (!race.timeTrial && !e.pitState) { e.pitRequested = true; race.message('Box, box — pit this lap', 'info'); } togglePause(false); });
 }
 
+// distance driven in the city counts for the career
+let banked = 0;
+function bank() { if (!roam || !race) return; const km = (race.player.driven - banked) / 1000; if (km < 0.01) return; banked = race.player.driven; const d = load(); d.profile.distance += km; save(d); }
+if (roam) { window.addEventListener('pagehide', bank); document.addEventListener('visibilitychange', () => { if (document.hidden) bank(); }); }
+
 function persistSettings() { const d = load(); d.settings = settings; save(d); }
 
 function begin() {
@@ -547,7 +560,8 @@ function togglePause(force) {
 }
 
 function pauseInfo() {
-  const e = race.player, v = e.vehicle;
+  const e = race.player, v = e.vehicle, mph = settings.units === 'mph';
+  if (roam) return `<div><span>Driven</span><b>${(e.driven / (mph ? 1609.34 : 1000)).toFixed(1)} ${mph ? 'mi' : 'km'}</b></div><div><span>Top speed</span><b>${Math.round(e.topSpeed * (mph ? 2.23694 : 3.6))} ${mph ? 'mph' : 'km/h'}</b></div><div><span>City</span><b>${cityName(worldSeed)}</b></div><div><span>Damage</span><b>${Math.round(v.totalDamage() * 100)}%</b></div>`;
   return `<div><span>Position</span><b>${race.timeTrial ? '—' : 'P' + e.position}</b></div>
     <div><span>Lap</span><b>${Math.min(race.laps, e.lap + 1)} / ${race.laps}</b></div>
     <div><span>Best lap</span><b>${formatTime(e.bestLap)}</b></div>
@@ -881,7 +895,7 @@ function tick(dt, now = performance.now()) {
   world.water.update(paused ? 0 : dt, env, rig.camera, tmpV);
   world.batches.update(rig.camera, world.tunnels, world.scenery.horizon);
   airEffects(paused ? 0 : dt, scale); drawFlames();
-  lampTimer -= dt; if (lampTimer <= 0) { lampTimer = 0.4; env.placeLamps(world.lamps, rig.camera.position); }
+  lampTimer -= dt; if (lampTimer <= 0) { lampTimer = 0.4; env.placeLamps(world.lampsNear ? world.lampsNear(rig.camera.position) : world.lamps, rig.camera.position); }
   const lightsOn = race.phase === 'lights' ? race.lights : 0;
   world.startLights.forEach((m, k) => { m.emissiveIntensity = k < lightsOn ? 6 : 0; });
   for (const mp of world.marshals) {

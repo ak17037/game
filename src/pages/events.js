@@ -19,7 +19,8 @@ app.innerHTML = `
   </div>
   <div class="split">
     <div class="grid">
-      <section class="card"><div class="card-title"><h2>Format</h2></div><div class="tiles" id="modes"></div></section>
+      <section class="card"><div class="card-title"><h2>Format</h2></div><div class="tiles" id="modes"></div>
+        <a class="roam-entry" href="${page('roam')}"><div><b>Free Roam</b><span>No race: the car, livery and setup from your garage in an open city. Uses the weather, time of day and world seed set below.</span></div><span class="btn">Drive <span class="arrow">→</span></span></a></section>
       <section class="card"><div class="card-title"><h2>Circuit</h2><span class="mute" id="trackNote"></span></div><div class="tiles" id="tracks"></div>
         <div class="field seed-field"><div class="field-label"><span>World seed</span><b id="seedName"></b></div><div class="row" style="gap:8px"><input id="seed" class="input" inputmode="numeric" autocomplete="off" aria-label="World seed"><button class="btn small" id="seedNew" type="button">New city</button></div><div class="hint">One number lays out everything: the generated street circuit, and the streets, buildings, trees and hills around every other track. The same number always gives the same world. Lap records of the generated circuit are kept per seed.</div></div></section>
       <section class="card"><div class="card-title"><h2>Field &amp; length</h2></div><div class="grid cols-2" id="field"></div></section>

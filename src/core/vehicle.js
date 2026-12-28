@@ -314,11 +314,11 @@ export class Vehicle {
       const lat = q.lat + ox * nxT + oz * nzT;
       const along = ox * txT + oz * tzT;
       wh.lat = lat;
-      wh.surface = track.surfaceAt(q.i, lat);
+      wh.surface = track.surfaceAt(q.i, lat, this.x + ox, this.z + oz);
       wh.offTrack = Math.abs(lat) > track.halfW + 0.1; // beyond the white line
       // height of the ground under this tyre relative to the road's tangent plane
       const curve = 0.5 * vc * along * along;
-      const r = curve + track.surfaceHeight(wh.surface, q.s + along, lat);
+      const r = curve + track.surfaceHeight(wh.surface, q.s + along, lat, this.x + ox, this.z + oz);
       wh.roadRate = vs.init ? clamp((r - vs.road[i]) / dt, -2.5, 2.5) : 0;
       vs.road[i] = r; vs.curve[i] = curve;
       if (wh.surface !== SURF.ASPHALT) rough += Math.abs(wh.roadRate);
@@ -813,7 +813,7 @@ export class Vehicle {
   // the impact speed, and the full yaw inertia is used so a corner hit turns
   // the car the way it would in reality.
   collideBarriers(track, q) {
-    if (q.i < 0 || !track.barrierFace) return; // test tracks without walls
+    if (q.i < 0 || (!track.barrierFace && !track.contacts)) return; // test tracks without walls
     const p = this.p, car = this.car;
     const hl = car.dims.length / 2, hw = car.dims.width / 2;
     const sinY = Math.sin(this.yaw), cosY = Math.cos(this.yaw);
@@ -824,7 +824,8 @@ export class Vehicle {
     contacts.length = 0;
     const pts = this._barPts || (this._barPts = { x: new Float64Array(12), z: new Float64Array(12), i: new Int32Array(12) });
     const outline = CAR_OUTLINE;
-    for (const side of [1, -1]) {
+    if (track.contacts) track.contacts(this, contacts); // a city of solid boxes (roam/solids.js)
+    else for (const side of [1, -1]) {
       // wall polyline around the car: samples q.i-5 .. q.i+6
       const K = 12;
       for (let k = 0; k < K; k++) {

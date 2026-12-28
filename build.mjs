@@ -5,7 +5,7 @@ import { cpSync, mkdirSync, readdirSync, rmSync } from 'node:fs';
 
 const pages = readdirSync('src/pages').filter((f) => f.endsWith('.js'));
 const options = {
-  entryPoints: pages.map((p) => `src/pages/${p}`),
+  entryPoints: Object.fromEntries([...pages.map((p) => [p.slice(0, -3), `src/pages/${p}`]), ['roam-worker', 'src/workers/roam.js']]),
   outdir: 'dist',
   bundle: true,
   format: 'iife',

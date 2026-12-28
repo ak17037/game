@@ -19,6 +19,8 @@ function tempColor(t, opt, win) {
   return '#ff3b2f';
 }
 
+const PLACES = { downtown: 'Downtown', offices: 'Business quarter', highstreet: 'High street', flats: 'Residential', rows: 'Old town', works: 'Harbour works', retail: 'Retail park', plaza: 'Plaza', park: 'Park' };
+
 export class HUD {
   constructor(root, race, settings) {
     this.root = root;
@@ -95,13 +97,25 @@ export class HUD {
     this.gx = this.g.getContext('2d', { willReadFrequently: true }); this.mapG = this.map.getContext('2d', { willReadFrequently: true });
     this.msgSeen = 0;
     this.bannerT = 0;
-    this.buildMap();
+    if (race.roam) this.cityMap(); else this.buildMap();
     const p = race.player.vehicle;
     const red = p.p.engine.redline, lim = p.p.engine.limiter;
     this.el.rpmRed.style.left = (red / (lim + 300) * 100) + '%';
     setText(this.el.unit, settings.units === 'mph' ? 'MPH' : 'KM/H');
     this.towerRows = [];
     if (race.timeTrial) $(root, '#tower').classList.add('hidden');
+  }
+
+  // Free Roam: the streets once as a large picture, of which the map shows the part
+  // around the car
+  cityMap() {
+    const tr = this.track, b = tr.bounds, k = 0.62, W = Math.ceil((b.size + 420) * k), off = document.createElement('canvas'); off.width = off.height = W; const g = off.getContext('2d', { willReadFrequently: true });
+    this.mx = (x) => W / 2 + (b.cx - x) * k; this.mz = (z) => W / 2 + (b.cz - z) * k; const X = this.mx, Z = this.mz; g.lineCap = 'round'; g.lineJoin = 'round';
+    for (const q of tr.blocks) if (q.zone === 'park') { g.fillStyle = 'rgba(70,130,80,0.55)'; g.fillRect(X(q.x1), Z(q.z1), (q.x1 - q.x0) * k, (q.z1 - q.z0) * k); }
+    g.fillStyle = 'rgba(60,140,190,0.75)'; g.beginPath(); g.ellipse(X(tr.lake.x), Z(tr.lake.z), tr.lake.r * k, tr.lake.r * tr.lake.squash * k, tr.lake.yaw, 0, 7); g.fill();
+    const ring = () => { g.beginPath(); for (let i = 0; i < tr.loopN; i += 4) g.lineTo(X(tr.px[i]), Z(tr.pz[i])); g.closePath(); }, road = (e) => { g.beginPath(); g.moveTo(X(e.ax), Z(e.az)); g.lineTo(X(e.bx), Z(e.bz)); };
+    for (const [col, extra] of [['rgba(0,0,0,0.6)', 4], [null, 0]]) { for (const e of tr.edges) { road(e); g.lineWidth = (e.kind === 'arterial' ? 6.5 : 4) + extra; g.strokeStyle = col || (e.kind === 'arterial' ? 'rgba(240,243,246,0.92)' : 'rgba(190,198,206,0.8)'); g.stroke(); } ring(); g.lineWidth = 8 + extra; g.strokeStyle = col || '#e8b64a'; g.stroke(); }
+    this.mapBg = off;
   }
 
   buildMap() {
@@ -145,6 +159,10 @@ export class HUD {
   drawMap() {
     const c = this.map, g = this.mapG, race = this.race, tr = this.track;
     g.clearRect(0, 0, c.width, c.height);
+    if (race.roam) {
+      const v = race.player.vehicle, X = this.mx(v.x), Z = this.mz(v.z), W = c.width; g.save(); g.beginPath(); g.arc(W / 2, W / 2, W / 2 - 3, 0, 7); g.clip(); g.drawImage(this.mapBg, W / 2 - X, W / 2 - Z); g.restore();
+      g.save(); g.translate(W / 2, W / 2); g.rotate(-v.yaw); g.fillStyle = '#ff3b2f'; g.strokeStyle = '#fff'; g.lineWidth = 1.5; g.beginPath(); g.moveTo(0, -8); g.lineTo(6, 6); g.lineTo(-6, 6); g.closePath(); g.fill(); g.stroke(); g.restore(); return;
+    }
     g.drawImage(this.mapBg, 0, 0);
     // yellow sectors
     for (let k = 0; k < 3; k++) {
@@ -245,23 +263,23 @@ export class HUD {
     if (this.slow > 0) return;
     this.slow = 1 / 11;
     setText(this.el.rpm, String(Math.round(v.rpm / 10) * 10));
+    if (race.roam) this.trip(e, v); // no laps to count
     // lap counter
-    if (race.timeTrial) { setText(this.el.lapLabel, 'LAP'); setText(this.el.lapCount, String(Math.max(1, e.lap + 1))); }
+    else if (race.timeTrial) { setText(this.el.lapLabel, 'LAP'); setText(this.el.lapCount, String(Math.max(1, e.lap + 1))); }
     else setText(this.el.lapCount, `${Math.min(race.laps, e.lap + 1)}/${race.laps}`);
     // delta
-    const d = this.delta(e);
-    if (d == null || race.phase !== 'green') { setText(this.el.delta, '--'); setCls(this.el.delta, 'delta'); }
+    const d = race.roam ? null : this.delta(e);
+    if (race.roam) { /* nothing to compare with */ } else if (d == null || race.phase !== 'green') { setText(this.el.delta, '--'); setCls(this.el.delta, 'delta'); }
     else { setText(this.el.delta, (d >= 0 ? '+' : '−') + Math.abs(d).toFixed(2)); setCls(this.el.delta, 'delta ' + (d >= 0 ? 'slower' : 'faster') + (e.lapValid ? '' : ' invalid')); }
     // sectors
     for (let k = 0; k < 3; k++) {
       const done = e.sectorColors && (k < e.sector || (e.sector === 0 && e.lap > 0 && race.time - e.lapStart < 4));
       setCls(this.el['s' + k], done ? (e.sectorColors[k] || 'yellow') : k === e.sector ? 'live' : '');
     }
-    setText(this.el.lastLap, e.lastLap != null ? formatTime(e.lastLap) : '--');
-    setText(this.el.bestLap, e.bestLap != null ? formatTime(e.bestLap) : '--');
+    if (!race.roam) { setText(this.el.lastLap, e.lastLap != null ? formatTime(e.lastLap) : '--'); setText(this.el.bestLap, e.bestLap != null ? formatTime(e.bestLap) : '--'); }
     // position
     if (!race.timeTrial) setHTML(this.el.posBig, `<b>P${e.position}</b><span>/${race.entries.length}</span>`);
-    else setHTML(this.el.posBig, `<b>${e.lapValid ? 'VALID' : 'INVALID'}</b>`);
+    else if (!race.roam) setHTML(this.el.posBig, `<b>${e.lapValid ? 'VALID' : 'INVALID'}</b>`);
     // tower
     if (!race.timeTrial) this.updateTower();
     // flags
@@ -324,6 +342,15 @@ export class HUD {
     if (race.phase === 'grid' || race.phase === 'lights') hint = 'Hold <kbd>S</kbd> brake + <kbd>W</kbd> throttle · release the brake when the lights go out';
     else if (e.offExcursion) hint = 'Four wheels off — rejoin safely';
     if (this.el.hint._h !== hint) { this.el.hint._h = hint; this.el.hint.innerHTML = hint; }
+  }
+
+  // Free Roam: time, distance, top speed and the part of town
+  trip(e, v) {
+    const mph = this.settings.units === 'mph', b = this.track.blockAt(v.x, v.z), q = this.track.project(v.x, v.z, v.q.i, this.q ??= {}), ring = this.track.owner[q.i] === 0, out = !this.track.inGrid(v.x, v.z);
+    const c = b || this.track.blockAt(v.x + 9, v.z + 9) || this.track.blockAt(v.x - 9, v.z - 9); if (c && !out) this.place = PLACES[c.zone]; // on a street: the block beside it
+    if (!this.tripOn) { this.tripOn = true; const l = this.root.querySelectorAll('.timing .lbl'); l[0].textContent = 'DRIVING'; l[1].textContent = 'DISTANCE'; l[2].textContent = 'TOP'; this.root.classList.add('roam'); }
+    setText(this.el.lastLap, `${(e.driven / (mph ? 1609.34 : 1000)).toFixed(1)} ${mph ? 'mi' : 'km'}`); setText(this.el.bestLap, `${Math.round(speedUnit(e.topSpeed, this.settings.units))} ${mph ? 'mph' : 'km/h'}`);
+    setHTML(this.el.posBig, `<b>${ring ? (this.track.tunnel[q.i] ? 'Tunnel' : 'Highway') : out ? 'Outskirts' : this.place || ''}</b>`);
   }
 
   updateTower() {

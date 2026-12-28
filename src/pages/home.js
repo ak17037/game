@@ -5,6 +5,7 @@ import { trackById, MODES, WEATHER, TIMES, DIFFICULTY } from '../core/data.js';
 import { mountNav, $, esc, ordinal } from '../ui/ui.js';
 import { Showroom } from '../ui/showroom.js';
 import { page } from '../core/pages.js';
+import { cityName } from '../core/seed.js';
 
 mountNav('home');
 const d = load();
@@ -27,6 +28,7 @@ app.innerHTML = `
       <p class="lead">Simulation racing in the browser: four-wheel tyre physics at 240 Hz, real aerodynamic downforce and drag, slipstream and DRS, and full race control — flags, track limits and penalties.</p>
       <div class="row">
         <a class="btn primary big" href="${page('race')}">Race now <span class="arrow">→</span></a>
+        <a class="btn big" href="${page('roam')}">Free Roam</a>
         <a class="btn big ghost" href="${page('events')}">Set up event</a>
       </div>
       <div class="hero-meta">
@@ -48,6 +50,7 @@ app.innerHTML = `
       ${card('07', page('rules'), 'Rulebook', 'Start procedure, flags, track limits, penalties, DRS, pit lane — and how the physics and aerodynamics work.')}
       ${card('08', page('settings'), 'Settings', `Graphics quality (${d.settings.quality}), camera, assists, controls, audio and units.`)}
       ${card('09', page('coast'), 'Coast Run', 'Open-road mode on a streaming seaside highway: golden hour to night, rain, traffic, rivals and checkpoint sprints.')}
+      ${card('10', page('roam'), 'Free Roam', `Drive ${car.name} wherever you like in ${cityName(ev.seed)}: streets, avenues, a highway loop with a tunnel, a park and a harbour. No race.`)}
     </div>
   </section>`;
 

@@ -203,3 +203,8 @@ body.photo-on #hud, body.photo-on #pause { display: none; }
 /* F3: development readout */
 #devOverlay { position: fixed; left: 50%; top: 150px; transform: translateX(-50%); z-index: 40; margin: 0; padding: 10px 14px; background: rgba(8, 10, 13, 0.86); border: 1px solid rgba(255,255,255,0.12); border-radius: 6px; color: #dfe6ec; font: 12px/1.5 Consolas, Menlo, monospace; white-space: pre; pointer-events: none; }
 #devOverlay[hidden] { display: none; }
+
+/* Free Roam: no laps, sectors, tyres to manage or pits */
+#hud.roam .sectors, #hud.roam .delta, #hud.roam #drs, #hud.roam .kv-inline { display: none; }
+#hud.roam .pos-big b { font-size: 24px; letter-spacing: 0.02em; text-shadow: 0 1px 6px rgba(0,0,0,0.8); }
+#hud.roam .pos-big { top: 226px; right: 0; width: 220px; text-align: center; }
