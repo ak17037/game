@@ -1,6 +1,6 @@
 {
   "name": "horizon-run",
-  "version": "2.0.0",
+  "version": "2.1.0",
   "description": "Horizon Run \u2014 a browser motorsport simulator with tyre, aero and race-control models.",
   "private": true,
   "type": "module",
