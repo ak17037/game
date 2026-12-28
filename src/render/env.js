@@ -11,6 +11,7 @@ import { Pipeline } from './post/pipeline.js';
 import { SunCascades, SHADOW_LEVELS } from './shadows.js';
 import { lookFor } from './looks.js';
 import { setSharp } from './sharp.js';
+import { scans } from './surface/scans.js';
 
 // What each preset switches on.
 //   pr       maximum pixel ratio of the finished picture
@@ -29,12 +30,14 @@ import { setSharp } from './sharp.js';
 //            integrated graphics have no time for a picture every frame. null = plain glass
 //   road     parallax steps on asphalt; relief: parallax on building walls
 //   water    0 plain, 1 refraction, 2 + screen-space reflections and ripple waves
+//   scans    photographed surfaces (surface/scans.js): 0 none, 1 plain, 2 + close-range detail
+//            and no visible repeat; rooms: rooms behind windows; decals: metres of road per mark
 //   steam    puffs per source; lights: real lamp lights at night
 export const QUALITY = {
-  low:    { pr: 1.25, scale: [0.75, 0.38], draw: 420e3, bias: -0.7, aniso: 2, samples: 0, shadow: null, bloomDiv: 0, bloomLevels: 4, ao: 0, mist: false, rays: 0, velocity: false, haze: false, dof: false, dofTaps: 16, probe: null, mirror: null, road: 0, relief: 0, water: 0, steam: 0, lights: 2 },
-  medium: { pr: 1.5, scale: [0.80, 0.38], draw: 430e3, bias: -0.8, aniso: 4, samples: 0, shadow: 'medium', bloomDiv: 6, bloomLevels: 3, ao: 0, mist: true, rays: 8, velocity: false, haze: false, dof: false, dofTaps: 20, probe: [64, 6], mirror: 4, road: 5, relief: 1, water: 1, steam: 10, lights: 4 },
-  high:   { pr: 1.5, scale: [1, 0.55], draw: 0, bias: -0.5, aniso: 8, samples: 0, shadow: 'high', bloomDiv: 2, bloomLevels: 5, ao: 8, mist: true, rays: 4, velocity: true, haze: true, dof: true, dofTaps: 24, probe: [128, 1], mirror: 1, road: 12, relief: 4, water: 2, steam: 18, lights: 6 },
-  ultra:  { pr: 2, scale: [1, 0.55], draw: 0, bias: -0.5, aniso: 16, samples: 4, shadow: 'ultra', bloomDiv: 2, bloomLevels: 6, ao: 14, mist: true, rays: 3, velocity: true, haze: true, dof: true, dofTaps: 36, probe: [256, 1], mirror: 1, road: 22, relief: 7, water: 2, steam: 28, lights: 8 },
+  low:    { pr: 1.25, scale: [0.75, 0.38], draw: 420e3, bias: -0.7, aniso: 2, samples: 0, shadow: null, bloomDiv: 0, bloomLevels: 4, ao: 0, mist: false, rays: 0, velocity: false, haze: false, dof: false, dofTaps: 16, probe: null, mirror: null, road: 0, relief: 0, water: 0, scans: 0, rooms: false, decals: 0, steam: 0, lights: 2 },
+  medium: { pr: 1.5, scale: [0.80, 0.38], draw: 430e3, bias: -0.8, aniso: 4, samples: 0, shadow: 'medium', bloomDiv: 6, bloomLevels: 3, ao: 0, mist: true, rays: 8, velocity: false, haze: false, dof: false, dofTaps: 20, probe: [128, 6], mirror: 4, road: 3, relief: 1, water: 1, scans: 1, rooms: false, decals: 20, steam: 10, lights: 4 },
+  high:   { pr: 1.5, scale: [1, 0.55], draw: 0, bias: -0.5, aniso: 8, samples: 0, shadow: 'high', bloomDiv: 2, bloomLevels: 5, ao: 8, mist: true, rays: 4, velocity: true, haze: true, dof: true, dofTaps: 24, probe: [128, 1], mirror: 1, road: 12, relief: 4, water: 2, scans: 2, rooms: true, decals: 13, steam: 18, lights: 6 },
+  ultra:  { pr: 2, scale: [1, 0.55], draw: 0, bias: -0.5, aniso: 16, samples: 4, shadow: 'ultra', bloomDiv: 2, bloomLevels: 6, ao: 14, mist: true, rays: 3, velocity: true, haze: true, dof: true, dofTaps: 36, probe: [256, 1], mirror: 1, road: 22, relief: 7, water: 2, scans: 2, rooms: true, decals: 10, steam: 28, lights: 8 },
 };
 
 // A surface seen edge-on far away now and then works out as "not a number". The wet road
@@ -47,7 +50,9 @@ export class Environment {
     this.cfg = cfg;
     this.qualityName = resolveQuality(cfg.quality, cfg.gpu);
     const q = this.q = QUALITY[this.qualityName];
-    setSharp(q.bias, q.aniso);
+    // Sharpness (Settings): finer mip levels and stronger sharpening, 0.5 = as designed
+    const crisp = this.crisp = Math.min(1, Math.max(0, cfg.sharpness ?? 0.5));
+    setSharp(q.bias - (crisp - 0.5) * 0.6, q.aniso);
     const renderer = this.renderer = new THREE.WebGLRenderer({ canvas, antialias: false, powerPreference: 'high-performance', stencil: false });
     this.basePR = Math.min(window.devicePixelRatio || 1, q.pr) * (cfg.resolution || 1);
     // the best share of the picture this card may draw, and what adapt() has it at now
@@ -204,6 +209,7 @@ export class Environment {
 
     // ---------------------------------------------------------------- picture
     const P = this.pipeline = new Pipeline(renderer, { samples: was('MSAA') ? 0 : q.samples, ao: cfg.ao === false ? 0 : q.ao, mist: q.mist, bloomDiv: cfg.bloom === false ? 0 : q.bloomDiv, bloomLevels: q.bloomLevels, rays: cfg.rays === false ? 0 : q.rays, velocity: q.velocity && cfg.objectBlur !== false, haze: q.haze && cfg.haze !== false, dofTaps: q.dofTaps, temporal: true, slim: !q.velocity && !q.haze });
+    P.grade.uSharpen.value *= crisp * 2;
     P.setLook(this.look); P.sunDir.copy(lightDir); P.sunColor.set(sunColor);
     if (q.mist) {
       const M = P.mat.resolve.uniforms, wet = weather.wet > 0;
@@ -303,6 +309,7 @@ export class Environment {
 
   restore() {
     const d = this.dyn, P = this.pipeline, back = {
+      'close-up surface detail': () => { scans.fine.value = 1; },
       bloom: () => { P.on.bloom = !!P.f.bloomDiv; }, 'scenery detail': () => this.scenery?.reduce(1), reflections: () => { if (this.reflections) this.reflections.level = 1; },
       'sun shafts': () => { P.on.rays = !!P.f.rays; }, 'lens effects': () => { P.on.velocity = !!P.f.velocity; P.on.haze = !!P.f.haze; }, 'ambient occlusion': () => { P.on.ao = !!P.f.ao; },
     };
@@ -348,6 +355,7 @@ export class Environment {
     if (on.rays) return shed('sun shafts', () => { on.rays = false; P.drop('raysA'); P.drop('raysB'); });
     if (this.reflections && this.reflections.level > 0.5 && !d.shed.includes('reflections')) return shed('reflections', () => this.reflections.reduce());
     if (this.shadows.castShadow && !this.shadows.cheap) return shed('shadow detail', () => this.shadows.economy());
+    if (scans.level > 1 && scans.fine.value) return shed('close-up surface detail', () => { scans.fine.value = 0; });
     if (this.scenery && !d.shed.includes('scenery detail')) return shed('scenery detail', () => this.scenery.reduce(0.62));
     if (on.bloom) return shed('bloom', () => { on.bloom = false; });
     if (this.scale > d.floor + 0.01) return scaleTo(d.floor);

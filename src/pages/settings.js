@@ -45,6 +45,10 @@ gfx.append(h('<div class="hint" style="margin:-8px 0 16px">How many trees, plant
 gfx.append(toggle('Dynamic resolution', 'Lowers the render resolution for a moment when the frame rate drops, so driving stays smooth.', S.dynamicRes !== false, set('dynamicRes')));
 gfx.append(toggle('Steady frame pacing', 'On screens faster than 75 Hz: an even 60 frames per second while the graphics card cannot keep up with the screen, instead of an uneven mix. Off: as many frames as possible.', S.pacing !== false, set('pacing')));
 gfx.append(slider({ label: 'Resolution scale', min: 0.5, max: 1, step: 0.05, value: S.resolution, format: (v) => `${Math.round(v * 100)}%`, onInput: set('resolution') }).el);
+gfx.append(slider({ label: 'Sharpness', min: 0, max: 1, step: 0.05, value: S.sharpness ?? 0.5, format: (v) => (v < 0.02 ? 'Off' : `${Math.round(v * 100)}%`), onInput: set('sharpness') }).el);
+gfx.append(h('<div class="hint" style="margin:-8px 0 16px">Finer textures and stronger sharpening of the finished picture. 50% suits most screens; lower it if edges look harsh or shimmer.</div>'));
+gfx.append(toggle('Photographed surfaces', 'Medium and up: road, ground and walls from scans of real materials. Off: generated patterns.', S.scans !== false, set('scans')));
+gfx.append(toggle('Window interiors', 'High and Ultra: rooms behind the windows of nearby buildings.', S.interiors !== false, set('interiors')));
 gfx.append(toggle('Shadows', 'Sun shadows from cars, barriers, buildings, trees and street furniture.', S.shadows, set('shadows')));
 gfx.append(toggle('Car reflections', 'Paint, glass and carbon mirror the scenery around the car. Off: a fixed sky.', S.reflections !== false, set('reflections')));
 gfx.append(toggle('Working mirrors', 'The door mirrors show the road and rivals behind you. Off on the Low preset.', S.mirrors !== false, set('mirrors')));

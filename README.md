@@ -70,6 +70,8 @@ picture on screen always has the screen's full resolution.
 | Even frames on screens faster than 75 Hz | `pacer.js` |
 | Terrain and tyre walls cut into tiles | `tiles.js` |
 | Asphalt, turf, stone, paint; lamp light at night | `surface/` |
+| Scanned materials: loading and tiers, what the ground is made of, marks on the road | `surface/scans.js`, `splat.js`, `decals.js` |
+| Rooms behind windows (drawn in the wall's shader) | `scenery/materials.js` |
 | Sea, ponds, streams, puddles and the ripple simulation | `water/` |
 | Car reflections and door mirrors | `reflections.js` |
 | Interior for the cockpit camera: arms, wheel, live display; its leather, suede and carbon | `cockpit.js`, `cockpitSkins.js` |
@@ -121,6 +123,13 @@ node tools/world/check.mjs --seed 17037 42          # repeatable? anything on th
 
 Run the three light steps again after changing a building or street-furniture model; until then the
 changed model falls back to its painted shading.
+
+### Scanned surfaces
+
+`assets/surfaces/*.ktx2` are CC0 scans of asphalt, ground, walls and roofs, packed into texture
+arrays (Basis Universal, all mip levels). Medium and up load them; on Low, with "Photographed
+surfaces" off, or opened from disk, the generated patterns are used instead. Sources and how to make
+the files again: [tools/textures/SOURCES.md](tools/textures/SOURCES.md).
 
 ### Sound
 

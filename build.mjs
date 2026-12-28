@@ -22,6 +22,10 @@ const options = {
 mkdirSync('assets/draco', { recursive: true });
 for (const file of ['draco_decoder.wasm', 'draco_wasm_wrapper.js']) cpSync(`node_modules/three/examples/jsm/libs/draco/gltf/${file}`, `assets/draco/${file}`);
 
+// Basis decoder for the compressed surface textures (assets/surfaces/*.ktx2).
+mkdirSync('assets/basis', { recursive: true });
+for (const file of ['basis_transcoder.js', 'basis_transcoder.wasm']) cpSync(`node_modules/three/examples/jsm/libs/basis/${file}`, `assets/basis/${file}`);
+
 if (process.argv.includes('--watch') || process.argv.includes('--serve')) {
   const ctx = await esbuild.context(options);
   await ctx.watch();

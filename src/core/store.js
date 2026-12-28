@@ -34,7 +34,7 @@ function defaults() {
     championship: null,
     settings: {
       quality: 'auto', gpu: 'auto', ao: true, gfxRev: 2, dynamicRes: true, pacing: true, resolution: 1, shadows: true, bloom: true, motionBlur: false, particles: true,
-      reflections: true, mirrors: true, rays: true, haze: true, objectBlur: true, dof: true,
+      reflections: true, mirrors: true, rays: true, haze: true, objectBlur: true, dof: true, scans: true, interiors: true, sharpness: 0.5,
       camera: 'chase', fov: 62, cockpitFov: 75, shake: 0.6, units: 'kmh',
       physics: 'simple', handling: 'sport', abs: true, tc: true, stability: true, steeringAid: true, autoGears: true, racingLine: 'braking', autoDrs: false,
       volume: 0.8, engineVolume: 0.9, sfxVolume: 0.8, musicVolume: 0.45, showFps: false, showStats: false, sceneryDensity: 'normal', sceneryDistance: 'normal', sensitivity: 1, deadzone: 0.08, steerCurve: 1.5, rumble: true, bindings: {},
@@ -84,6 +84,7 @@ function sanitize(d) {
   if (!['near', 'normal', 'far'].includes(st.sceneryDistance)) st.sceneryDistance = 'normal';
   if (!['simulation', 'sport', 'arcade'].includes(st.handling)) st.handling = 'sport';
   if (!['simple', 'real'].includes(st.physics)) st.physics = 'simple';
+  st.sharpness = Math.min(1, Math.max(0, Number.isFinite(+st.sharpness) ? +st.sharpness : 0.5));
   st.cockpitFov = Math.min(95, Math.max(55, +st.cockpitFov || 75));
   const ch = d.championship;
   if (ch && (!Array.isArray(ch.tracks) || !ch.tracks.every((id) => TRACKS.some((t) => t.id === id)) || typeof ch.standings !== 'object')) d.championship = null;

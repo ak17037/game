@@ -1,6 +1,8 @@
 // Layered asphalt.
 //
-//   aggregate   1.6 m tile: stones in binder, height, tone and slope
+//   aggregate   3.2 m tile, scanned: colour, height, slope, roughness, occlusion; close to
+//               the camera a second, finer look at it (High, Ultra). Without the scans
+//               (scans.js): a generated 1.6 m tile with height, tone and slope
 //   macro       24 m tile: cracks, sealed joints, repair patches, potholes, wear
 //   parallax    the ray is walked through cracks, holes and stones near the camera
 //   on top      rubber on the racing line (vertex colours), tyre streaks, dust at
@@ -12,9 +14,10 @@ import * as THREE from 'three';
 import { bake } from './bake.js';
 import { sharp, tex } from '../sharp.js';
 import { patch, after, swap, worldPos, FRAME } from './patch.js';
+import { scans, VARIED } from './scans.js';
 import { INDOOR_PARS, indoorUniforms, indoorOn } from '../structures/indoor.js';
 
-const DETAIL = 1.6, MACRO = 24;
+const DETAIL = 1.6, SCAN = 3.2, MACRO = 24;
 
 // The same puddle mask as in the shader (without the grain of the stones), so that
 // wheels splash where water is really seen. lat, s: metres across and along.
@@ -65,16 +68,17 @@ export function roadTextures(renderer) {
 // opts: steps (0 = no parallax), half (road half width, 0 = no edges), age 0..1,
 // wet, ripples ({ tex, rect } from water.js), tone, racing (tyre streaks)
 export function roadMaterial(mat, renderer, { steps = 0, half = 0, age = 0.5, wet = false, ripples = null, tone = 1, racing = false, scale = 4 } = {}) {
-  const T = roadTextures(renderer);
+  const T = roadTextures(renderer), X = scans.level > 0 ? scans.tex : null, close = X && scans.level > 1, D = X ? SCAN : DETAIL;
   mat.map = mat.normalMap = mat.roughnessMap = null; mat.color.setScalar(1); mat.roughness = 1; mat.metalness = 0;
   // the road's own coordinates, in metres: x across, y along
-  return patch(mat, `road-${steps}-${half > 0 ? 1 : 0}-${wet ? 1 : 0}-${racing ? 1 : 0}-${ripples ? 1 : 0}`, (sh) => {
-    Object.assign(sh.uniforms, { uRoadD: { value: T.detail }, uRoadM: { value: T.macro }, uRoad: { value: new THREE.Vector4(half, age, tone, scale) }, ...(ripples && { uRip: ripples.map, uRipRect: ripples.rect }) });
+  return patch(mat, `road-${X ? (close ? 'sc' : 's') : ''}${steps}-${half > 0 ? 1 : 0}-${wet ? 1 : 0}-${racing ? 1 : 0}-${ripples ? 1 : 0}`, (sh) => {
+    Object.assign(sh.uniforms, { uRoadD: { value: X ? X.road_a : T.detail }, uRoadM: { value: T.macro }, ...(X && { uRoadB: { value: X.road_b } }), ...(close && { uFine: scans.fine }), uRoad: { value: new THREE.Vector4(half, age, tone, scale) }, ...(ripples && { uRip: ripples.map, uRipRect: ripples.rect }) });
     worldPos(sh);
     sh.vertexShader = 'varying vec2 vRoad;\n' + after(sh.vertexShader, '#include <uv_vertex>', 'vRoad = uv;');
     const dry = wet && indoorOn(); if (dry) Object.assign(sh.uniforms, indoorUniforms);
     let f = `${dry ? INDOOR_PARS : ''}
 varying vec2 vRoad; uniform sampler2D uRoadD, uRoadM; uniform vec4 uRoad;
+${X ? 'uniform sampler2D uRoadB;' : ''} ${close ? 'uniform float uFine;' : ''}
 ${ripples ? 'uniform sampler2D uRip; uniform vec4 uRipRect;' : ''}
 ${FRAME}
 float hrH( vec2 p ) { vec3 q = fract( p.xyx * 0.1031 ); q += dot( q, q.yzx + 33.33 ); return fract( ( q.x + q.y ) * q.z ); }
@@ -82,7 +86,7 @@ float hrN( vec2 p ) { vec2 i = floor( p ), f = fract( p ); f = f * f * ( 3.0 - 2
 vec4 hrMacro( vec2 p, vec2 gx, vec2 gy ) { return textureGrad( uRoadM, p / ${MACRO}.0, gx / ${MACRO}.0, gy / ${MACRO}.0 ); }
 // depth below the surface (m): stones, cracks, holes
 float hrDepth( vec2 p, vec2 gx, vec2 gy, float edge, out vec4 M, out vec4 D ) {
-  M = hrMacro( p, gx, gy ); D = textureGrad( uRoadD, p / ${DETAIL}, gx / ${DETAIL}, gy / ${DETAIL} );
+  M = hrMacro( p, gx, gy ); D = textureGrad( uRoadD, p / ${D.toFixed(1)}, gx / ${D.toFixed(1)}, gy / ${D.toFixed(1)} )${X ? '.argb' : ''};
   float hole = smoothstep( 0.45, 1.0, M.r ) * edge;
   return ( 1.0 - D.r ) * 0.0055 + min( M.r, 0.45 ) * 0.040 * uRoad.y + hole * 0.045 - M.b * 0.003;
 }
@@ -104,25 +108,32 @@ float hrDepth( vec2 p, vec2 gx, vec2 gy, float edge, out vec4 M, out vec4 D ) {
 	// two rotated samples far apart hide the repetition of the big texture
 	vec4 hrM2 = hrMacro( hrP.yx * vec2( 0.61, 0.57 ) + 7.3, hrGx.yx * 0.6, hrGy.yx * 0.6 );
 	float hrFine = 1.0 - smoothstep( 30.0, 95.0, hrDist ), hrWear = ( hrM.g + hrM2.g ) - 1.0;
-	float hrTone = mix( 0.62, hrD.g, hrFine ) * ( 1.0 + hrWear * 0.75 ) * 0.118 * uRoad.z;
-	vec3 hrC = vec3( 1.0, 0.985, 0.955 ) * hrTone;
+	${X ? `// rubber laid on the racing line fills the gaps between the stones: dark and smooth
+	float hrRub = ${racing ? 'clamp( ( 1.0 - vColor.r ) * 2.6, 0.0, 1.0 ) * ( 1.0 - smoothstep( 60.0, 160.0, hrDist ) )' : '0.0'};
+	vec3 hrA = hrD.gba; vec4 hrB = textureGrad( uRoadB, hrP / ${D.toFixed(1)}, hrGx / ${D.toFixed(1)}, hrGy / ${D.toFixed(1)} );
+	${close ? `if ( uFine > 0.5 && hrDist < 11.0 ) { // single stones, for the ground right under the camera
+		float k = 1.0 - smoothstep( 5.0, 11.0, hrDist ); vec2 q = hrP.yx * vec2( 1.0, - 1.0 ) / 0.83 + 0.37, qx = hrGx.yx * vec2( 1.0, - 1.0 ) / 0.83, qy = hrGy.yx * vec2( 1.0, - 1.0 ) / 0.83;
+		vec4 a = textureGrad( uRoadD, q, qx, qy ); vec2 b = textureGrad( uRoadB, q, qx, qy ).rg - 0.5; hrA *= mix( vec3( 1.0 ), a.rgb / 0.40, k * 0.45 ); hrB.rg += vec2( b.y, - b.x ) * k * 0.7; }` : ''}
+	float hrTone = 0.183 * ( 1.0 + hrWear * 0.75 ) * uRoad.z * mix( 1.0, hrB.a, 0.7 * hrFine );
+	vec3 hrC = mix( hrA, vec3( dot( hrA, vec3( 0.333 ) ) ) * 0.4 + 0.24, hrRub * 0.6 ) * hrTone * vec3( 1.0, 0.99, 0.965 );` : `float hrTone = mix( 0.62, hrD.g, hrFine ) * ( 1.0 + hrWear * 0.75 ) * 0.118 * uRoad.z;
+	vec3 hrC = vec3( 1.0, 0.985, 0.955 ) * hrTone;`}
 	hrC = mix( hrC, hrC * vec3( 0.62, 0.63, 0.66 ), hrM.b * 0.85 );            // fresh asphalt is darker and bluer
 	hrC *= 1.0 - 0.80 * smoothstep( 0.05, 0.35, hrM.r ) * mix( uRoad.y, 1.0, hrEdge );
 	hrC = mix( hrC, vec3( 0.012 ), hrM.a * 0.9 * uRoad.y );                    // tar
 	${racing ? `{ // long streaks left by tyres
 		float s = hrN( vec2( hrP.x * 7.0, hrP.y * 0.045 ) ) * hrN( vec2( hrP.x * 2.3 + 9.0, hrP.y * 0.013 ) ); hrC *= 1.0 - 0.42 * smoothstep( 0.30, 0.62, s ) * ( 1.0 - smoothstep( - 1.2, - 0.3, hrLat ) ); }` : ''}
 	${half > 0 ? `{ // dust, grit and crumbling asphalt towards the edge
-		float n = hrM2.g * 0.6 + hrM.g * 0.6, e = smoothstep( - 1.9, 0.1, hrLat + ( n - 0.6 ) * 1.6 ); hrC = mix( hrC, vec3( 0.150, 0.128, 0.096 ) * ( 0.7 + 0.6 * hrD.g ), e * 0.55 * ( 0.4 + 0.6 * uRoad.y ) ); }` : ''}
+		float n = hrM2.g * 0.6 + hrM.g * 0.6, e = smoothstep( - 1.9, 0.1, hrLat + ( n - 0.6 ) * 1.6 ); hrC = mix( hrC, vec3( 0.150, 0.128, 0.096 ) * ${X ? '( 0.45 + 1.4 * hrD.g )' : '( 0.7 + 0.6 * hrD.g )'}, e * 0.55 * ( 0.4 + 0.6 * uRoad.y ) ); }` : ''}
 	diffuseColor.rgb *= hrC;
 	float hrPuddle = 0.0;
 	${wet ? `{ // water stands in the hollows; the rest is a thin film
 		float low = hrN( hrP * vec2( 0.42, 0.16 ) + 3.0 ) * 0.65 + hrN( hrP * vec2( 1.3, 0.5 ) ) * 0.35 + hrZ * 6.0 - 0.04 * hrD.r + hrEdge * 0.10;
 		float hrRain = ${dry ? 'smoothstep( 0.15, 0.6, indoor( vHrWorld ).x )' : '1.0'}; hrPuddle = smoothstep( 0.60, 0.70, low ) * hrRain; diffuseColor.rgb *= mix( 1.0, mix( 0.62, 0.36, hrPuddle ), hrRain ); }` : ''}`);
     f = after(f, '#include <roughnessmap_fragment>', `
-	roughnessFactor = ${wet ? 'mix( mix( 0.46, 0.34, 1.0 - hrD.r ), 0.035, hrPuddle )' : 'clamp( 0.97 - 0.12 * hrD.r * hrFine - 0.10 * hrM.b - 0.45 * hrM.a * uRoad.y - 0.10 * hrWear, 0.35, 1.0 )'};`);
+	roughnessFactor = ${wet ? 'mix( mix( 0.46, 0.34, 1.0 - hrD.r ), 0.035, hrPuddle )' : `clamp( ${X ? '0.74 + 0.40 * hrB.b - 0.16 * hrRub' : '0.97 - 0.12 * hrD.r * hrFine'} - 0.10 * hrM.b - 0.45 * hrM.a * uRoad.y - 0.10 * hrWear, 0.35, 1.0 )`};`);
     f = after(f, '#include <normal_fragment_maps>', `
 	{ // slope of the stones and of the crack walls
-		vec2 s = ( hrD.ba - 0.5 ) * ${wet ? '0.55 * ( 1.0 - hrPuddle )' : '1.25'} * hrFine;
+		vec2 s = ${X ? 'vec2( hrB.r - 0.5, 0.5 - hrB.g ) * ( 1.0 - 0.5 * hrRub )' : '( hrD.ba - 0.5 )'} * ${wet ? `${X ? '1.1' : '0.55'} * ( 1.0 - hrPuddle )` : X ? '2.2' : '1.25'} * hrFine;
 		if ( hrNear > 0.0 ) { float e = 0.012, m = min( hrM.r, 0.45 + 0.55 * hrEdge ); s += ( vec2( m - min( hrMacro( hrP + vec2( e, 0.0 ), hrGx, hrGy ).r, 0.45 + 0.55 * hrEdge ), m - min( hrMacro( hrP + vec2( 0.0, e ), hrGx, hrGy ).r, 0.45 + 0.55 * hrEdge ) ) ) * - 1.6 * uRoad.y * hrNear${wet ? ' * ( 1.0 - hrPuddle )' : ''}; }
 		${ripples ? `if ( hrPuddle > 0.0 ) { vec2 u = ( vHrWorld.xz - uRipRect.xy ) * uRipRect.z; if ( u.x > 0.0 && u.y > 0.0 && u.x < 1.0 && u.y < 1.0 ) { vec4 r = texture2D( uRip, u ); vec3 g = ( viewMatrix * vec4( r.z, 0.0, r.w, 0.0 ) ).xyz; normal = normalize( normal - g * 0.9 * hrPuddle ); } }` : ''}
 		normal = normalize( normal + normalize( hrF.t ) * s.x + normalize( hrF.b ) * s.y );
@@ -179,13 +190,33 @@ function turfTexture(renderer) {
     void main(){ float e = 1.0 / 1024.0; vec2 c = lawn(vUv); float x = lawn(vUv + vec2(e, 0.0)).y - c.y, y = lawn(vUv + vec2(0.0, e)).y - c.y; outColor = vec4(c, clamp(0.5 - vec2(x, y) * 0.8, 0.0, 1.0)); }`, 1024, { name: 'turf' });
 }
 
+// Turf, earth, gravel and concrete from the scans, laid out by the splat map (splat.js).
+// The two strongest at a spot are blended by their height: grass grows out of the gravel.
+// Medium reads the tile at two sizes, High and Ultra shift it from patch to patch.
+const COVER = (varied) => `
+${VARIED}
+uniform sampler2DArray uGroundA, uGroundB; uniform sampler2D uSplat; uniform vec4 uSplatAt;
+void hrGround( vec4 w, vec2 p, float dist, float n, out vec4 A, out vec4 B, out vec4 share ) {
+  int i = 0; float hi = w.x; if ( w.y > hi ) { i = 1; hi = w.y; } if ( w.z > hi ) { i = 2; hi = w.z; } if ( w.w > hi ) { i = 3; hi = w.w; }
+  w[ i ] = - 1.0; int j = 0; float lo = w.x; if ( w.y > lo ) { j = 1; lo = w.y; } if ( w.z > lo ) { j = 2; lo = w.z; } if ( w.w > lo ) { j = 3; lo = w.w; }
+  vec2 q = p / 2.4, gx = dFdx( q ) * ${sharp.grad.toFixed(3)}, gy = dFdy( q ) * ${sharp.grad.toFixed(3)}; float li = float( i ), lj = float( j );
+  ${varied ? `float k; vec4 at = hrPatch( n * 9.0, k ); A = hrVaried( uGroundA, q, li, gx, gy, k, at ); B = hrVaried( uGroundB, q, li, gx, gy, k, at );`
+    : `A = textureGrad( uGroundA, vec3( q, li ), gx, gy ); B = textureGrad( uGroundB, vec3( q, li ), gx, gy );
+  float far = smoothstep( 7.0, 45.0, dist ) * 0.6 + 0.12; A = mix( A, textureGrad( uGroundA, vec3( q.yx * 0.19 + 0.3, li ), gx.yx * 0.19, gy.yx * 0.19 ), far );`}
+  share = vec4( 0.0 ); share[ i ] = 1.0;
+  if ( lo > 0.04 ) { vec4 a = textureGrad( uGroundA, vec3( q * 1.13 + 0.21, lj ), gx * 1.13, gy * 1.13 ); float s = clamp( ( ( lo + a.a * 0.45 ) - ( hi + A.a * 0.45 ) ) * 5.0 + 0.5, 0.0, 1.0 );
+    if ( s > 0.0 ) { A = mix( A, a, s ); share[ i ] = 1.0 - s; share[ j ] = s; } }
+}`;
+
 // Open ground: grass at two scales, bare earth on slopes and in worn spots.
-export function groundMaterial(mat, renderer, { dirt = 0x6b5a42, rock = 0x77716a, city = false, beach = null } = {}) {
-  const T = roadTextures(renderer), d = new THREE.Color(dirt), k = new THREE.Color(rock), lawn = turfTexture(renderer);
-  return patch(mat, `ground-${city ? 1 : 0}${beach === null ? '' : 'b'}`, (sh) => {
-    Object.assign(sh.uniforms, { uRoadD: { value: T.detail }, uRoadM: { value: T.macro }, uDirt: { value: d }, uRock: { value: k }, ...(lawn && { uTurf: { value: lawn } }) });
+export function groundMaterial(mat, renderer, { dirt = 0x6b5a42, rock = 0x77716a, city = false, beach = null, splat = null } = {}) {
+  const X = splat && scans.level > 0 ? scans.tex : null, T = roadTextures(renderer), d = new THREE.Color(dirt), k = new THREE.Color(rock), lawn = X ? null : turfTexture(renderer);
+  if (X) { mat.map = mat.normalMap = null; mat.color.setScalar(1); }
+  return patch(mat, `ground-${city ? 1 : 0}${beach === null ? '' : 'b'}${X ? (scans.level > 1 ? 'v' : 's') : ''}`, (sh) => {
+    Object.assign(sh.uniforms, { uRoadD: { value: T.detail }, uRoadM: { value: T.macro }, uDirt: { value: d }, uRock: { value: k }, ...(lawn && { uTurf: { value: lawn } }), ...(X && { uGroundA: { value: X.ground_a }, uGroundB: { value: X.ground_b }, uSplat: { value: splat.map }, uSplatAt: { value: splat.rect } }) });
     worldPos(sh);
     sh.vertexShader = 'varying vec3 vGrN;\n' + after(sh.vertexShader, '#include <begin_vertex>', 'vGrN = normal;');
+    if (X) { sh.fragmentShader = scannedGround(sh.fragmentShader, { city, beach }); return; }
     let f = `varying vec3 vGrN; uniform sampler2D uRoadD, uRoadM, uTurf; uniform vec3 uDirt, uRock;\n` + sh.fragmentShader;
     f = swap(f, '#include <map_fragment>', `
 	vec4 grA = texture2D( map, vMapUv ), grB = texture2D( map, vMapUv.yx * 0.173 + 0.31 ); vec2 grW = vHrWorld.xz;
@@ -203,4 +234,43 @@ export function groundMaterial(mat, renderer, { dirt = 0x6b5a42, rock = 0x77716a
     f = after(f, '#include <lights_fragment_end>', '	reflectedLight.directSpecular *= 0.2; reflectedLight.indirectSpecular *= 0.4; // turf shades itself');
     sh.fragmentShader = f;
   });
+}
+
+function scannedGround(src, { city, beach }) {
+  let f = `varying vec3 vGrN; uniform sampler2D uRoadM; uniform vec3 uDirt, uRock;\n${COVER(scans.level > 1)}\n${src}`;
+  f = swap(f, '#include <map_fragment>', `
+	vec2 grW = vHrWorld.xz; vec4 grM = texture2D( uRoadM, grW / 61.0 ), grM2 = texture2D( uRoadM, grW.yx / 17.0 ); float grDist = length( vViewPosition ), grS = 1.0 - normalize( vGrN ).y;
+	vec4 grP = texture2D( uSplat, ( grW - uSplatAt.xy ) * uSplatAt.z );
+	${city ? 'float grV = smoothstep( 0.42, 0.58, vColor.a + ( grM2.g - 0.5 ) * 0.5 ); vec4 grX = vec4( grV, grP.r * 0.6 * grV, grP.g * 0.7 * grV, 1.0 - grV );'
+    : `float grE = smoothstep( 0.60, 0.78, grM.g * 0.55 + grM2.g * 0.5 + grS * 0.8 ); vec4 grX = vec4( 0.72, max( grP.r, grE * 0.9 ), max( grP.g, smoothstep( 0.24, 0.42, grS + ( grM2.g - 0.5 ) * 0.2 ) ), grP.b * 1.2 );`}
+	${beach === null ? '' : `float grSea = 1.0 - smoothstep( 0.7, 1.7, vHrWorld.y - ( ${beach.toFixed(2)} ) + ( grM2.g - 0.5 ) * 1.6 ); grX = mix( grX, vec4( 0.0, 1.0, 0.0, 0.0 ), grSea );`}
+	vec4 grA, grB, grShare; hrGround( grX, grW, grDist, grM2.g * 0.7 + grM.g * 0.5, grA, grB, grShare );
+	// turf: sun-bleached and mown patches, real grass is far from a single green
+	float grL = dot( grA.rgb, vec3( 0.25, 0.65, 0.10 ) ), grY = smoothstep( 0.35, 0.75, grM2.g * 0.45 + grM.a * 0.2 + grM.g * 0.6 );
+	vec3 grTurf = mix( vec3( grL ), grA.rgb, 0.92 ) * vec3( 0.300, 0.380, 0.420 ) * mix( vec3( 0.92, 1.0, 0.95 ), vec3( 1.35, 1.08, 0.80 ), grY * ${city ? '0.2' : '0.6'} );
+	vec3 grC = grTurf * grShare.x + ( grShare.y * uDirt * 4.0 + grShare.z * mix( vec3( 0.50, 0.47, 0.42 ), uRock * 2.6, 0.4 ) + grShare.w * vec3( ${city ? '0.34, 0.345, 0.35' : '0.52, 0.515, 0.50'} ) ) * grA.rgb;
+	grC *= 0.72 + 0.56 * grM.g;
+	${beach === null ? '' : 'grC = mix( grC, vec3( 0.52, 0.42, 0.28 ) * ( 0.35 + 2.1 * grL ) * mix( 0.42, 1.0, smoothstep( 0.2, 0.9, vHrWorld.y - ( ' + beach.toFixed(2) + ' ) ) ), grSea );'}
+	diffuseColor.rgb *= grC * mix( 1.0, grB.a, 0.8 );`);
+  f = after(f, '#include <roughnessmap_fragment>', '	roughnessFactor *= clamp( 0.72 + 0.4 * grB.b, 0.0, 1.0 );');
+  f = after(f, '#include <normal_fragment_maps>', '	normal = normalize( normal + ( viewMatrix * vec4( grB.r - 0.5, 0.0, 0.5 - grB.g, 0.0 ) ).xyz * 1.5 * ( 1.0 - smoothstep( 25.0, 110.0, grDist ) ) );');
+  return after(f, '#include <lights_fragment_end>', '	reflectedLight.directSpecular *= 0.2 + 0.5 * grShare.w; reflectedLight.indirectSpecular *= 0.4; // turf shades itself');
+}
+
+// One surface of the ground scans on its own: gravel traps. False without the scans.
+export function groundLayer(mat, layer, { tone = [1, 1, 1], tile = 1.9, depth = 1.7 } = {}) {
+  if (!scans.level) return false; const X = scans.tex, varied = scans.level > 1;
+  mat.map = mat.normalMap = null; mat.color.setRGB(...tone);
+  patch(mat, `ground-layer${varied ? 'v' : ''}-${layer}-${tile}`, (sh) => {
+    Object.assign(sh.uniforms, { uGroundA: { value: X.ground_a }, uGroundB: { value: X.ground_b }, uRoadM: { value: shared.macro } }); worldPos(sh);
+    let f = `uniform sampler2DArray uGroundA, uGroundB; uniform sampler2D uRoadM;\n${VARIED}\n${sh.fragmentShader}`;
+    f = swap(f, '#include <map_fragment>', `
+	vec4 glM = texture2D( uRoadM, vHrWorld.zx / 23.0 ); vec2 glP = vHrWorld.xz / ${tile.toFixed(2)}, glX = dFdx( glP ) * ${sharp.grad.toFixed(3)}, glY = dFdy( glP ) * ${sharp.grad.toFixed(3)}; vec4 glA, glB;
+	${varied ? `float glK; vec4 glS = hrPatch( glM.g * 9.0, glK ); glA = hrVaried( uGroundA, glP, ${layer}.0, glX, glY, glK, glS ); glB = hrVaried( uGroundB, glP, ${layer}.0, glX, glY, glK, glS );`
+    : `glA = mix( textureGrad( uGroundA, vec3( glP, ${layer}.0 ), glX, glY ), textureGrad( uGroundA, vec3( glP.yx * 0.23, ${layer}.0 ), glX.yx * 0.23, glY.yx * 0.23 ), 0.3 ); glB = textureGrad( uGroundB, vec3( glP, ${layer}.0 ), glX, glY );`}
+	diffuseColor.rgb *= glA.rgb * ( 0.62 + 0.76 * glM.g ) * mix( 1.0, glB.a, 0.9 );`);
+    f = after(f, '#include <normal_fragment_maps>', `	normal = normalize( normal + ( viewMatrix * vec4( glB.r - 0.5, 0.0, 0.5 - glB.g, 0.0 ) ).xyz * ${depth.toFixed(2)} * ( 1.0 - smoothstep( 30.0, 120.0, length( vViewPosition ) ) ) );`);
+    sh.fragmentShader = f;
+  });
+  return true;
 }

@@ -9,6 +9,10 @@ export const C = {
   sheetStucco: 24, sheetBrick: 25, sheetApt: 26, sheetPanel: 27, sheetGlassA: 28, sheetGlassB: 29, sheetRibbon: 30, sheetChalet: 31,
   white: 32, asphalt: 33, paving: 34, planks: 35, darkglass: 36, container: 37, glow: 38, signs: 39,
 };
+// layer of the wall scans under each cell, times its tile fits into one: [cells, layer, times]
+const SCANNED = [[[C.stucco, C.winStucco, C.winWide, C.door, C.garage, C.balcony, C.winApt, C.sheetStucco, C.sheetApt], 0, 2], [[C.brick, C.winBrick, C.sheetBrick], 1, 2], [[C.panel, C.winPanel, C.sheetPanel], 2, 1], [[C.corrugated, C.winInd, C.roller], 3, 2], [[C.planks, C.winChalet, C.sheetChalet], 4, 1], [[C.tiles], 5, 1], [[C.shingle], 6, 2], [[C.paving], 7, 2]];
+// for the shader: layer + 1 (0 = no scan), repeats
+export const scanTable = () => { const t = new Float32Array(128); for (const [cells, layer, times] of SCANNED) for (const c of cells) { t[c * 2] = layer + 1; t[c * 2 + 1] = times * (c >= C.sheetStucco && c <= C.sheetChalet ? 4 : 1); } return t; };
 const INSET = 0.0016;
 export function cell(i) {
   const u = (i % 8) / 8, v = 1 - Math.floor(i / 8) / 8;

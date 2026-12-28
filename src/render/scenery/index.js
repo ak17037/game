@@ -24,6 +24,7 @@ import { Expander } from './expand.js';
 import { TileLayer } from './chunks.js';
 import { Batch } from './batches.js';
 import { naturePrototypes } from './nature.js';
+import { scans } from '../surface/scans.js';
 import { buildLampMap } from '../surface/lampMap.js';
 import { PIT, pitUnits, standUnits } from '../venue.js';
 import { buildRoads } from './roads.js';
@@ -53,7 +54,7 @@ export class Scenery {
 
   async build(pause) {
     const { theme, night, wet, renderer, track, ground } = this.o, B = this.budget;
-    this.city = buildCityAtlas(B.atlas, night); await pause('scenery: building textures');
+    this.city = buildCityAtlas(B.atlas, night, scans.level > 0 && (this.o.relief ?? 1) > 0); await pause('scenery: building textures');
     this.foliage = buildFoliageAtlas(); await pause('scenery: foliage textures');
     const mat = this.mat = sceneryMaterials({ renderer, city: this.city, foliage: this.foliage, night, wet, sway: B.sway, steps: this.o.relief ?? 1, wind: this.o.wind ?? 0.5 });
     const trees = treePrototypes(theme);

@@ -1,6 +1,7 @@
 node_modules/
 public/
 assets/draco/
+assets/basis/
 __pycache__/
 desktop/node_modules/
 desktop/out/

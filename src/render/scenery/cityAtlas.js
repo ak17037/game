@@ -9,25 +9,37 @@ const S = 256; // one cell, in design units (the canvas is scaled to fit)
 
 function canvas(size) { const c = document.createElement('canvas'); c.width = c.height = size; return c; }
 
-export function buildCityAtlas(size = 2048, night = false) {
-  const base = canvas(size), ctx = base.getContext('2d');
+// With scans (surface/scans.js) walls are painted plain here and a second small picture
+// marks where bare wall is left between windows and doors: there the material puts the
+// photographed brick, plaster or steel, four times finer than one cell of this atlas.
+export function buildCityAtlas(size = 2048, night = false, scanned = false) {
+  const base = canvas(size), ctx = base.getContext('2d', { willReadFrequently: scanned });
+  const mask = scanned ? canvas(size / 2) : null, mx = mask ? mask.getContext('2d') : null; let bare = null;
+  if (mx) { mx.fillStyle = '#000'; mx.fillRect(0, 0, size / 2, size / 2); }
   const glow = night ? canvas(size / 2) : null, ex = glow ? glow.getContext('2d') : null;
   if (ex) { ex.fillStyle = '#000'; ex.fillRect(0, 0, size / 2, size / 2); }
   const k = size / 2048, ke = k / 2;
   const R = new Rng(4711);
 
   // run fn with the cell's top-left corner at 0,0; g is null by day
+  let cellBox = [0, 0];
   const at = (i, fn) => {
-    const x = (i % 8) * S, y = Math.floor(i / 8) * S;
+    const x = (i % 8) * S, y = Math.floor(i / 8) * S; cellBox = [x * k, y * k];
     for (const [c, s] of [[ctx, k], [ex, ke]]) if (c) { c.save(); c.setTransform(s, 0, 0, s, x * s, y * s); c.beginPath(); c.rect(0, 0, S, S); c.clip(); }
-    fn(ctx, ex);
+    bare = null; fn(ctx, ex);
     ctx.restore(); if (ex) ex.restore();
+    if (bare) { // what the picture still shows of the wall it started from
+      const n = S * k, now = ctx.getImageData(x * k, y * k, n, n).data, h = n / 2, m = mx.createImageData(h, h);
+      for (let j = 0; j < h; j++) for (let q = 0; q < h; q++) { const a = (j * 2 * n + q * 2) * 4, same = Math.abs(now[a] - bare[a]) + Math.abs(now[a + 1] - bare[a + 1]) + Math.abs(now[a + 2] - bare[a + 2]) < 6 ? 255 : 0, o = (j * h + q) * 4; m.data[o] = m.data[o + 1] = m.data[o + 2] = same; m.data[o + 3] = 255; }
+      mx.putImageData(m, x * ke, y * ke);
+    }
   };
   const fill = (c, col, x = 0, y = 0, w = S, h = S) => { c.fillStyle = col; c.fillRect(x, y, w, h); };
   const speckle = (c, n, a, max = 5) => { for (let i = 0; i < n; i++) { c.fillStyle = R.chance(0.5) ? `rgba(0,0,0,${a * R.next()})` : `rgba(255,255,255,${a * R.next()})`; c.fillRect(R.next() * S, R.next() * S, 1 + R.next() * max, 1 + R.next() * max); } };
   const streaks = (c, n, a) => { for (let i = 0; i < n; i++) { const x = R.next() * S, w = 2 + R.next() * 10, g = c.createLinearGradient(0, 0, 0, S); g.addColorStop(0, `rgba(60,55,45,${a * R.next()})`); g.addColorStop(1, 'rgba(60,55,45,0)'); c.fillStyle = g; c.fillRect(x, 0, w, S); } };
 
   // ---------------------------------------------------------------- walls
+  const plain = (c, col) => { fill(c, col); bare = c.getImageData(...cellBox, S * k, S * k).data; };
   const wall = {
     stucco(c) { fill(c, '#e4e2dd'); speckle(c, 1500, 0.07, 6); streaks(c, 8, 0.07); },
     brick(c) {
@@ -55,8 +67,10 @@ export function buildCityAtlas(size = 2048, night = false) {
       for (let i = 0; i < 260; i++) fill(c, `rgba(40,20,5,${R.next() * 0.16})`, R.next() * S, R.next() * S, 20 + R.next() * 60, 1);
     },
   };
+  if (scanned) for (const [name, col] of [['stucco', '#e4e2dd'], ['brick', '#c3a596'], ['panel', '#d3d3cf'], ['corrugated', '#cfd3d5'], ['planks', '#a37d55']]) wall[name] = (c) => { fill(c, col); if (name !== 'planks') streaks(c, 10, 0.09); bare = c.getImageData(...cellBox, S * k, S * k).data; };
   at(C.stucco, wall.stucco); at(C.brick, wall.brick); at(C.siding, wall.siding); at(C.panel, wall.panel); at(C.corrugated, wall.corrugated); at(C.planks, wall.planks);
   at(C.tiles, (c) => {
+    if (scanned) return plain(c, '#c9c4c0');
     fill(c, '#8a8784');
     for (let y = 0; y < 10; y++) for (let x = 0; x < 13; x++) {
       const l = 72 + R.next() * 22, X = x * 19.7 + (y % 2 ? 0 : 0), Y = y * 25.6;
@@ -65,6 +79,7 @@ export function buildCityAtlas(size = 2048, night = false) {
     }
   });
   at(C.shingle, (c) => {
+    if (scanned) return plain(c, '#b4b7ba');
     for (let y = 0; y < 14; y++) for (let x = -1; x < 9; x++) { fill(c, `hsl(210,4%,${60 + R.next() * 28}%)`, x * 32 + (y % 2) * 16, y * 18.3, 31, 17); }
     for (let y = 0; y < 14; y++) fill(c, 'rgba(0,0,0,0.4)', 0, y * 18.3 + 16, S, 2.4);
   });
@@ -91,7 +106,7 @@ export function buildCityAtlas(size = 2048, night = false) {
     for (let i = 1; i < rows; i++) c.fillRect(x, y + h * i / rows - 2.5, w, 5);
     if (sill) { fill(c, '#d9d6cf', x - t - 8, y + h + t, w + t * 2 + 16, 10); fill(c, 'rgba(0,0,0,0.3)', x - t - 6, y + h + t + 10, w + t * 2 + 12, 5); }
   };
-  const shutters = (c, x, y, w, h) => { for (const X of [x - 40, x + w + 8]) { fill(c, '#5b6d6a', X, y - 5, 32, h + 10); for (let q = y; q < y + h; q += 9) fill(c, 'rgba(0,0,0,0.25)', X + 4, q, 24, 3); } };
+  const shutters = (c, x, y, w, h) => { for (const X of [x - 40, x + w + 8]) { fill(c, scanned ? '#56624c' : '#5b6d6a', X, y - 5, 32, h + 10); for (let q = y; q < y + h; q += 9) fill(c, 'rgba(0,0,0,0.25)', X + 4, q, 24, 3); } };
   at(C.winStucco, (c, e) => { wall.stucco(c); win(c, e, 80, 62, 96, 122, { rows: 2 }); shutters(c, 80, 62, 96, 122); });
   at(C.winBrick, (c, e) => { wall.brick(c); fill(c, '#cfc8bd', 60, 34, 136, 18); win(c, e, 74, 58, 108, 126, { rows: 2 }); });
   at(C.winWide, (c, e) => { wall.stucco(c); win(c, e, 34, 66, 188, 118, { cols: 3 }); });
@@ -137,6 +152,7 @@ export function buildCityAtlas(size = 2048, night = false) {
     for (let y = 0; y < 4; y++) for (let x = 0; x < 4; x++) {
       const [sx, sy] = px(R.pick(sources));
       ctx.drawImage(base, sx, sy, S * k, S * k, dx + x * q, dy + y * q, q, q);
+      if (mx) mx.drawImage(mask, sx / 2, sy / 2, S * ke, S * ke, (dx + x * q) / 2, (dy + y * q) / 2, q / 2, q / 2);
       if (ex && R.chance(lit)) ex.drawImage(glow, sx / 2, sy / 2, S * ke, S * ke, (dx + x * q) / 2, (dy + y * q) / 2, q / 2, q / 2);
     }
   };
@@ -147,7 +163,7 @@ export function buildCityAtlas(size = 2048, night = false) {
   // ---------------------------------------------------------------- plain materials
   at(C.white, (c) => fill(c, '#ffffff'));
   at(C.asphalt, (c) => { fill(c, '#4b4c4e'); speckle(c, 3000, 0.16, 3); });
-  at(C.paving, (c) => { fill(c, '#a9a69f'); for (let y = 0; y < 8; y++) for (let x = 0; x < 8; x++) fill(c, `hsl(40,4%,${64 + R.next() * 10}%)`, x * 32 + 1, y * 32 + 1, 30, 30); speckle(c, 900, 0.08, 3); });
+  at(C.paving, (c) => { if (scanned) return plain(c, '#a9a69f'); fill(c, '#a9a69f'); for (let y = 0; y < 8; y++) for (let x = 0; x < 8; x++) fill(c, `hsl(40,4%,${64 + R.next() * 10}%)`, x * 32 + 1, y * 32 + 1, 30, 30); speckle(c, 900, 0.08, 3); });
   at(C.darkglass, (c) => { const g = c.createLinearGradient(0, 0, 0, S); g.addColorStop(0, '#5f7282'); g.addColorStop(0.4, '#27323b'); g.addColorStop(1, '#10161b'); c.fillStyle = g; c.fillRect(0, 0, S, S); });
   at(C.container, (c) => { for (let x = 0; x < 20; x++) { const g = c.createLinearGradient(x * 12.8, 0, x * 12.8 + 12.8, 0); g.addColorStop(0, '#b9b9b9'); g.addColorStop(0.5, '#f0f0f0'); g.addColorStop(1, '#8a8a8a'); c.fillStyle = g; c.fillRect(x * 12.8, 0, 13, S); } fill(c, '#9a9a9a', 0, 0, S, 10); fill(c, '#7a7a7a', 0, 246, S, 10); streaks(c, 14, 0.25); });
   at(C.glow, (c, e) => { fill(c, '#fffaf0'); if (e) fill(e, '#ffe6bf'); });
@@ -206,7 +222,7 @@ export function buildCityAtlas(size = 2048, night = false) {
   });
 
   const tex = (c) => { const t = new THREE.CanvasTexture(c); t.colorSpace = THREE.SRGBColorSpace; t.anisotropy = 8; t.generateMipmaps = true; t.minFilter = THREE.LinearMipmapLinearFilter; return t; };
-  return { map: tex(base), glow: glow ? tex(glow) : null };
+  return { map: tex(base), glow: glow ? tex(glow) : null, bare: mask ? tex(mask) : null };
 }
 
 // Tiling strip for the service streets: u 0-0.5 carriageway with edge lines and

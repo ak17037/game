@@ -10,15 +10,17 @@
 //  - leaves move with the wind (gusts travel over the land) and let the sun through
 import * as THREE from 'three';
 import { bake } from '../surface/bake.js';
+import { scans } from '../surface/scans.js';
+import { scanTable } from './atlasMap.js';
 import { sharp, softCut, tick } from '../sharp.js';
 import { patch, after, swap, worldPos, FRAME } from '../surface/patch.js';
 import { LAMP_PARS, lampUniforms } from '../surface/lampMap.js';
 
 // Heights, slopes and glass read off the painted building atlas.
-// RG slope, B height (1 = wall face), A glass
-function relief(renderer, map, size) {
+// RG slope, B height (1 = wall face), A glass (1), bare wall (0.5) or neither (0)
+function relief(renderer, map, size, bare) {
   return bake(renderer, `
-    uniform sampler2D tMap; vec3 at(vec2 uv){ return textureLod(tMap, uv, 0.0).rgb; }
+    uniform sampler2D tMap${bare ? ', tBare' : ''}; vec3 at(vec2 uv){ return textureLod(tMap, uv, 0.0).rgb; }
     float h(vec2 uv){ vec3 c = sqrt(at(uv)); return smoothstep(0.10, 0.62, dot(c, vec3(0.3, 0.55, 0.15))); }
     void main(){ float e = 1.0 / ${size}.0; vec2 cell = floor(vUv * 8.0);
       // stay inside the cell: neighbours are other materials
@@ -26,7 +28,8 @@ function relief(renderer, map, size) {
       float c = h(vUv), x = h(clamp(vUv + vec2(e, 0.0), lo, hi)) - h(clamp(vUv - vec2(e, 0.0), lo, hi)), y = h(clamp(vUv + vec2(0.0, e), lo, hi)) - h(clamp(vUv - vec2(0.0, e), lo, hi));
       vec3 p = at(vUv); float lum = dot(p, vec3(0.333)), glass = smoothstep(1.12, 1.5, p.b / max(p.r, 0.004)) * (1.0 - smoothstep(0.16, 0.30, lum));
       if (cell.y < 3.0) { x = y = 0.0; c = 1.0; glass = 0.0; } // printed boards and signs are flat
-      outColor = vec4(0.5 - x * 0.5, 0.5 - y * 0.5, c, glass); }`, size, { uniforms: { tMap: { value: map } }, name: 'city-relief', wrap: THREE.ClampToEdgeWrapping });
+      ${bare ? 'if (glass < 0.5) glass = 0.5 * step(0.6, textureLod(tBare, vUv, 0.0).r); else glass = 1.0;' : ''}
+      outColor = vec4(0.5 - x * 0.5, 0.5 - y * 0.5, c, glass); }`, size, { uniforms: { tMap: { value: map }, ...(bare && { tBare: { value: bare } }) }, name: 'city-relief', wrap: THREE.ClampToEdgeWrapping });
 }
 
 const WIND = `
@@ -46,6 +49,7 @@ attribute vec2 aCell;
 varying float vBake;
 varying float vLit;
 varying float vRise;
+varying float vRoom;
 `;
 
 // Two levels of detail swap by dissolving into each other over a stretch of road:
@@ -73,23 +77,39 @@ function vertex(sh, { leaf, sway, uniforms }) {
   vColor.rgb = color * mix( vec3( 1.0 ), instanceColor.rgb, aFlag.x );
 #endif`);
   v = after(v, '#include <begin_vertex>', `
-  vLit = 1.0; vRise = 0.0; vBake = aFlag.w;
+  vLit = 1.0; vRise = 0.0; vRoom = 0.0; vBake = aFlag.w;
 #ifdef USE_INSTANCING
   vRise = ( instanceMatrix * vec4( position, 0.0 ) ).y;
   if ( aFlag.z > 0.5 ) vLit = step( 0.52, fract( sin( aFlag.z * 12.9898 + dot( floor( instanceMatrix[ 3 ].xz ), vec2( 0.137, 0.311 ) ) ) * 43758.5453 ) );
+${leaf ? '' : '  if ( aFlag.z > 0.5 ) vRoom = 0.02 + 0.96 * fract( sin( aFlag.z * 7.133 + dot( floor( instanceMatrix[ 3 ].xz ), vec2( 0.317, 0.173 ) ) ) * 24634.6345 );'}
 ${leaf && sway ? '  { vec3 at = instanceMatrix[ 3 ].xyz, m = windMove( at, position, aFlag.z, max( vRise, 0.0 ) ); mat3 r = mat3( instanceMatrix ); transformed += vec3( dot( m, r[ 0 ] ) / dot( r[ 0 ], r[ 0 ] ), dot( m, r[ 1 ] ) / dot( r[ 1 ], r[ 1 ] ), dot( m, r[ 2 ] ) / dot( r[ 2 ], r[ 2 ] ) ); }' : ''}
 #endif`);
   sh.vertexShader = v;
 }
 
+// The room behind a window: the line of sight goes on into a box as wide and high as the
+// bay, and what it meets there is drawn. No geometry, and only glass pays for it.
+const ROOM = `
+uniform sampler2D uRooms; uniform float uFineR;
+vec3 hrRoom( vec2 p, vec2 d, float id ) { // p: place in the bay 0..1, d: how far it moves per metre of depth
+  const float DEEP = 3.4; d = mix( min( d, - 1e-4 ), max( d, 1e-4 ), step( 0.0, d ) ); vec2 to = ( step( 0.0, d ) - p ) / d; float t = min( DEEP, min( to.x, to.y ) ); vec2 h = p + d * t; float dim = 1.0 - 0.62 * t / DEEP;
+  float kind = floor( id * 4.0 ), shade = 0.75 + 0.5 * fract( id * 37.0 ); vec3 wall = mix( vec3( 0.52, 0.47, 0.39 ), vec3( 0.36, 0.41, 0.45 ), fract( id * 13.0 ) );
+  vec3 c = to.x < to.y ? wall * 0.8 : d.y < 0.0 ? vec3( 0.23, 0.15, 0.09 ) : vec3( 0.66, 0.65, 0.62 );
+  if ( t >= DEEP - 1e-3 ) c = textureLod( uRooms, vec2( ( clamp( h.x, 0.01, 0.99 ) + kind ) * 0.25, 1.0 - h.y ), 0.0 ).rgb;
+  return c * dim * shade;
+}`;
+
 function solidFragment(sh, { night, reliefMap, steps }) {
+  const X = reliefMap && scans.level ? scans.tex : null, rooms = X && scans.rooms;
   let f = `varying float vLit;\nvarying float vRise;\n${night ? LAMP_PARS : ''}\n` + sh.fragmentShader;
   if (night) Object.assign(sh.uniforms, lampUniforms);
   if (reliefMap) {
     sh.uniforms.uRelief = { value: reliefMap };
-    f = `uniform sampler2D uRelief;\n${FRAME}\n` + f;
+    if (X) Object.assign(sh.uniforms, { uWallA: { value: X.wall_a }, uWallB: { value: X.wall_b }, uWallOf: { value: scanTable() } });
+    if (rooms) Object.assign(sh.uniforms, { uRooms: { value: X.rooms_a }, uFineR: scans.fine });
+    f = `uniform sampler2D uRelief;\n${X ? 'uniform sampler2DArray uWallA, uWallB; uniform vec2 uWallOf[ 64 ];' : ''}${rooms ? `varying float vRoom;${ROOM}` : ''}\n${FRAME}\n` + f;
     f = swap(f, '#include <map_fragment>', `
-	vec2 rlUv = vMapUv, rlX = dFdx( vMapUv ) * ${sharp.grad.toFixed(3)}, rlY = dFdy( vMapUv ) * ${sharp.grad.toFixed(3)}; float rlDist = length( vViewPosition ), rlFade = 1.0 - smoothstep( 32.0, 60.0, rlDist ); HrFrame rlF; vec4 rl = vec4( 0.5, 0.5, 1.0, 0.0 );
+	vec2 rlUv = vMapUv, rlX = dFdx( vMapUv ) * ${sharp.grad.toFixed(3)}, rlY = dFdy( vMapUv ) * ${sharp.grad.toFixed(3)}; float rlDist = length( vViewPosition ), rlFade = 1.0 - smoothstep( 32.0, 60.0, rlDist ); HrFrame rlF; ${rooms ? 'vec3 rlRoom = vec3( 0.0 ); float rlIn = 0.0; ' : ''}vec4 rl = vec4( 0.5, 0.5, 1.0, 0.0 );
 	if ( rlDist < 260.0 ) {
 	  rlF = hrFrame( - vViewPosition, vMapUv );
 	  ${steps ? `if ( rlFade > 0.0 ) {
@@ -102,15 +122,31 @@ function solidFragment(sh, { night, reliefMap, steps }) {
 	  }` : ''}
 	  rl = textureGrad( uRelief, rlUv, rlX, rlY );
 	}
-	diffuseColor *= textureGrad( map, rlUv, rlX, rlY );`);
-    f = after(f, '#include <roughnessmap_fragment>', '	roughnessFactor = mix( roughnessFactor, 0.07, rl.a );');
-    f = after(f, '#include <normal_fragment_maps>', '	if ( rlDist < 260.0 ) normal = normalize( normal + ( normalize( rlF.t ) * ( rl.r - 0.5 ) + normalize( rlF.b ) * ( rl.g - 0.5 ) ) * 1.7 * ( 1.0 - smoothstep( 60.0, 260.0, rlDist ) ) * ( 1.0 - 0.8 * rl.a ) );');
+	diffuseColor *= textureGrad( map, rlUv, rlX, rlY );
+	${X ? `float rlGlass = smoothstep( 0.72, 0.95, rl.a ), rlScan = 0.0; vec3 rlS = vec3( 0.5, 0.5, 0.8 );
+	if ( rlDist < 170.0 ) {
+	  vec2 at = vec2( vMapUv.x, 1.0 - vMapUv.y ) * 8.0; int c = int( at.x ) + 8 * int( at.y ); vec2 of = uWallOf[ clamp( c, 0, 63 ) ];
+	  if ( of.x > 0.5 ) {
+	    float bare = smoothstep( 0.25, 0.42, rl.a ) * ( 1.0 - smoothstep( 0.58, 0.75, rl.a ) );
+	    if ( bare > 0.0 ) { // the scan lies in the cell's own coordinates, so it meets itself at every bay
+	      vec3 q = vec3( fract( vec2( rlUv.x, 1.0 - rlUv.y ) * 8.0 ) * of.y, of.x - 1.0 ); vec2 qx = rlX * vec2( 8.0, - 8.0 ) * of.y, qy = rlY * vec2( 8.0, - 8.0 ) * of.y;
+	      rlScan = bare * ( 1.0 - smoothstep( 110.0, 170.0, rlDist ) ); diffuseColor.rgb *= mix( vec3( 1.0 ), textureGrad( uWallA, q, qx, qy ).rgb / 0.45, rlScan );
+	      if ( rlDist < 70.0 ) { rlS = textureGrad( uWallB, q, qx, qy ).rgb; } }
+	  }
+	  ${rooms ? `if ( rlGlass > 0.0 && vRoom > 0.0 && uFineR > 0.5 && rlDist < 75.0 ) {
+	    vec3 v = normalize( vViewPosition ), n = normalize( cross( dFdx( vViewPosition ), dFdy( vViewPosition ) ) ); n = dot( n, v ) < 0.0 ? - n : n; float vz = max( dot( v, n ), 0.18 );
+	    vec2 d = - vec2( dot( v, rlF.t ) / max( dot( rlF.t, rlF.t ), 1e-8 ), dot( v, rlF.b ) / max( dot( rlF.b, rlF.b ), 1e-8 ) ) / vz * 8.0;
+	    rlRoom = hrRoom( fract( vMapUv * 8.0 ), d, vRoom ); rlIn = rlGlass * ( 1.0 - smoothstep( 50.0, 75.0, rlDist ) ); diffuseColor.rgb = mix( diffuseColor.rgb, rlRoom * 0.95, rlIn );
+	  }` : ''}
+	}` : ''}`);
+    f = after(f, '#include <roughnessmap_fragment>', X ? '	roughnessFactor = mix( mix( roughnessFactor, clamp( roughnessFactor * ( 0.55 + 0.6 * rlS.b ), 0.2, 1.0 ), rlScan ), 0.07, rlGlass );' : '	roughnessFactor = mix( roughnessFactor, 0.07, rl.a );');
+    f = after(f, '#include <normal_fragment_maps>', '	if ( rlDist < 260.0 ) normal = normalize( normal + ( normalize( rlF.t ) * ( rl.r - 0.5 ) + normalize( rlF.b ) * ( rl.g - 0.5 ) ) * 1.7 * ( 1.0 - smoothstep( 60.0, 260.0, rlDist ) ) * ( 1.0 - 0.8 * ' + (X ? 'rlGlass' : 'rl.a') + ' ) );' + (X ? '\n	if ( rlScan > 0.0 && rlDist < 70.0 ) normal = normalize( normal + ( normalize( rlF.t ) * ( rlS.r - 0.5 ) + normalize( rlF.b ) * ( rlS.g - 0.5 ) ) * 1.5 * rlScan * ( 1.0 - smoothstep( 35.0, 70.0, rlDist ) ) );' : ''));
   }
   f = swap(f, '#include <emissivemap_fragment>', `
 #ifdef USE_EMISSIVEMAP
 	totalEmissiveRadiance *= texture2D( emissiveMap, ${reliefMap ? 'rlUv' : 'vEmissiveMapUv'} ).rgb;
 #endif
-	totalEmissiveRadiance *= vLit;`);
+${rooms ? '	totalEmissiveRadiance *= mix( vec3( 1.0 ), rlRoom * 2.6, rlIn );\n' : ''}	totalEmissiveRadiance *= vLit;`);
   if (night) f = after(f, '#include <lights_fragment_end>', '	reflectedLight.indirectDiffuse += material.diffuseColor * lampLight( vHrWorld, vRise );');
   f = after(f, '#include <lights_fragment_end>', '	reflectedLight.indirectDiffuse *= 0.06 + 0.94 * vBake; reflectedLight.indirectSpecular *= smoothstep( 0.0, 0.55, vBake );');
   sh.fragmentShader = `varying float vBake;\n${f}`;
@@ -137,12 +173,12 @@ function leafFragment(sh, { night, uniforms }) {
 
 export function sceneryMaterials({ renderer, city, foliage, night, wet, sway, steps = 1, wind = 0.5 }) {
   const uniforms = { uWind: { value: new THREE.Vector4(0.83, 0.56, wind, 0) }, uLeaf: { value: new THREE.Vector2(night ? 0 : 1, 0) }, uLodZoom: { value: 1 } };
-  const reliefMap = steps > 0 ? relief(renderer, city.map, city.map.image.width) : null;
+  const reliefMap = steps > 0 ? relief(renderer, city.map, city.map.image.width, city.bare) : null;
   const solidBase = () => new THREE.MeshStandardMaterial({
     map: city.map, vertexColors: true, roughness: wet ? 0.74 : 0.82, metalness: 0, envMapIntensity: 1,
     emissive: night && city.glow ? 0xffffff : 0x000000, emissiveMap: night ? city.glow : null, emissiveIntensity: night ? 1.15 : 1,
   });
-  const solidKey = `solid-${night ? 1 : 0}-${reliefMap ? steps : 'n'}`, solidEdit = (sh) => { vertex(sh, {}); if (night) worldPos(sh); solidFragment(sh, { night, reliefMap, steps }); };
+  const solidKey = `${scans.level ? `scan${scans.rooms ? 'r' : ''}-` : ''}solid-${night ? 1 : 0}-${reliefMap ? steps : 'n'}`, solidEdit = (sh) => { vertex(sh, {}); if (night) worldPos(sh); solidFragment(sh, { night, reliefMap, steps }); };
   // the dissolving twin is used only while something changes its level of detail:
   // discarding pixels costs the GPU its early depth test
   const solid = patch(solidBase(), solidKey, solidEdit), solidFade = patch(solidBase(), `${solidKey}-fade`, (sh) => { solidEdit(sh); fading(sh, uniforms); });

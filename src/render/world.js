@@ -6,7 +6,10 @@ import { layered } from './surface/layers.js';
 import * as T from './textures.js';
 import { SURF } from '../core/track.js';
 import { Scenery, GroundGrid } from './scenery/index.js';
-import { roadMaterial, paintMaterial, stoneMaterial, groundMaterial } from './surface/road.js';
+import { roadMaterial, paintMaterial, stoneMaterial, groundMaterial, groundLayer } from './surface/road.js';
+import { scans } from './surface/scans.js';
+import { buildSplat } from './surface/splat.js';
+import { roadDecals } from './surface/decals.js';
 import { lampLit } from './surface/lampMap.js';
 import { planWater } from './water/plan.js';
 import { PIT, pitUnits, standUnits } from './venue.js';
@@ -152,14 +155,14 @@ export async function buildWorld(scene, track, opts) {
   tg.setAttribute('color', new THREE.BufferAttribute(tcol, CC));
   tg.computeVertexNormals(); hill.cut(tg);
   await pause('terrain mesh');
-  const grassTex = city ? T.concrete() : T.grass();
+  const splat = scans.level ? buildSplat(track) : null, grassTex = city ? T.concrete() : T.grass();
   const rep = size / (city ? 10 : 7);
   const tmat = new THREE.MeshStandardMaterial({
     map: grassTex.map.clone(), normalMap: grassTex.normalMap.clone(),
     vertexColors: true, roughness: wet ? 0.7 : 1, color: city ? 0x6c7076 : 0xffffff, normalScale: new THREE.Vector2(0.16, 0.16),
   });
   for (const t of [tmat.map, tmat.normalMap]) { t.repeat.set(rep, rep); t.needsUpdate = true; }
-  groundMaterial(tmat, renderer, { city, beach: coast ? waterY : null, dirt: coast ? 0x8a7350 : 0x5d4c38, rock: coast ? 0x8d8069 : 0x6b6963 });
+  groundMaterial(tmat, renderer, { city, beach: coast ? waterY : null, dirt: coast ? 0x8a7350 : 0x5d4c38, rock: coast ? 0x8d8069 : 0x6b6963, splat });
   // in tiles, of which only those in view are drawn (batcher.js puts them in one call)
   out.fixed = new Set();
   for (const g of groundTiles(tg, 10)) { const m = new THREE.Mesh(g, tmat); m.receiveShadow = true; m.renderOrder = 10; root.add(m); } // last: most of it lies hidden under road and scenery
@@ -196,6 +199,8 @@ export async function buildWorld(scene, track, opts) {
   }
   water.wetRoad(film); out.road = new THREE.Mesh(film[0], roadMat);
 
+  if (scans.level && q.decals) root.add(roadDecals(track, seed, { wet, gap: q.decals }));
+
   // white edge lines
   const lineMat = paintMaterial(new THREE.MeshStandardMaterial({ color: 0xe9e9e4, roughness: wet ? 0.35 : 0.65, polygonOffset: true, polygonOffsetFactor: -3 }), renderer, { wear: 0.35 });
   for (const side of [1, -1]) {
@@ -230,7 +235,8 @@ export async function buildWorld(scene, track, opts) {
   await pause('kerbs');
   // gravel traps
   const grav = T.gravel();
-  const gravelMat = stoneMaterial(new THREE.MeshStandardMaterial({ map: grav.map, normalMap: grav.normalMap, normalScale: new THREE.Vector2(0.35, 0.35), roughness: 1, color: 0xbfb096, polygonOffset: true, polygonOffsetFactor: -1 }), renderer, { streaks: false, strength: 0.7 });
+  const gravelMat = new THREE.MeshStandardMaterial({ map: grav.map, normalMap: grav.normalMap, normalScale: new THREE.Vector2(0.35, 0.35), roughness: 1, color: 0xbfb096, polygonOffset: true, polygonOffsetFactor: -1 });
+  if (!groundLayer(gravelMat, 2, { tone: [0.74, 0.62, 0.47] })) stoneMaterial(gravelMat, renderer, { streaks: false, strength: 0.7 });
   for (const side of [1, -1]) {
     const runArr = side > 0 ? track.runL : track.runR;
     const bar = side > 0 ? track.barL : track.barR;

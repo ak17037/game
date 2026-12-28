@@ -6,7 +6,7 @@ import { trackById, carById, POINTS, COMPOUNDS, WEATHER, TIMES, MODES } from '..
 import { Track, SURF } from '../core/track.js';
 import { Race } from '../core/race.js';
 import { speedProfile } from '../core/ai.js';
-import { Environment } from '../render/env.js';
+import { Environment, QUALITY } from '../render/env.js';
 import { buildWorld } from '../render/world.js';
 import { buildCar, loadCarModels } from '../render/carModel.js';
 import { SkidMarks, Rain } from '../render/effects.js';
@@ -18,6 +18,8 @@ import { Reflections, mirrorMaterial } from '../render/reflections.js';
 import { Steam, Motes, HeatHaze, softUniforms } from '../render/atmosphere.js';
 import { CarMotion } from '../render/motion.js';
 import { puddleAt } from '../render/surface/road.js';
+import { fetchScans, useScans, scans } from '../render/surface/scans.js';
+import { resolveQuality } from '../render/gpu.js';
 import { lampLit } from '../render/surface/lampMap.js';
 import { PhotoMode } from '../game/photo.js';
 import { DevOverlay } from '../game/devOverlay.js';
@@ -63,6 +65,7 @@ if (asked) setWorldSeed(cleanSeed(asked));
 const worldSeed = getWorldSeed();
 const kitLoad = location.protocol === 'file:' ? Promise.resolve(null) : worldKit().catch((e) => { console.warn('world kit not loaded:', e?.message || e); return null; });
 const bakeLoad = location.protocol === 'file:' ? Promise.resolve(null) : loadBake(assetBase()).catch(() => null);
+const scanLoad = fetchScans(settings, QUALITY[resolveQuality(settings.quality, settings.gpu)].scans);
 let trackDef = trackById(trackId);
 const car = carById(save0.garage.carId);
 const colors = save0.garage.colors[car.id] || { body: car.color, accent: car.accent };
@@ -109,6 +112,8 @@ async function init() {
   await step('Lighting the scene…', 0.35);
   const canvas = document.getElementById('scene');
   env = new Environment(canvas, { ...settings, time: timeId, weather: weatherId, theme: trackDef.theme });
+  await useScans(env.renderer, await scanLoad, { level: env.q.scans, rooms: env.q.rooms && settings.interiors !== false });
+  if (env.dyn.shed.includes('close-up surface detail')) scans.fine.value = 0;
   const night = env.night, wet = WEATHER[weatherId].wet > 0;
   // live reflections: a cube picture around the player's car and its two door mirrors
   const R = env.reflections = env.q.probe || env.q.mirror ? new Reflections(env.renderer, { probe: settings.reflections === false ? null : env.q.probe, mirror: settings.mirrors === false ? null : env.q.mirror, night }) : null;
