@@ -5,7 +5,7 @@
 // can only do from one direction. Shape, flicker and colour are worked out in the shader;
 // the processor only says where the burning pipes are.
 import * as THREE from 'three';
-import { softUniforms, SOFT } from './atmosphere.js';
+import { softUniforms, SOFT, over } from './atmosphere.js';
 import { Rotating } from './rotating.js';
 
 const VERT = `
@@ -39,8 +39,8 @@ export class ExhaustFlames {
     for (let i = 0; i < k; i++) { pos.set([-0.5, -0.5, 0, 0.5, -0.5, 0, 0.5, 0.5, 0, -0.5, 0.5, 0], i * 12); disc.fill(i / (k - 1), i * 4, i * 4 + 4); idx.push(i * 4, i * 4 + 1, i * 4 + 2, i * 4, i * 4 + 2, i * 4 + 3); }
     g.setAttribute('position', new THREE.BufferAttribute(pos, 3)); g.setAttribute('aDisc', new THREE.BufferAttribute(disc, 1)); g.setIndex(idx);
     this.data = new Float32Array(max * 12); const b = new THREE.InstancedInterleavedBuffer(this.data, 12, 1); ['aAt', 'aAlong', 'aForm'].forEach((name, i) => g.setAttribute(name, new THREE.InterleavedBufferAttribute(b, 4, i * 4)));
-    this.mat = new THREE.ShaderMaterial({ name: 'flames', defines: { GAIN: (26 / k).toFixed(3) }, uniforms: { ...softUniforms }, vertexShader: VERT, fragmentShader: FRAG, transparent: true, depthTest: false, depthWrite: false, toneMapped: false, blending: THREE.AdditiveBlending });
-    this.mesh = new THREE.Mesh(g, this.mat); this.mesh.name = 'flames'; this.mesh.frustumCulled = false; this.mesh.renderOrder = 7; this.mesh.visible = false; scene.add(this.mesh);
+    this.mat = new THREE.ShaderMaterial({ name: 'flames', defines: { GAIN: (26 / k).toFixed(3) }, uniforms: { ...softUniforms }, vertexShader: VERT, fragmentShader: FRAG, transparent: true, depthTest: false, depthWrite: false, toneMapped: false, ...over(true) });
+    this.mesh = new THREE.Mesh(g, this.mat); this.mesh.name = 'flames'; this.mesh.userData.near = true; this.mesh.frustumCulled = false; this.mesh.renderOrder = 7; this.mesh.visible = false; scene.add(this.mesh);
     this.turns = new Rotating(this.mesh, ['aAt', 'aAlong', 'aForm']); for (const t of this.turns.turns) t.g.instanceCount = 0;
     this.light = null; this.best = 0;
   }

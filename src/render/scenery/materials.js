@@ -46,7 +46,7 @@ vec3 windMove( vec3 at, vec3 p, float flex, float tall ) {
 const VERT_PARS = `
 attribute vec4 aFlag; // w: share of ambient light baked in Blender, 1 where nothing was
 attribute vec2 aCell;
-varying float vBake;
+varying float vBake, vGloss;
 varying float vLit;
 varying float vRise;
 varying float vRoom;
@@ -77,7 +77,7 @@ function vertex(sh, { leaf, sway, uniforms }) {
   vColor.rgb = color * mix( vec3( 1.0 ), instanceColor.rgb, aFlag.x );
 #endif`);
   v = after(v, '#include <begin_vertex>', `
-  vLit = 1.0; vRise = 0.0; vRoom = 0.0; vBake = aFlag.w;
+  vLit = 1.0; vGloss = max( - aFlag.z, 0.0 ); vRise = 0.0; vRoom = 0.0; vBake = aFlag.w;
 #ifdef USE_INSTANCING
   vRise = ( instanceMatrix * vec4( position, 0.0 ) ).y;
   if ( aFlag.z > 0.5 ) vLit = step( 0.52, fract( sin( aFlag.z * 12.9898 + dot( floor( instanceMatrix[ 3 ].xz ), vec2( 0.137, 0.311 ) ) ) * 43758.5453 ) );
@@ -149,7 +149,8 @@ function solidFragment(sh, { night, reliefMap, steps }) {
 ${rooms ? '	totalEmissiveRadiance *= mix( vec3( 1.0 ), rlRoom * 2.6, rlIn );\n' : ''}	totalEmissiveRadiance *= vLit;`);
   if (night) f = after(f, '#include <lights_fragment_end>', '	reflectedLight.indirectDiffuse += material.diffuseColor * lampLight( vHrWorld, vRise );');
   f = after(f, '#include <lights_fragment_end>', '	reflectedLight.indirectDiffuse *= 0.06 + 0.94 * vBake; reflectedLight.indirectSpecular *= smoothstep( 0.0, 0.55, vBake );');
-  sh.fragmentShader = `varying float vBake;\n${f}`;
+  f = after(f, '#include <roughnessmap_fragment>', '	if ( vGloss > 0.5 ) roughnessFactor = vGloss > 1.5 ? 0.08 : 0.24;'); // car windows and paint
+  sh.fragmentShader = `varying float vBake; varying float vGloss;\n${f}`;
 }
 
 function leafFragment(sh, { night, uniforms }) {

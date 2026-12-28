@@ -5,6 +5,7 @@
 //   x  how much the per-instance colour tints this vertex (0 = keep own colour)
 //   y  1 = the per-instance UV offset applies (signs, billboards, tree pictures)
 //   z  city: window seed, so each instance lights different windows at night
+//      -1 = polished paint, -2 = window glass (cars)
 //      foliage: how far the wind moves this vertex (m)
 import * as THREE from 'three';
 

@@ -33,6 +33,9 @@ export class Roads {
 
   height(x, z) { let h = 3.2; for (const w of this.waves) h += w[0] * Math.sin(x * w[1] + z * w[2] + w[3]); return h; }
 
+  // its slope towards +x and +z
+  slope(x, z) { const g = this.g ??= [0, 0]; g[0] = g[1] = 0; for (const w of this.waves) { const k = w[0] * Math.cos(x * w[1] + z * w[2] + w[3]); g[0] += k * w[1]; g[1] += k * w[2]; } return g; }
+
   // ------------------------------------------------------------ the graph
   // does the street along line i (dir 0: along z, 1: along x) exist between j and j + 1?
   open(dir, i, j) { const p = this.park; return dir ? !(i === p.j + 1 && (j === p.i || j === p.i + 1)) : !(i === p.i + 1 && (j === p.j || j === p.j + 1)); }
@@ -162,10 +165,11 @@ export class Roads {
   surfaceAt(i, lat, x, z) {
     if (x === undefined) return Math.abs(lat) <= this.half[i] ? SURF.ASPHALT : SURF.RUNOFF;
     const e = this.edge(x, z); if (e.d <= 0) return SURF.ASPHALT; if (!e.raised) return e.d < 1.4 || this.tunnel[i] ? SURF.RUNOFF : SURF.GRASS;
-    const b = this.blockAt(x, z); return b && b.lawn && x > b.x0 && x < b.x1 && z > b.z0 && z < b.z1 ? SURF.GRASS : SURF.RUNOFF;
+    const b = this.blockAt(x, z); if (b?.drives?.some((r) => x > r[0] && x < r[2] && z > r[1] && z < r[3])) return SURF.RUNOFF; return b && b.lawn && x > b.x0 && x < b.x1 && z > b.z0 && z < b.z1 ? SURF.GRASS : SURF.RUNOFF;
   }
   surfaceHeight(surface, s, lat, x, z) {
-    if (surface === SURF.ASPHALT || x === undefined) return 0.0007 * Math.sin(s * 0.83 + lat * 0.61) + 0.0014 * Math.sin(s * 0.21 - lat * 0.5);
+    // by place, not by distance along a street: that jumps where the car changes streets
+    if (surface === SURF.ASPHALT || x === undefined) return x === undefined ? 0 : 0.0007 * Math.sin(x * 0.61 + z * 0.55) + 0.0014 * Math.sin(x * 0.16 - z * 0.14);
     const e = this.edge(x, z), k = Math.min(1, e.d / 0.45), up = e.raised ? KERB * k * k * (3 - 2 * k) : -0.03 * k;
     return up + (surface === SURF.GRASS ? 0.003 * Math.sin(x * 0.52 + z * 0.9) + 0.0015 * Math.sin(z * 1.13 - x * 0.6) : 0);
   }

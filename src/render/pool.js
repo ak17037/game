@@ -7,7 +7,7 @@
 // one by one: effects thin out instead of stopping.
 import * as THREE from 'three';
 import { smokeSprite } from './textures.js';
-import { softUniforms, SOFT } from './atmosphere.js';
+import { softUniforms, SOFT, over } from './atmosphere.js';
 import { Rotating } from './rotating.js';
 
 const F = 16; // floats per particle: position, age | velocity, life | size, grow, spin, angle | r g b, alpha
@@ -52,8 +52,8 @@ export class ParticlePool {
   constructor(scene, { kind = 'puff', start = 64, limit = 512, gravity = 0.6, drag = 1.6, additive = false, bounce = 0, order = 5, name = kind } = {}) {
     Object.assign(this, { gravity, drag, bounce, limit, name }); this.n = 0; this.oldest = 0; this.dropped = 0; this.grown = 0; this.peak = 0;
     this.shape = shape(kind);
-    this.mat = new THREE.ShaderMaterial({ name: `pool-${name}`, defines: { KIND: KINDS[kind] }, uniforms: { ...softUniforms, uMap: { value: kind === 'puff' ? smokeSprite() : null } }, vertexShader: VERT, fragmentShader: FRAG, transparent: true, depthTest: false, depthWrite: false, toneMapped: false, side: THREE.DoubleSide, blending: additive ? THREE.AdditiveBlending : THREE.NormalBlending });
-    this.points = new THREE.Mesh(this.shape, this.mat); this.alloc(Math.min(start, limit)); this.points.frustumCulled = false; this.points.renderOrder = order; this.points.visible = false; scene.add(this.points); pools.push(this);
+    this.mat = new THREE.ShaderMaterial({ name: `pool-${name}`, defines: { KIND: KINDS[kind] }, uniforms: { ...softUniforms, uMap: { value: kind === 'puff' ? smokeSprite() : null } }, vertexShader: VERT, fragmentShader: FRAG, transparent: true, depthTest: false, depthWrite: false, toneMapped: false, side: THREE.DoubleSide, ...over(additive) });
+    this.points = new THREE.Mesh(this.shape, this.mat); this.alloc(Math.min(start, limit)); this.points.frustumCulled = false; this.points.renderOrder = order; this.points.visible = false; this.points.userData.near = true; scene.add(this.points); pools.push(this);
   }
 
   alloc(cap) {

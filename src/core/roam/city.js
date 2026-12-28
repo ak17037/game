@@ -7,7 +7,7 @@ import { noise2, hash, Rng } from '../rng.js';
 import { Roads, KIND, KERB } from './roads.js';
 import { TUNNEL } from '../track.js';
 import { facades, CARS, CONTAINERS, FABRIC } from '../../render/scenery/districts.js';
-import { shopCell, SHOP_SIGNS, billboardCell, BILLBOARDS, signCell } from '../../render/scenery/atlasMap.js';
+import { shopCell, SHOP_SIGNS, HOME_SIGNS, billboardCell, BILLBOARDS, signCell } from '../../render/scenery/atlasMap.js';
 
 export const CHUNK = 128, STRIDE = 15, WATER = -5.2; // edge of a chunk (m), numbers per item, height of the sea
 export const chunkKey = (cx, cz) => (cx + 2048) * 4096 + cz + 2048;
@@ -18,7 +18,8 @@ const ZONES = {
   offices:    { lots: [['office', 4], ['apartment', 2], ['mixed', 2], ['tower', 0.7]], gap: [1, 4], tree: 0.5, parked: 0.5, yard: 'parking', props: ['bench', 'bin', 'kitBin', 'kitPlant', 'hydrant', 'planter'] },
   highstreet: { lots: [['shop', 5], ['mixed', 4], ['restaurant', 1]], gap: [0.2, 1.4], tree: 0.4, parked: 0.6, yard: 'parking', props: ['kitKiosk', 'bin', 'kitBin', 'mailbox', 'hydrant', 'bench', 'kitCrate'] },
   flats:      { lots: [['apartment', 6], ['mixed', 1.5], ['shop', 0.8]], gap: [2, 7], tree: 0.7, parked: 0.6, yard: 'lawn', props: ['bin', 'kitBin', 'bench', 'hydrant', 'mailbox', 'kitCrate'] },
-  rows:       { lots: [['row', 6], ['house', 1.4], ['shop', 0.7]], gap: [0, 1.5], tree: 0.85, parked: 0.65, yard: 'lawn', props: ['bin', 'mailbox', 'hydrant', 'kitBin'] },
+  society:    { lots: [], tree: 0.8, parked: 0.45, yard: 'society', props: ['bin', 'kitBin', 'bench', 'mailbox', 'hydrant'] },
+  rows:       { lots: [['row', 4], ['bungalow', 3.4], ['house', 1.4], ['shop', 0.7]], gap: [0, 1.5], tree: 0.85, parked: 0.65, yard: 'lawn', props: ['bin', 'mailbox', 'hydrant', 'kitBin'] },
   works:      { lots: [['warehouse', 4], ['industrial', 1.6], ['petrol', 0.5]], gap: [5, 10], tree: 0.1, parked: 0.35, yard: 'works', props: ['bollard', 'kitCrate', 'bin'] },
   retail:     { lots: [['commercial', 3], ['petrol', 0.8], ['restaurant', 1]], gap: [5, 10], tree: 0.4, parked: 0.3, yard: 'parking', props: ['bin', 'bollard', 'hydrant'] },
   plaza:      { lots: [], tree: 0.8, parked: 0.3, yard: 'plaza', props: ['bench', 'planter', 'kitPlant'] },
@@ -35,13 +36,14 @@ export class City extends Roads {
   constructor(seed, { tunnel = true } = {}) {
     super(seed); const ch = this.character = cityCharacter(seed), R = stream(seed, 'roam/districts'); this.ns = streamSeed(seed, 'roam/noise') & 1023;
     const { xs, zs, cols, rows } = this, P = this.park, W = Math.max(xs[cols], zs[rows]), a = R.next() * 6.283, cx = Math.cos(a) * W * 0.22, cz = Math.sin(a) * W * 0.22, side = R.chance(0.5) ? 1 : -1;
-    this.blocks = [];
+    this.blocks = []; this.gates = []; // gates: where a housing society opens to the street
     for (let j = 0; j < rows; j++) for (let i = 0; i < cols; i++) {
       const g = (dir, line, seg, wide) => { const k = KIND[wide ? 'arterial' : 'street']; return this.open(dir, line, seg) ? k.half + k.walk : 0; };
       const b = { i, j, x0: xs[i] + g(0, i, j, this.wideX[i]), x1: xs[i + 1] - g(0, i + 1, j, this.wideX[i + 1]), z0: zs[j] + g(1, j, i, this.wideZ[j]), z1: zs[j + 1] - g(1, j + 1, i, this.wideZ[j + 1]) }, mx = (xs[i] + xs[i + 1]) / 2, mz = (zs[j] + zs[j + 1]) / 2;
       const d = Math.hypot(mx - cx, mz - cz) / W + (noise2(i * 0.9 + 5, j * 0.9 + 5, this.ns) - 0.5) * 0.35, n = noise2(i * 1.7 + 40, j * 1.7, this.ns + 1);
       b.zone = (i === P.i || i === P.i + 1) && (j === P.j || j === P.j + 1) ? 'park' : j < 2 && mx * side > -W * 0.1 ? 'works' : d < 0.26 + 0.1 * ch.core ? (n > 0.86 ? 'plaza' : 'downtown') : n > 0.9 - ch.green * 0.08 ? 'park' : d < 0.5 ? (n < 0.42 ? 'highstreet' : 'offices') : n < 0.14 ? 'retail' : n < 0.32 ? 'highstreet' : d < 0.85 ? 'flats' : 'rows';
-      b.spec = ZONES[b.zone]; b.lawn = b.spec.yard === 'park' || b.spec.yard === 'lawn'; this.blocks.push(b);
+      if (b.zone === 'flats' && hash(i, j, this.ns + 2) % 5 < 2 && b.x1 - b.x0 > 86 && b.z1 - b.z0 > 86) b.zone = 'society';
+      b.spec = ZONES[b.zone]; b.lawn = ['park', 'lawn', 'society'].includes(b.spec.yard); this.blocks.push(b);
     }
     // the park's lake lies where its four blocks meet
     const c = this.blocks[P.j * cols + P.i], e = this.blocks[(P.j + 1) * cols + P.i + 1], r = 34, x = xs[P.i + 1], z = zs[P.j + 1]; this.lake = { x, z, r, level: this.height(x, z) - 0.9, squash: 0.82, yaw: R.next() * 3.14 }; this.lawnRect = [c.x0, c.z0, e.x1, e.z1];
@@ -65,12 +67,12 @@ export class City extends Roads {
     this.protos = protos; this.ground = ground; this.density = budget.density; this.index = new Map(protos.map((p, i) => [p.id, i])); this.byTag = new Map(); this.chunks = new Map(); this.lamps = []; this.shops = [];
     protos.forEach((p, i) => { for (const t of new Set([...(p.tags || []), p.id])) { if (!this.byTag.has(t)) this.byTag.set(t, []); this.byTag.get(t).push(i); } });
     this.radius = protos.map((p) => Math.hypot(p.w, p.d + (p.front || 0) * 2, p.h) / 2); this.paint = facades('city', this.character.palette);
-    this.lots(); this.streets(); this.junctions(); this.highway(); return this;
+    this.lots(); this.kerbside = true; this.streets(); this.kerbside = false; this.junctions(); this.highway(); return this;
   }
   chunkAt(x, z) { const cx = Math.floor(x / CHUNK), cz = Math.floor(z / CHUNK), k = chunkKey(cx, cz); let c = this.chunks.get(k); if (!c) this.chunks.set(k, c = { cx, cz, items: [] }); return c; }
   // y: height above the pavement or land under it
   add(id, x, z, yaw, { y = null, dy = 0, sx = 1, sy = 1, sz = 1, color = WHITE, cell = null, solid = true, slope = null } = FLAT) {
-    const p = typeof id === 'number' ? id : this.index.get(id); if (p === undefined) return -1; const pr = this.protos[p];
+    const p = typeof id === 'number' ? id : this.index.get(id); if (p === undefined) return -1; const pr = this.protos[p]; if (this.kerbside && this.gates.some(([a, b]) => Math.abs(a - x) < 8 && Math.abs(b - z) < 14)) return -1; // nothing at the kerb blocks a gate
     this.chunkAt(x, z).items.push(p, x, (y ?? this.height(x, z) + KERB) + dy, z, yaw, sx, sy, sz, slope ? slope[0] : 0, slope ? slope[1] : 0, color[0], color[1], color[2], cell ? cell[0] : 0, cell ? cell[1] : 0);
     if (solid && !SOFT.has(pr.id) && !SOFT.has(pr.kind) && dy < 1.5) { const post = POST[pr.kind] && pr.id !== 'busStop' ? POST[pr.kind] : 0; this.solids.add(x, z, yaw, post || pr.w * sx, post || pr.d * sz, pr.h * sy, 'concrete'); }
     if (pr.kind === 'lamp') this.lamps.push(x, z, yaw, p); return p;
@@ -121,6 +123,7 @@ export class City extends Roads {
 
   // what fills the inside of a block
   yard(b, R, deep) {
+    if (b.zone === 'society') return this.society(b, R);
     const kind = b.spec.yard, D = Math.min(1.2, this.density), x0 = b.x0, x1 = b.x1, z0 = b.z0, z1 = b.z1, mx = (x0 + x1) / 2, mz = (z0 + z1) / 2;
     if (kind === 'park' || kind === 'plaza') {
       const city = b.zone === 'park' && b.x0 >= this.lawnRect[0] - 1 && b.x1 <= this.lawnRect[2] + 1 && b.z0 >= this.lawnRect[1] - 1 && b.z1 <= this.lawnRect[3] + 1, step = kind === 'park' ? 9.5 : 13;
@@ -142,6 +145,30 @@ export class City extends Roads {
       b.asphalt = [x0 + m, z0 + m, x1 - m, z1 - m];
       for (let z = z0 + m + 3; z < z1 - m - 3; z += 6) for (let x = x0 + m + 7; x < x1 - m - 6; x += 14) if (R.chance(0.42) && this.free(b, x, z, 6.5)) { const n = 1 + R.int(3); for (let q = 0; q < n; q++) this.add('containers', x, z, 0, { dy: q * 2.6, color: R.pick(CONTAINERS) }); }
     } else for (let z = z0 + m; z < z1 - m; z += 8.5) for (let x = x0 + m; x < x1 - m; x += 8.5) { const X = x + R.range(-2.5, 2.5), Z = z + R.range(-2.5, 2.5), roll = R.next(); if (!this.free(b, X, Z, 1.6)) continue; if (roll < 0.5 * D) { if (kind === 'lawn') this.tree('garden', X, Z, R, 0.55, 0.9); else this.tree('street', X, Z, R, 0.6, 0.9); } else if (roll < 0.62) this.add(kind === 'lawn' ? 'bushB' : 'planter', X, Z, roll * 50, { color: kind === 'lawn' ? this.leaf(R, X, Z) : WHITE, solid: kind !== 'lawn' }); }
+  }
+
+  // A housing society: five towers round a garden, behind a wall with one gate. u and v
+  // are metres from the middle of the block, v growing from the gate to the far side.
+  society(b, R) {
+    const mx = (b.x0 + b.x1) / 2, mz = (b.z0 + b.z1) / 2, k = hash(b.i, b.j, this.ns + 3) % 2 ? 1 : -1, hu = (b.x1 - b.x0) / 2, hv = (b.z1 - b.z0) / 2, turn = k > 0 ? 0 : Math.PI, D = Math.min(1.2, this.density);
+    const at = (u, v) => [mx + k * u, mz + k * v], put = (id, u, v, yaw = 0, o) => { const [x, z] = at(u, v); return this.add(id, x, z, yaw + turn, o); }, block = (u, v, w, d, h, yaw = 0) => { const [x, z] = at(u, v); this.solids.add(x, z, yaw + turn, w, d, h); }, OUT = Math.PI; // yaw OUT: facing the gate
+    const gu = 12, gv = 15, road = 6.5, ou = gu + road, ov = gv + road; // the garden, and the road round it
+    b.drives = [[-4, -hv - 1, 4, -gv], [-ou, -ov, ou, -gv], [-ou, gv, ou, ov], [-ou, -gv, -gu, gv], [gu, -gv, ou, gv]].map(([u0, v0, u1, v1]) => { const [x0, z0] = at(u0, v0), [x1, z1] = at(u1, v1); return [Math.min(x0, x1), Math.min(z0, z1), Math.max(x0, x1), Math.max(z0, z1)]; });
+    { const [x, z] = at(0, -hv); this.gates.push([x, z]); }
+    // the wall, in panels stretched to fit
+    const wall = (u0, v0, u1, v1) => { const L = Math.hypot(u1 - u0, v1 - v0), n = Math.max(1, Math.round(L / 6)), yaw = Math.atan2(-(v1 - v0), u1 - u0); for (let q = 0; q < n; q++) { const t = (q + 0.5) / n, u = u0 + (u1 - u0) * t, v = v0 + (v1 - v0) * t, [x, z] = at(u, v); put('societyWall', u, v, yaw, { sx: L / n / 6, slope: this.tilt(x, z, yaw + turn), solid: false }); block(u, v, L / n + 0.1, 0.7, 2.2, yaw); } };
+    const e = 0.7; wall(-hu + e, -hv + e, -9, -hv + e); wall(9.5, -hv + e, hu - e, -hv + e); wall(hu - e, -hv + e, hu - e, hv - e); wall(hu - e, hv - e, -hu + e, hv - e); wall(-hu + e, hv - e, -hu + e, -hv + e); wall(-9, -hv + e, -5.8, -hv + e);
+    const name = shopCell(SHOP_SIGNS + hash(b.i, b.j, 7) % HOME_SIGNS); put('societyGate', 0, -hv + 1.2, OUT, { cell: name, solid: false }); for (const s of [1, -1]) block(s * 5.2, -hv + 1.2, 1.4, 1.4, 5); block(-7.4, -hv + 1.8, 2.5, 2.5, 2.6);
+    // towers face the garden: two on each side, one at the end
+    const tint = R.pick(this.paint), side = Math.min(hu - 9.5, ou + 16.5), tower = (u, v, yaw) => { const p = this.index.get('societyTower'); if (p === undefined) return; const [x, z] = at(u, v), n = this.solids.n, t = tint, c = 0.6; this.building(b, p, x, z, yaw + turn, R); void n; const a = this.chunkAt(x, z).items; a[a.length - 5] = t[0] * c; a[a.length - 4] = t[1] * c; a[a.length - 3] = t[2] * c; };
+    const far = Math.min(hv - 13.5, 27); for (const s of [1, -1]) for (const v of [-Math.min(14, far), Math.min(hv - 27, 14)]) tower(s * side, v, -s * Math.PI / 2); tower(0, hv - 10, OUT);
+    // garden: paths cross at the pavilion; playground and pool in the front corners
+    put('pavilion', 0, 0, 0, { solid: false }); block(0, 0, 4.4, 4.4, 3.4); for (const [u, v] of [[-7.5, -9.5], [7.5, -9.5], [-7.5, 9.5], [7.5, 9.5], [-8, 0], [8, 0]]) this.tree('garden', ...at(u, v), R, 0.5, 0.7);
+    for (const s of [1, -1]) { put('bench', s * 4.6, -5, s > 0 ? -Math.PI / 2 : Math.PI / 2); put('bench', s * 4.6, 6, s > 0 ? -Math.PI / 2 : Math.PI / 2); put('lampClassic', s * (gu - 1), -gv + 1.2); put('lampClassic', s * (gu - 1), gv - 1.2); put('lampClassic', s * 5.4, -ov - 7); }
+    const fu = Math.min(hu - 9, 25), fv = -hv + 9.5; if (hv > 47) { put('playground', fu, fv, 0, { solid: false }); block(fu - 3.7, fv - 2.3, 1.7, 1.7, 2.5); put('societyPool', -fu, fv, OUT, { solid: false }); }
+    for (let u = -hu + 5; u < hu - 4; u += 7) { if (Math.abs(u) < 14) continue; this.tree('garden', ...at(u, hv - 3.4), R, 0.5, 0.75); } for (const s of [1, -1]) for (let v = -hv + 20; v < hv - 5; v += 8) if (R.chance(0.7 * D)) put('bushB', s * (hu - 2.4), v, R.next() * 6, { color: this.leaf(R, mx, mz + v), solid: false });
+    // residents' cars, nose to the towers' side of the ring road
+    for (const s of [1, -1]) for (let v = -gv + 1; v < gv; v += 3) if (R.chance(0.55 * D)) { const [x, z] = at(s * (ou - 1.4), v * 1.0); if (Math.abs(v) > 2) this.add(R.weighted([['hatch', 4], ['sedan', 3], ['suv', 3]]), x, z, turn + Math.PI / 2, { dy: 0.01, color: R.pick(CARS), slope: this.tilt(x, z, turn + Math.PI / 2) }); v += 2.4; }
   }
 
   // ------------------------------------------------------------ along the streets

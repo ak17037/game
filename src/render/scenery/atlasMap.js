@@ -28,8 +28,8 @@ export function sheet(i, bays, floors) {
 export const BILLBOARDS = 8;
 export const billboardRect = () => [INSET, 1 - 6 / 8 + INSET, 0.25 - INSET, 1 - 5 / 8 - INSET];
 export const billboardCell = (k) => [(k % 4) * 0.25, -Math.floor(k / 4) * 0.125];
-// shop signs: 8 x 4 strips in row 7
-export const SHOP_SIGNS = 32;
+// shop signs: 8 x 4 strips in row 7, the last four are names of housing societies
+export const SHOP_SIGNS = 28, HOME_SIGNS = 4;
 export const shopRect = () => [INSET, 1 - 7 / 8 - 0.03125 + INSET, 0.125 - INSET, 1 - 7 / 8 - INSET];
 export const shopCell = (k) => [(k % 8) * 0.125, -Math.floor(k / 8) * 0.03125];
 // road signs: 4 x 4 plates inside cell 39 (row 0 round, row 1 triangles, rows 2-3 square)

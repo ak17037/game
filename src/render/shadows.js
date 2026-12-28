@@ -186,7 +186,8 @@ export class SunCascades {
     this.uninstall = () => { sm.render = draw; };
     sm.render = (lights, s, camera) => {
       if (s !== scene || !this.armed) return;
-      this.armed = false; const info = this.renderer.info.render, c0 = info.calls, t0 = performance.now();
+      // the player's car may be on a layer of its own (post/carLayer.js); it casts its shadow all the same
+      const seen = camera.layers.mask; camera.layers.enable(3); this.armed = false; const info = this.renderer.info.render, c0 = info.calls, t0 = performance.now();
       const all = this.fresh; this.fresh = false;
       // the world: at most one map per frame, the one that is most overdue
       // (and not in a frame that also draws reflections, unless it cannot wait)
@@ -199,7 +200,7 @@ export class SunCascades {
       // the cars: those near every frame, those further off every other one
       this.map(CASCADES, draw, this.cars, camera);
       const D = this.data[CASCADES + 1]; D.z = this.wide ? this.radius[CASCADES + 1] : 0; if (this.wide && (this.turn = !this.turn)) this.map(CASCADES + 1, draw, this.cars, camera);
-      if (this.onCascade) this.onCascade(-1, null);
+      if (this.onCascade) this.onCascade(-1, null); camera.layers.mask = seen;
       this.cost.calls = info.calls - c0; this.cost.ms += (performance.now() - t0 - this.cost.ms) * 0.1;
     };
   }

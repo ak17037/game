@@ -6,6 +6,7 @@
 // sloping land instead of floating over it.
 import { Geo } from './builder.js';
 import { C, cell, sheet, billboardRect, shopRect } from './atlasMap.js';
+import { PLAIN, DARK, METAL, ledge, windowTrim, doorSet, canopy, aircon, dish, flowerBox, potPlant, waterTank, railing, dormer, solar } from './details.js';
 
 const SKIRT = 2.6;
 const WHITE = [1, 1, 1];
@@ -21,7 +22,8 @@ const STYLE = {
   ribbon: { wall: C.panel, win: C.ribbon, wide: C.ribbon, sheet: C.sheetRibbon },
   metal: { wall: C.corrugated, win: C.winInd, wide: C.winInd, sheet: C.corrugated },
 };
-const ROOF = { red: 0x9a4a30, brown: 0x5e4334, dark: 0x3b3f45, slate: 0x59626b, sand: 0xb98a5c, green: 0x3f5a48, grey: 0x8b8d8e, light: 0xb9bbbb };
+const TRIM_STONE = 0xcfcac0, DOORS = [0x7a2a22, 0x234a3a, 0x24405e, 0x4e3524];
+export const ROOF = { red: 0x9a4a30, brown: 0x5e4334, dark: 0x3b3f45, slate: 0x59626b, sand: 0xb98a5c, green: 0x3f5a48, grey: 0x8b8d8e, light: 0xb9bbbb };
 
 const sides = (x, z, w, d) => [
   ['front', x - w / 2, z + d / 2, x + w / 2, z + d / 2, w], ['right', x + w / 2, z + d / 2, x + w / 2, z - d / 2, d],
@@ -30,7 +32,7 @@ const sides = (x, z, w, d) => [
 
 // Walls of one volume. Near: one quad per window bay and floor. Far: the same
 // windows from a 4 x 4 sheet, 16 to a quad.
-function walls(g, lod, { x = 0, z = 0, w, d, y = 0, floors, fh = 3, bay = 3.1, style = 'stucco', pick = null, skip = '', skirt = true, tint = 1, base = 0x8a867e }) {
+export function walls(g, lod, { x = 0, z = 0, w, d, y = 0, floors, fh = 3, bay = 3.1, style = 'stucco', pick = null, skip = '', skirt = true, tint = 1, base = 0x8a867e, trim = true, hood = 0 }) {
   const st = STYLE[style];
   g.paint(WHITE, tint);
   for (const [name, ax, az, bx, bz, len] of sides(x, z, w, d)) {
@@ -44,6 +46,7 @@ function walls(g, lod, { x = 0, z = 0, w, d, y = 0, floors, fh = 3, bay = 3.1, s
         g.shade(f === 0 ? 0.74 : 0.95, f === floors - 1 ? 0.88 : 1); // damp at the foot, shadow under the eaves
         g.seed = 1 + ((f * 7 + b * 13 + name.length * 5) % 23);
         g.wall(ax + (bx - ax) * t0, az + (bz - az) * t0, ax + (bx - ax) * t1, az + (bz - az) * t1, y + f * fh, y + (f + 1) * fh, cell(c));
+        if (trim && name !== 'back' && (trim !== 'front' || name === 'front')) { g.seed = 0; windowTrim(g, c, ax + (bx - ax) * t0, az + (bz - az) * t0, ax + (bx - ax) * t1, az + (bz - az) * t1, y + f * fh, fh, hood); g.paint(WHITE, tint); }
       }
     } else {
       for (let f = 0; f < floors; f += 4) for (let b = 0; b < nb; b += 4) {
@@ -86,6 +89,8 @@ function gable(g, lod, { x = 0, z = 0, w, d, y, rise, over = 0.5, roof = 'red', 
       g.quad([x + s * hx, yb - t, z + s * hz], [x + s * hx, yt - t, z], [x + s * hx, yt, z], [x + s * hx, yb, z + s * hz], w0);
       g.quad([x + s * hx, yt - t, z], [x + s * hx, yb - t, z - s * hz], [x + s * hx, yb, z - s * hz], [x + s * hx, yt, z], w0);
     }
+    // gutters along the eaves, ridge tiles along the top
+    g.paint(0x6d7376, 0).shade(0.8, 1); for (const s of [1, -1]) g.box(x, yb - 0.13, z + s * (hz + 0.06), hx * 2, 0.12, 0.12, PLAIN); g.paint(ROOF[roof], 0).shade(0.7, 0.85); g.box(x, yt - 0.06, z, hx * 2, 0.13, 0.26, PLAIN); g.paint(0xe9e6df, 0);
     g.shade(0.55, 0.55);
     for (const s of [1, -1]) g.quad([x + s * hx, yb - t, z + s * hz], [x - s * hx, yb - t, z + s * hz], [x - s * hx, y - t, z + s * D / 2], [x + s * hx, y - t, z + s * D / 2], w0);
   }
@@ -98,6 +103,7 @@ function hip(g, lod, { x = 0, z = 0, w, d, y, rise, over = 0.5, roof = 'red', te
   g.paint(ROOF[roof], 0).shade(0.86, 1);
   const r = cell(tex);
   g.quad([x - hx, yb, z + hz], [x + hx, yb, z + hz], [x + rx, yt, z], [x - rx, yt, z], r);
+  if (!lod) { g.paint(0x6d7376, 0); for (const s of [1, -1]) { g.box(x, yb - 0.1, z + s * (hz + 0.06), hx * 2 + 0.24, 0.11, 0.12, PLAIN); g.box(x + s * (hx + 0.06), yb - 0.1, z, 0.12, 0.11, hz * 2, PLAIN); } g.paint(ROOF[roof], 0); }
   g.quad([x + hx, yb, z - hz], [x - hx, yb, z - hz], [x - rx, yt, z], [x + rx, yt, z], r);
   g.tri([x + hx, yb, z + hz], [x + hx, yb, z - hz], [x + rx, yt, z], r); g.tri([x - hx, yb, z - hz], [x - hx, yb, z + hz], [x - rx, yt, z], r);
   if (!lod) { g.paint(0xe9e6df, 0).shade(0.7, 0.95); g.wall(x - hx, z + hz, x + hx, z + hz, yb - 0.18, yb, cell(C.white)); g.wall(x + hx, z + hz, x + hx, z - hz, yb - 0.18, yb, cell(C.white)); g.wall(x + hx, z - hz, x - hx, z - hz, yb - 0.18, yb, cell(C.white)); g.wall(x - hx, z - hz, x - hx, z + hz, yb - 0.18, yb, cell(C.white)); }
@@ -105,7 +111,7 @@ function hip(g, lod, { x = 0, z = 0, w, d, y, rise, over = 0.5, roof = 'red', te
 }
 
 // flat roof with a parapet, plus lift housings and air-handling units up close
-function flatTop(g, lod, { x = 0, z = 0, w, d, y, parapet = 0.7, col = 0xdedbd4, tint = 0.6, plant = 1, roof = 'grey' }) {
+export function flatTop(g, lod, { x = 0, z = 0, w, d, y, parapet = 0.7, col = 0xdedbd4, tint = 0.6, plant = 1, roof = 'grey' }) {
   g.paint(ROOF[roof], 0).shade(0.95, 0.95); g.flat(x - w / 2, z - d / 2, x + w / 2, z + d / 2, y + 0.02, cell(C.flatroof), lod ? 1 : Math.max(1, Math.round(w / 9)), lod ? 1 : Math.max(1, Math.round(d / 9)));
   g.paint(col, tint).shade(0.9, 1);
   const r = cell(C.white), t = 0.12;
@@ -113,6 +119,8 @@ function flatTop(g, lod, { x = 0, z = 0, w, d, y, parapet = 0.7, col = 0xdedbd4,
   if (lod) { if (plant) { g.paint(0xb5b7b8, 0); g.box(x - w * 0.2, y, z - d * 0.15, w * 0.22, 2.4, d * 0.28, cell(C.panel)); } return; }
   g.shade(0.6, 0.8);
   for (const [, ax, az, bx, bz] of sides(x, z, w - 0.2, d - 0.2)) g.wall(bx, bz, ax, az, y, y + parapet, r);
+  // coping stones on the parapet
+  g.paint(col, tint * 0.5).shade(0.9, 1); { const c = y + parapet, X = w / 2 + 0.03, Z = d / 2 + 0.03; for (const s of [1, -1]) { g.box(x, c, z + s * Z, w + 0.42, 0.08, 0.36, r); g.box(x + s * X, c, z, 0.36, 0.08, d - 0.3, r); } }
   if (plant) {
     g.paint(0xc6c7c6, 0).shade(0.8, 1); g.box(x - w * 0.2, y, z - d * 0.15, w * 0.22, 2.4, d * 0.28, cell(C.panel));
     g.paint(0x9da2a5, 0); g.box(x + w * 0.18, y, z - d * 0.2, 1.8, 1.1, 1.4, cell(C.corrugated)); g.box(x + w * 0.3, y, z + d * 0.12, 1.2, 0.9, 1.2, cell(C.corrugated));
@@ -121,19 +129,20 @@ function flatTop(g, lod, { x = 0, z = 0, w, d, y, parapet = 0.7, col = 0xdedbd4,
   g.shade();
 }
 
-const balconySlab = (g, x, y, z, w, d, glass = true) => {
+export const balconySlab = (g, x, y, z, w, d, glass = true) => {
   g.paint(0xe5e3dd, 0.5).shade(0.7, 1); g.box(x, y, z + d / 2, w, 0.16, d, cell(C.white), { bottom: true, skipBack: true });
   g.paint(glass ? 0xa9c0c9 : 0x3d4144, 0).shade(1, 1);
   const r = cell(glass ? C.darkglass : C.white), h = glass ? 0.95 : 0.09;
-  for (const y0 of glass ? [y + 0.16] : [y + 0.5, y + 1]) g.box(x, y0, z + d - 0.04, w, h, 0.05, r);
+  for (const y0 of glass ? [y + 0.16] : [y + 0.5, y + 1]) { g.box(x, y0, z + d - 0.04, w, h, 0.05, r); for (const s of [1, -1]) g.box(x + s * (w / 2 - 0.03), y0, z + d / 2, 0.05, h, d - 0.06, r); }
+  if (!glass) for (let k = 0; k <= 8; k++) g.wall(x - w / 2 + 0.02 + (w - 0.08) * k / 8, z + d - 0.02, x - w / 2 + 0.06 + (w - 0.08) * k / 8, z + d - 0.02, y + 0.16, y + 1.05, r); else { g.paint(METAL, 0); g.box(x, y + 1.11, z + d - 0.04, w + 0.04, 0.05, 0.08, PLAIN); }
   g.shade();
 };
-const awning = (g, x, y, z, w, d, col) => { g.paint(col, 0).shade(1, 0.85); g.quad([x - w / 2, y - 0.75, z + d], [x + w / 2, y - 0.75, z + d], [x + w / 2, y, z], [x - w / 2, y, z], cell(C.siding)); g.shade(0.55, 0.55); g.quad([x + w / 2, y - 0.78, z + d], [x - w / 2, y - 0.78, z + d], [x - w / 2, y - 0.03, z], [x + w / 2, y - 0.03, z], cell(C.white)); g.shade(); };
-const signBoard = (g, x, y, z, w, h) => { g.paint(WHITE, 0).shade(0.95, 1); g.cell = 1; g.wall(x - w / 2, z, x + w / 2, z, y, y + h, shopRect()); g.cell = 0; g.paint(0x2c2e30, 0); g.box(x, y - 0.06, z - 0.12, w + 0.12, h + 0.12, 0.2, cell(C.white), { skipBack: true }); };
+export const awning = (g, x, y, z, w, d, col) => { g.paint(col, 0).shade(0.75, 0.85); g.wall(x - w / 2, z + d, x + w / 2, z + d, y - 1, y - 0.75, cell(C.siding)); g.tri([x + w / 2, y - 0.75, z + d], [x + w / 2, y - 0.75, z], [x + w / 2, y, z], PLAIN); g.tri([x - w / 2, y - 0.75, z], [x - w / 2, y - 0.75, z + d], [x - w / 2, y, z], PLAIN); g.paint(col, 0).shade(1, 0.85); g.quad([x - w / 2, y - 0.75, z + d], [x + w / 2, y - 0.75, z + d], [x + w / 2, y, z], [x - w / 2, y, z], cell(C.siding)); g.shade(0.55, 0.55); g.quad([x + w / 2, y - 0.78, z + d], [x - w / 2, y - 0.78, z + d], [x - w / 2, y - 0.03, z], [x + w / 2, y - 0.03, z], cell(C.white)); g.shade(); };
+export const signBoard = (g, x, y, z, w, h) => { g.paint(WHITE, 0).shade(0.95, 1); g.cell = 1; g.wall(x - w / 2, z, x + w / 2, z, y, y + h, shopRect()); g.cell = 0; g.paint(0x2c2e30, 0); g.box(x, y - 0.06, z - 0.12, w + 0.12, h + 0.12, 0.2, cell(C.white), { skipBack: true }); };
 
-function build(fn) { const out = []; for (const lod of [0, 1]) { const g = new Geo(); fn(g, lod); out.push(g.build()); } return out; }
+export function build(fn) { const out = []; for (const lod of [0, 1]) { const g = new Geo(); fn(g, lod); out.push(g.build()); } return out; }
 // far: which shared low-poly shape stands in at long range, and its size
-const proto = (id, kinds, w, d, h, far, fn, extra = {}) => ({ id, kind: 'building', tags: kinds, w, d, h, far, lods: build(fn), ...extra });
+export const proto = (id, kinds, w, d, h, far, fn, extra = {}) => ({ id, kind: 'building', tags: kinds, w, d, h, far, lods: build(fn), ...extra });
 
 // ------------------------------------------------------------------ houses
 function house(id, tags, o) {
@@ -141,7 +150,7 @@ function house(id, tags, o) {
   const W = w + garage, x = -garage / 2, h = floors * fh;
   return proto(id, tags, W, d, h + rise, { shape: roof === 'red' || roof === 'sand' ? 'houseRed' : roof === 'brown' ? 'houseBrown' : 'houseDark', w: W, h: h + rise * 0.9, d }, (g, lod) => {
     const nb = Math.max(1, Math.round(w / 3.1)), doorBay = Math.floor(nb / 2);
-    walls(g, lod, { x, w, d, floors, fh, style, pick: (n, f, b) => (n === 'front' ? (f === 0 && b === doorBay ? (style === 'stucco' ? C.door : null) : f === 0 ? STYLE[style].wide : null) : (n === 'left' || n === 'right') && (b + f) % 2 ? STYLE[style].wall : null) });
+    walls(g, lod, { x, w, d, floors, fh, style, pick: (n, f, b) => (n === 'front' ? (f === 0 && b === doorBay ? (style === 'stucco' ? C.door : null) : f === 0 ? STYLE[style].wide : null) : (n === 'left' || n === 'right') && (b + f) % 2 ? STYLE[style].wall : null), hood: o.hood });
     if (shape === 'gable') gable(g, lod, { x, w, d, y: h, rise, roof, tex, gableTex: STYLE[style].wall, over: o.over ?? 0.55 });
     else if (shape === 'front') gable(g, lod, { x, w, d, y: h, rise, roof, tex, axis: 'z', gableTex: STYLE[style].wall, over: o.over ?? 0.55 });
     else hip(g, lod, { x, w, d, y: h, rise, roof, tex });
@@ -151,14 +160,23 @@ function house(id, tags, o) {
       flatTop(g, 1, { x: gx, z: d / 2 - gd / 2 - 0.6, w: garage, d: gd, y: 2.7, parapet: 0.25, plant: 0 });
       if (lod) { g.paint(0xe6e4de, 0.3); g.wall(gx - garage * 0.38, d / 2 - 0.58, gx + garage * 0.38, d / 2 - 0.58, 0, 2.2, cell(C.garage)); }
     }
-    if (chimney) { g.paint(0x9b7a68, 0).shade(0.9, 0.8); g.box(x + w * 0.24, h + rise * 0.35, -d * 0.12, 0.8, rise * 0.95, 0.8, cell(C.brick)); g.shade(); }
+    if (chimney) { g.paint(0x9b7a68, 0).shade(0.9, 0.8); g.box(x + w * 0.24, h + rise * 0.35, -d * 0.12, 0.8, rise * 0.95, 0.8, cell(C.brick)); if (!lod) { const t = h + rise * 1.3; g.paint(TRIM_STONE, 0); g.box(x + w * 0.24, t, -d * 0.12, 0.98, 0.12, 0.98, PLAIN, { bottom: true }); g.paint(0xa8593c, 0); for (const s of [-0.2, 0.2]) g.tube(x + w * 0.24 + s, t + 0.12, -d * 0.12, 0.13, 0.1, 0.36, 6, PLAIN, { cap: true }); } g.shade(); }
     if (lod) return;
     const dx = x - w / 2 + (doorBay + 0.5) * w / nb;
     g.paint(0xb7b3aa, 0).shade(0.7, 1); g.box(dx, -0.2, d / 2 + 0.7, 2, 0.35, 1.4, cell(C.paving), { skipBack: true }); // step
-    if (style !== 'stucco') { g.paint(0x4e3524, 0); g.wall(dx - 0.55, d / 2 + 0.03, dx + 0.55, d / 2 + 0.03, 0.15, 2.3, cell(C.planks)); }
+    doorSet(g, dx, d / 2, DOORS[(id.charCodeAt(id.length - 1) + floors) % DOORS.length], 0.15);
+    if (!porch && !(balcony && style === 'chalet')) canopy(g, dx, 2.76, d / 2, 2.1, 1.05, ROOF[roof]);
+    potPlant(g, dx - 1.25, 0, d / 2 + 0.4, 0.95); if (!porch) potPlant(g, dx + 1.3, 0, d / 2 + 0.4, 0.8);
+    for (let b = 0; b < nb; b++) if (b !== doorBay && (b < nb - 1 || floors > 2) && !(balcony && Math.abs(b + 0.5 - nb / 2) < nb / 3)) flowerBox(g, x - w / 2 + (b + 0.5) * w / nb, fh + fh * 0.12, d / 2, w / nb * 0.46);
+    if (shape === 'gable' && w > 6.5) { // the roof is lived in: dormers to the street, panels behind the chimney
+      const e = (o.over ?? 0.55) * rise / (d / 2), y0 = h - e, z0 = d / 2 + (o.over ?? 0.55), n = w > 10 ? 2 : 1; if (rise > 2.3) for (let k = 0; k < n; k++) dormer(g, x + (n > 1 ? (k - 0.5) * w * 0.52 : -w * 0.12), 1.7, y0, z0, h + rise, 0, ROOF[roof], tex, STYLE[style].wall);
+      if (n > 1 && rise > 2.3) solar(g, x, y0, z0, h + rise, 0, 2);
+    }
+    if (floors > 1) { aircon(g, x + w / 2 - w / nb / 2, (floors - 1) * fh - 0.42, d / 2); dish(g, x - w / 2 + 0.55, h - 0.75, d / 2); }
     if (porch) {
       g.paint(ROOF[roof], 0); g.quad([x - w / 2, 2.55, d / 2 + 2], [x + w / 2, 2.55, d / 2 + 2], [x + w / 2, 3.1, d / 2], [x - w / 2, 3.1, d / 2], cell(tex));
       g.paint(0xf0ede6, 0); for (let k = 0; k <= 4; k++) g.box(x - w / 2 + 0.15 + (w - 0.3) * k / 4, 0, d / 2 + 1.85, 0.16, 2.6, 0.16, cell(C.white), { top: null });
+      g.box(x, 2.42, d / 2 + 1.85, w - 0.1, 0.2, 0.14, PLAIN, { bottom: true }); for (let k = 0; k < 4; k++) { const a = x - w / 2 + 0.23 + (w - 0.3) * k / 4, b = a + (w - 0.3) / 4 - 0.16; if (dx > a - 0.4 && dx < b + 0.4) continue; railing(g, a, d / 2 + 1.85, b, d / 2 + 1.85, 0.1, 0.8, 0xf0ede6, 0.3); }
       g.paint(0xa8a398, 0).shade(0.6, 1); g.box(x, -0.4, d / 2 + 1, w, 0.5, 2, cell(C.planks), { skipBack: true }); g.shade();
     }
     if (balcony) balconySlab(g, x, fh, d / 2, w * (style === 'chalet' ? 0.98 : 0.5), 1.5, style !== 'chalet');
@@ -201,7 +219,13 @@ function apartment(id, tags, o) {
       }
     }
     if (shops && !lod) { for (let k = 0; k < Math.floor(w / 8); k++) { const X = -w / 2 + 4 + k * 8; signBoard(g, X, 3.15, d / 2 + 0.16, 5.6, 0.7); } g.paint(0xcfccc4, 0.5); g.box(0, 3.85, d / 2 + 0.1, w, 0.25, 0.5, cell(C.white), { skipBack: true }); }
-    if (!shops && !lod) { g.paint(0xd9d6ce, 0); g.box(0, 2.6, d / 2 + 0.8, 4, 0.2, 1.6, cell(C.white), { bottom: true, skipBack: true }); g.paint(0x2f3a42, 0); g.wall(-1.2, d / 2 + 0.04, 1.2, d / 2 + 0.04, 0, 2.5, cell(C.darkglass)); }
+    if (!shops && !lod) { g.paint(0xd9d6ce, 0); g.box(0, 2.6, d / 2 + 0.8, 4.2, 0.2, 1.6, cell(C.white), { bottom: true, skipBack: true }); }
+    if (lod) return;
+    // floor bands, air conditioners, stair tower, tanks and rails on the roof
+    if (style === 'apt' || style === 'panel') { g.paint(WHITE, 0.75).shade(0.75, 1); for (let f = 1; f < up; f++) ledge(g, -w / 2, d / 2, w / 2, d / 2, 0, 1, y0 + f * fh - 0.08, y0 + f * fh + 0.08, 0.07); g.shade(); }
+    if (style === 'apt') for (let f = 0; f < up; f++) for (let b = 1; b < nb; b += 2) if ((f * 5 + b * 3) % 4) aircon(g, -w / 2 + (b + 0.86) * w / nb, y0 + f * fh + 0.42, d / 2);
+    if (top === 'flat') { waterTank(g, w * 0.3, h, -d * 0.28); waterTank(g, w * 0.4, h, -d * 0.28, 0.85); dish(g, -w * 0.38, h + 0.85, d / 2 - 0.5); }
+    if (!shops) { doorSet(g, -0.62, d / 2 + 0.02, 0x3c4a52, 0.02); doorSet(g, 0.72, d / 2 + 0.02, 0x3c4a52, 0.02); g.paint(0xd9d6ce, 0); for (const s of [1, -1]) g.box(s * 1.85, 0, d / 2 + 1.45, 0.22, 2.6, 0.22, PLAIN, { top: null }); g.paint(0xb7b3aa, 0); g.box(0, -0.3, d / 2 + 0.9, 4.2, 0.36, 1.8, cell(C.paving), { skipBack: true }); potPlant(g, -2.5, 0, d / 2 + 0.6, 1.2); potPlant(g, 2.5, 0, d / 2 + 0.6, 1.2); }
   });
 }
 
@@ -214,12 +238,23 @@ function shop(id, o) {
     if (lod) { g.paint(WHITE, 0); g.wall(-w / 2 + 0.2, d / 2 + 0.04, w / 2 - 0.2, d / 2 + 0.04, 0, 3, cell(C.shopA), Math.max(1, Math.round(w / 6))); }
     if (floors > 1) walls(g, lod, { w, d, y: 3.7, floors: floors - 1, fh: 2.95, style, skirt: false, pick: (n, f, b) => (n === 'left' || n === 'right' ? STYLE[style].wall : null) });
     if (top === 'flat') flatTop(g, lod, { w, d, y: h, parapet: 0.9, plant: floors < 3 ? 0 : 1 }); else gable(g, lod, { w, d, y: h, rise: 2.4, roof, gableTex: STYLE[style].wall });
-    signBoard(g, 0, 3.02, d / 2 + 0.2, Math.min(w * 0.72, 6.4), 0.78);
+    signBoard(g, 0, 3.02, d / 2 + 0.42, Math.min(w * 0.72, 6.4), 0.78);
     if (lod) { g.paint(awn, 0); g.quad([-w * 0.46, 2.3, d / 2 + 1.2], [w * 0.46, 2.3, d / 2 + 1.2], [w * 0.46, 2.95, d / 2], [-w * 0.46, 2.95, d / 2], cell(C.siding)); return; }
     for (let b = 0; b < nb; b++) awning(g, -w / 2 + (b + 0.5) * w / nb, 2.98, d / 2 + 0.05, w / nb * 0.92, 1.25, awn);
+    // the shopfront: piers between the bays, plinth, cornice, lamps over the sign, a blade sign
+    const pier = 0xd8d3c8; g.paint(pier, 0.35).shade(0.75, 1); for (let b = 0; b <= nb; b++) { const X = -w / 2 + 0.16 + (w - 0.32) * b / nb; g.box(X, 0, d / 2 + 0.09, 0.32, 3.5, 0.2, PLAIN, { top: null, skipBack: true }); g.box(X, 0, d / 2 + 0.11, 0.42, 0.42, 0.26, PLAIN, { skipBack: true }); g.box(X, 3.28, d / 2 + 0.11, 0.42, 0.22, 0.26, PLAIN, { skipBack: true, bottom: true }); }
+    ledge(g, -w / 2, d / 2, w / 2, d / 2, 0, 1, 3.5, 3.62, 0.24, PLAIN, true); ledge(g, -w / 2, d / 2, w / 2, d / 2, 0, 1, 3.62, 3.76, 0.36, PLAIN, true); g.shade();
+    g.paint(0x3a3d40, 0); for (let b = 0; b < nb; b++) { const X = -w / 2 + (b + 0.5) * w / nb; g.box(X, 0, d / 2 + 0.05, w / nb - 0.36, 0.32, 0.1, PLAIN, { skipBack: true }); }
+    const sw = Math.min(w * 0.72, 6.4); for (let k = 0; k < 3; k++) { const X = (k - 1) * sw * 0.34; g.paint(DARK, 0); g.box(X, 3.92, d / 2 + 0.38, 0.04, 0.04, 0.7, PLAIN); g.box(X, 3.84, d / 2 + 0.7, 0.2, 0.1, 0.16, PLAIN); g.paint(0xffffff, 0); g.flat(X - 0.08, d / 2 + 0.63, X + 0.08, d / 2 + 0.77, 3.835, cell(C.glow), 1, 1, false); }
+    if (floors > 1) { const X = w / 2 - 0.5, y = 4.15; g.paint(DARK, 0); g.box(X, y + 0.38, d / 2 + 0.6, 0.05, 0.05, 1.2, PLAIN); g.box(X, y - 0.02, d / 2 + 0.72, 0.07, 0.36, 1.24, PLAIN, { bottom: true }); g.paint(WHITE, 0); g.cell = 1; g.wall(X + 0.04, d / 2 + 1.32, X + 0.04, d / 2 + 0.12, y, y + 0.32, shopRect()); g.wall(X - 0.04, d / 2 + 0.12, X - 0.04, d / 2 + 1.32, y, y + 0.32, shopRect()); g.cell = 0; }
+    if (top === 'flat' && floors > 1) { g.paint(WHITE, 0.6).shade(0.7, 1); ledge(g, -w / 2 - 0.12, d / 2 + 0.12, w / 2 + 0.12, d / 2 + 0.12, 0, 1, h - 0.3, h - 0.12, 0.22, PLAIN, true); for (let k = 0; k <= nb * 3; k++) g.box(-w / 2 + w * k / (nb * 3), h - 0.52, d / 2 + 0.1, 0.14, 0.22, 0.2, PLAIN, { skipBack: true, top: null }); g.shade(); }
+    if (top === 'gable') dormer(g, 0, 1.7, h - 0.5 * 2.4 / (d / 2), d / 2 + 0.5, h + 2.4, 0, ROOF[roof], C.tiles, STYLE[style].wall);
+    potPlant(g, -w / 2 + 0.55, 0, d / 2 + 0.5, 1.1); if (kind !== 'restaurant') { potPlant(g, w / 2 - 0.55, 0, d / 2 + 0.5, 1.1); // a board on the pavement
+      const X = w * 0.2, z = d / 2 + 0.75; for (const s of [1, -1]) { g.paint(0x5a3f2a, 0); const a = [X - 0.3, 0, z + s * 0.24], b = [X + 0.3, 0, z + s * 0.24], c = [X + 0.3, 0.95, z + s * 0.03], e = [X - 0.3, 0.95, z + s * 0.03]; s > 0 ? g.quad(a, b, c, e, PLAIN) : g.quad(b, a, e, c, PLAIN); g.paint(0x1d2a24, 0); const q = (p, m) => [X + (p[0] - X) * 0.82, 0.12 + p[1] * 0.78, p[2] + s * 0.012 + (m ? s * 0.024 : -s * 0.026)]; s > 0 ? g.quad(q(a, 0), q(b, 0), q(c, 1), q(e, 1), PLAIN) : g.quad(q(b, 0), q(a, 0), q(e, 1), q(c, 1), PLAIN); } }
     if (kind === 'restaurant') { // terrace deck with tables and parasols
       g.paint(0xa07d58, 0).shade(0.7, 1); g.box(0, -0.3, d / 2 + 2.6, w * 0.95, 0.4, 3.2, cell(C.planks), { skipBack: true }); g.shade();
-      for (let k = 0; k < 3; k++) { const X = -w * 0.32 + w * 0.32 * k; g.paint(0xeceae3, 0); g.tube(X, 0.1, d / 2 + 2.7, 0.04, 0.04, 2.3, 4, cell(C.white)); g.box(X, 0.78, d / 2 + 2.7, 1.1, 0.06, 1.1, cell(C.white)); g.paint([0xd8462f, 0xf1ead8, 0x2d6f86][k], 0); g.tube(X, 2.1, d / 2 + 2.7, 1.5, 0.05, 0.6, 7, cell(C.siding)); }
+      for (let k = 0; k < 3; k++) { const X = -w * 0.32 + w * 0.32 * k; g.paint(0xeceae3, 0); g.tube(X, 0.1, d / 2 + 2.7, 0.04, 0.04, 2.3, 4, cell(C.white)); g.box(X, 0.78, d / 2 + 2.7, 1.1, 0.06, 1.1, cell(C.white)); g.paint([0xd8462f, 0xf1ead8, 0x2d6f86][k], 0); g.tube(X, 2.1, d / 2 + 2.7, 1.5, 0.05, 0.6, 7, cell(C.siding)); g.paint(0x5a3f2a, 0); for (const s of [1, -1]) { g.box(X + s * 0.95, 0.5, d / 2 + 2.7, 0.42, 0.05, 0.42, PLAIN); g.box(X + s * 1.14, 0.5, d / 2 + 2.7, 0.05, 0.48, 0.42, PLAIN); g.box(X + s * 0.95, 0.1, d / 2 + 2.7, 0.06, 0.42, 0.06, PLAIN, { top: null }); } }
+      railing(g, -w * 0.47, d / 2 + 4.1, -1.1, d / 2 + 4.1, 0.1, 0.85); railing(g, 1.1, d / 2 + 4.1, w * 0.47, d / 2 + 4.1, 0.1, 0.85);
     }
   }, kind === 'restaurant' ? { front: 4.4 } : {});
 }

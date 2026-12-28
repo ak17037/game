@@ -111,11 +111,11 @@ export class ChunkBuilder {
   // the ground of a block: paving, yard, lawn or car park, cut along the edges between them
   pad(b) {
     const C = this.city, M = this.M, P = C.lawnRect, big = b.x0 >= P[0] - 1 && b.x1 <= P[2] + 1 && b.z0 >= P[1] - 1 && b.z1 <= P[3] + 1, mx = (b.x0 + b.x1) / 2, mz = (b.z0 + b.z1) / 2, cuts = (lo, hi, more) => { const v = [lo, hi, ...more.filter((q) => q > lo && q < hi)].sort((p, q) => p - q), out = [v[0]], gap = big ? 5 : 13; for (let k = 1; k < v.length; k++) { const n = Math.ceil((v[k] - v[k - 1]) / gap); for (let q = 1; q <= n; q++) out.push(v[k - 1] + (v[k] - v[k - 1]) * q / n); } return out; };
-    const A = b.asphalt, cx = cuts(b.x0, b.x1, [...(b.paths ? [mx - 2, mx + 2] : []), ...(A ? [A[0], A[2]] : [])]), cz = cuts(b.z0, b.z1, [...(b.paths ? [mz - 2, mz + 2] : []), ...(A ? [A[1], A[3]] : [])]);
+    const A = b.asphalt, V = b.drives || (A ? [A] : []), cx = cuts(b.x0, b.x1, [...(b.paths ? [mx - 2, mx + 2] : []), ...(b.drives ? [mx - 1.2, mx + 1.2] : []), ...V.flatMap((r) => [r[0], r[2]])]), cz = cuts(b.z0, b.z1, [...(b.paths ? [mz - 2, mz + 2] : []), ...(b.drives ? [mz - 1.2, mz + 1.2] : []), ...V.flatMap((r) => [r[1], r[3]])]);
     const y = (x, z) => { const h = this.y(x, z, KERB); if (!big) return h; const d = C.lakeAt(x, z); if (d > 2.2) return h; const t = Math.max(0, Math.min(1, (d - 1.7) / 0.5)), g = Math.min(h, this.ground.height(x, z)); return g + (h - g) * t * t * (3 - 2 * t); };
     for (let k = 0; k + 1 < cx.length; k++) for (let q = 0; q + 1 < cz.length; q++) {
       const x0 = cx[k], x1 = cx[k + 1], z0 = cz[q], z1 = cz[q + 1], x = (x0 + x1) / 2, z = (z0 + z1) / 2; if (!this.inside(x, z)) continue; if (big && C.lakeAt(x, z) < 1.7) continue;
-      const path = b.paths && (Math.abs(x - mx) < 2 || Math.abs(z - mz) < 2), park = A && x > A[0] && x < A[2] && z > A[1] && z < A[3], at = (X, Z) => [X, y(X, Z), Z, X / 4, Z / 4];
+      const path = b.paths ? Math.abs(x - mx) < 2 || Math.abs(z - mz) < 2 : b.drives && (Math.abs(x - mx) < 1.2 || Math.abs(z - mz) < 1.2) && Math.abs(x - mx) < 12 && Math.abs(z - mz) < 15, park = V.some((r) => x > r[0] && x < r[2] && z > r[1] && z < r[3]), at = (X, Z) => [X, y(X, Z), Z, X / 4, Z / 4];
       (park ? M.road : b.lawn && !path ? M.lawn : M.walk).quad(at(x0, z0), at(x1, z0), at(x1, z1), at(x0, z1), park ? [0.93, 0.93, 0.93] : b.lawn && !path ? [1, 1, 1] : path || b.zone === 'plaza' ? TILE : YARD);
     }
     if (A) for (let z = A[1] + 4; z < A[3] - 3; z += 9.5) for (let x = A[0] + 1.55; x < A[2] - 1; x += 2.9) if (this.inside(x, z)) M.paint.quad([x - 0.05, this.y(x, z, KERB + 0.012), z - 2.4, 0, 0], [x + 0.05, this.y(x, z, KERB + 0.012), z - 2.4, 0, 0], [x + 0.05, this.y(x, z, KERB + 0.012), z + 2.4, 0, 0], [x - 0.05, this.y(x, z, KERB + 0.012), z + 2.4, 0, 0], LINE);
@@ -147,7 +147,7 @@ export function tufts(city, ground, ids, cx, cz, out, size, density, R) {
   R.seed(hash(city.seed ^ 77, cx, cz)); const n = 15, k = size / n, x0 = cx * size, z0 = cz * size;
   for (let j = 0; j < n; j++) for (let i = 0; i < n; i++) {
     const x = x0 + (i + R.next()) * k, z = z0 + (j + R.next()) * k, roll = R.next(), t = R.next(), w = noise2(x / 9, z / 9, 23 + city.ns); if (roll > 0.42 * density * (0.45 + w * 1.1)) continue;
-    let y; if (city.inGrid(x, z)) { const b = city.blockAt(x, z); if (!b || !b.lawn || x < b.x0 + 0.4 || x > b.x1 - 0.4 || z < b.z0 + 0.4 || z > b.z1 - 0.4 || !city.free(b, x, z, 0.4)) continue; if (b.paths && (Math.abs(x - (b.x0 + b.x1) / 2) < 2.5 || Math.abs(z - (b.z0 + b.z1) / 2) < 2.5)) continue; if (b.zone === 'park' && city.lakeAt(x, z) < 2.2) continue; y = city.height(x, z) + KERB; }
+    let y; if (city.inGrid(x, z)) { const b = city.blockAt(x, z); if (!b || !b.lawn || x < b.x0 + 0.4 || x > b.x1 - 0.4 || z < b.z0 + 0.4 || z > b.z1 - 0.4 || !city.free(b, x, z, 0.4) || b.drives?.some((r) => x > r[0] - 0.4 && x < r[2] + 0.4 && z > r[1] - 0.4 && z < r[3] + 0.4)) continue; if (b.paths && (Math.abs(x - (b.x0 + b.x1) / 2) < 2.5 || Math.abs(z - (b.z0 + b.z1) / 2) < 2.5)) continue; if (b.zone === 'park' && city.lakeAt(x, z) < 2.2) continue; y = city.height(x, z) + KERB; }
     else { if (city.edge(x, z).d < 3.4) continue; y = ground.height(x, z); if (y < WATER + 1.6) continue; }
     const s = 0.55 + t * 0.55, v = 0.42 + roll * 0.3; out.push(ids[t < 0.74 ? 0 : t < 0.86 ? 1 : 2] ?? ids[0], x, y - 0.02, z, t * 50, s, s * 0.8, s, 0, 0, v * 0.86, v, v * 0.72, 0, 0, 1.2 * s);
   }

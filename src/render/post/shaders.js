@@ -229,6 +229,10 @@ export const GRADE = HEAD + HASH + `
 uniform sampler2D tColor, tBloom, tRays; uniform vec2 uPx; uniform vec4 uSize;
 uniform float uSpeed, uVignette, uTime, uFlash, uExposure, uContrast, uSaturation, uSharpen, uAA, uBloom, uRays, uClear, uAdapt;
 uniform vec3 uFlashColor, uBalance, uShadowTint, uHighTint, uRayColor;
+#ifdef LAYER
+in vec2 vL; uniform sampler2D tLayer; uniform highp sampler2D tLayerDepth, tSceneDepth; uniform vec4 uCamL; uniform float uNear;
+float layerZ(float d){ return uCamL.x * uCamL.y / (uCamL.y - (uCamL.y - uCamL.x) * d); }
+#endif
 // ACES fitted (Stephen Hill), as used by three.js
 vec3 RRTAndODTFit(vec3 v){ vec3 a = v * (v + 0.0245786) - 0.000090537; vec3 b = v * (0.983729 * v + 0.4329510) + 0.238081; return a / b; }
 vec3 aces(vec3 color){
@@ -255,7 +259,12 @@ vec3 soft(vec3 c){ return c / (1.0 + max(c.r, max(c.g, c.b))); }
 vec3 toSRGB(vec3 c){ return mix(c * 12.92, 1.055 * pow(c, vec3(1.0 / 2.4)) - 0.055, step(0.0031308, c)); }
 void main(){
   vec2 d = vUv - vec2(0.5, 0.52); float r = length(d);
-#if defined(UPSCALE) && !defined(EARLY)
+#ifdef LAYER
+  // the player's car from a picture of its own (carLayer.js), hidden by whatever is nearer
+  vec4 L = textureLod(tLayer, vL, 0.0); if (L.a < 0.004) discard; float lz = textureLod(tLayerDepth, vL, 0.0).r; lz = lz < 1.0 ? layerZ(lz) * 0.97 - 0.12 : uNear;
+  if (layerZ(textureLod(tSceneDepth, vUv, 0.0).r) < lz) discard;
+  vec3 col = min(L.rgb / L.a, vec3(6.0e4));
+#elif defined(UPSCALE) && !defined(EARLY)
   // The picture is a little smaller than the screen: a crisp bicubic filter enlarges it
   // on the way. It compares colours squeezed the way the eye sees them and may not
   // overshoot its neighbours, so highlights get no dark rims.
@@ -267,8 +276,10 @@ void main(){
 #else
   vec3 col = T(vUv);
 #endif
+#ifndef LAYER
   float amt = uSpeed * smoothstep(0.18, 0.75, r) * 0.035;
   if (amt > 0.0005) { vec3 acc = col; for (int i = 1; i < 6; i++) acc += T(vUv - d * amt * float(i)); col = acc / 6.0; }
+#endif
 #if !defined(UPSCALE) || defined(EARLY)
   else if (uAA > 0.5) col = fxaa(col, uPx);
 #ifndef EARLY
@@ -298,6 +309,9 @@ void main(){
 #endif
   rgb *= 1.0 - uVignette * smoothstep(0.45, 1.0, r);
   rgb += (hash(vUv * 1000.0 + uTime) - 0.5) * (1.5 / 255.0);
+#ifdef LAYER
+  outColor = vec4(rgb * L.a, L.a); return;
+#endif
   // studio pages: darkness lets the page behind show through
   outColor = vec4(rgb, uClear > 0.5 ? clamp(max(rgb.r, max(rgb.g, rgb.b)) * 7.0, 0.0, 1.0) : 1.0);
 }`;

@@ -2,35 +2,11 @@
 // Same axes as the buildings: +z faces the street, +x runs along it.
 import { Geo } from './builder.js';
 import { C, cell, signRect } from './atlasMap.js';
+import { vehicles } from './cars.js';
 
 const W1 = cell(C.white), WHITE = [1, 1, 1];
 const lods = (fn) => [0, 1].map((lod) => { const g = new Geo(); fn(g, lod); return g.build(); });
 const P = (id, kind, w, d, h, fn, extra = {}) => ({ id, kind, tags: [kind], w, d, h, lods: lods(fn), ...extra });
-
-// ------------------------------------------------------------------ parked vehicles
-// profile runs nose (+x) to tail along the kerb
-function vehicle(id, o) {
-  const { l, w = 1.8, body, cabin, van = false } = o;
-  return P(id, 'car', l, w, o.h, (g, lod) => {
-    const z = w / 2;
-    g.paint(WHITE, 1).shade(0.8, 1); g.extrude(body, -z, z, W1); g.shade();
-    if (cabin) { g.paint(0xffffff, 0); g.extrude(cabin, -z + 0.12, z - 0.12, cell(C.darkglass)); g.paint(WHITE, 1); const [a, b] = [cabin[2], cabin[3]]; g.flat(b[0] - 0.02, -z + 0.14, a[0] + 0.02, z - 0.14, a[1] + 0.015, W1); }
-    if (van) { g.paint(0xffffff, 0); g.quad([l * 0.5 - 0.42, 1.1, z - 0.15], [l * 0.5 - 0.42, 1.1, -z + 0.15], [l * 0.5 - 0.98, 1.85, -z + 0.15], [l * 0.5 - 0.98, 1.85, z - 0.15], cell(C.darkglass)); for (const s of [1, -1]) g.wall(s > 0 ? l * 0.5 - 1.85 : l * 0.5 - 0.95, s * (z + 0.015), s > 0 ? l * 0.5 - 0.95 : l * 0.5 - 1.85, s * (z + 0.015), 1.15, 1.8, cell(C.darkglass)); }
-    // wheels
-    g.paint(0x17181a, 0);
-    for (const x of [l * 0.31, -l * 0.31]) for (const s of [1, -1]) {
-      if (lod) { g.wall(s > 0 ? x - 0.3 : x + 0.3, s * (z + 0.01), s > 0 ? x + 0.3 : x - 0.3, s * (z + 0.01), 0, 0.6, W1); continue; }
-      const n = 9, r = 0.33, zz = s * (z + 0.02);
-      for (let k = 0; k < n; k++) { const a0 = (k / n) * 6.2832 * s, a1 = ((k + 1) / n) * 6.2832 * s; g.tri([x + Math.cos(a0) * r, r + Math.sin(a0) * r, zz], [x + Math.cos(a1) * r, r + Math.sin(a1) * r, zz], [x, r, zz], W1); }
-      g.paint(0xa8adb2, 0); for (let k = 0; k < 6; k++) { const a0 = (k / 6) * 6.2832 * s, a1 = ((k + 1) / 6) * 6.2832 * s, q = 0.19; g.tri([x + Math.cos(a0) * q, r + Math.sin(a0) * q, zz + s * 0.01], [x + Math.cos(a1) * q, r + Math.sin(a1) * q, zz + s * 0.01], [x, r, zz + s * 0.01], W1); } g.paint(0x17181a, 0);
-    }
-    // contact shadow on the road
-    g.paint(0x0c0c0d, 0); g.flat(-l / 2 + 0.15, -z + 0.05, l / 2 - 0.15, z - 0.05, 0.16, W1);
-    if (lod) return;
-    for (const s of [1, -1]) { g.paint(0xf4f1e6, 0); g.quad([l / 2 + 0.01, 0.58, s * (z - 0.18) + 0.18], [l / 2 + 0.01, 0.58, s * (z - 0.18) - 0.18], [l / 2 - 0.03, 0.74, s * (z - 0.18) - 0.18], [l / 2 - 0.03, 0.74, s * (z - 0.18) + 0.18], W1); g.paint(0xa01818, 0); g.quad([-l / 2 - 0.01, 0.62, s * (z - 0.18) - 0.18], [-l / 2 - 0.01, 0.62, s * (z - 0.18) + 0.18], [-l / 2 + 0.02, 0.82, s * (z - 0.18) + 0.18], [-l / 2 + 0.02, 0.82, s * (z - 0.18) - 0.18], W1); }
-    g.paint(0xe9e9e4, 0); g.quad([l / 2 + 0.015, 0.36, 0.26], [l / 2 + 0.015, 0.36, -0.26], [l / 2 + 0.01, 0.47, -0.26], [l / 2 + 0.01, 0.47, 0.26], W1);
-  }, { car: true });
-}
 
 export function streetPrototypes(theme) {
   const col = (g, c, t = 0) => g.paint(c, t);
@@ -73,10 +49,7 @@ export function streetPrototypes(theme) {
     P('zebra', 'slab', 1, 1, 0, (g) => { col(g, 0xe2e1da); for (let k = 0; k < 7; k++) g.flat(-0.5, -0.5 + (k + 0.2) / 7, 0.5, -0.5 + (k + 0.75) / 7, 0, W1); }),
     P('bays', 'slab', 1, 1, 0, (g) => { col(g, 0xe2e1da); for (let k = 0; k <= 4; k++) g.flat(-0.5 + k * 0.248, -0.5, -0.5 + k * 0.248 + 0.008, 0.5, 0, W1); }),
     // ---------------------------------------------------------------- vehicles
-    vehicle('hatch', { l: 4, h: 1.5, body: [[-2, 0.3], [2, 0.3], [2, 0.66], [1.1, 0.92], [-1.95, 0.95]], cabin: [[-1.85, 0.93], [1, 0.91], [0.35, 1.47], [-1.5, 1.47]] }),
-    vehicle('sedan', { l: 4.6, h: 1.45, body: [[-2.3, 0.3], [2.3, 0.3], [2.3, 0.66], [1.25, 0.88], [-2.25, 0.96]], cabin: [[-1.75, 0.92], [1.15, 0.88], [0.4, 1.42], [-1.05, 1.42]] }),
-    vehicle('suv', { l: 4.7, w: 1.95, h: 1.75, body: [[-2.35, 0.36], [2.35, 0.36], [2.35, 0.88], [1.4, 1.08], [-2.3, 1.12]], cabin: [[-2.2, 1.1], [1.25, 1.07], [0.65, 1.72], [-2, 1.72]] }),
-    vehicle('van', { l: 5.4, w: 2, h: 2.3, van: true, body: [[-2.7, 0.35], [2.7, 0.35], [2.7, 0.9], [2.3, 1.08], [1.7, 1.95], [1.4, 2.25], [-2.7, 2.25]] }),
+    ...vehicles(),
   ];
   if (theme === 'coast' || theme === 'city') list.push(P('yacht', 'billboard', 11, 3.4, 13, (g, lod) => {
     // moored on the water: hull, cabin, mast and furled sail

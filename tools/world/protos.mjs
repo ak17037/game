@@ -10,9 +10,9 @@ import { pathToFileURL } from 'node:url';
 const dir = join(tmpdir(), 'horizon-run-bake'), mode = process.argv[2]; mkdirSync(dir, { recursive: true });
 if (mode === 'dump') {
   const out = join(dir, 'protos.mjs');
-  await esbuild.build({ stdin: { resolveDir: process.cwd(), contents: "export { buildingPrototypes } from './src/render/scenery/buildings.js'; export { streetPrototypes } from './src/render/scenery/street.js'; export { naturePrototypes } from './src/render/scenery/nature.js';" }, bundle: true, format: 'esm', platform: 'node', outfile: out, logLevel: 'error' });
+  await esbuild.build({ stdin: { resolveDir: process.cwd(), contents: "export { buildingPrototypes } from './src/render/scenery/buildings.js'; export { streetPrototypes } from './src/render/scenery/street.js'; export { naturePrototypes } from './src/render/scenery/nature.js'; export { homePrototypes } from './src/render/scenery/homes.js';" }, bundle: true, format: 'esm', platform: 'node', outfile: out, logLevel: 'error' });
   const M = await import(`${pathToFileURL(out).href}?${Date.now()}`), index = [], parts = [], same = new Map(); let at = 0, verts = 0;
-  for (const theme of ['coast', 'forest', 'city']) for (const p of [...M.buildingPrototypes(theme), ...M.streetPrototypes(theme), ...M.naturePrototypes(theme)]) {
+  for (const theme of ['coast', 'forest', 'city']) for (const p of [...M.buildingPrototypes(theme), ...M.streetPrototypes(theme), ...M.naturePrototypes(theme), ...(theme === 'city' ? M.homePrototypes() : [])]) {
     if (p.leafy !== undefined || ['slab', 'cable', 'litter'].includes(p.kind)) continue;
     p.lods.forEach((g, l) => {
       const P = new Float32Array(g.attributes.position.array), I = new Uint32Array(g.index.array), key = `${P.length}:${P.reduce((h, v) => (Math.imul(h, 31) + Math.round(v * 1000)) | 0, 7)}`, names = same.get(key);

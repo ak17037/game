@@ -119,7 +119,7 @@ export class Pipeline {
   // pr: pixels per CSS pixel of the screen; scale: the share of them that is drawn;
   // keep: the share at which frames are put together (the last step fills the screen)
   setSize(w, h, pr, scale = 1, keep = 1) {
-    this.w = w; this.h = h; this.pr = pr * scale; const W = Math.max(1, Math.floor(w * pr)), H = Math.max(1, Math.floor(h * pr)); if (!this.temporal) keep = scale;
+    this.w = w; this.h = h; this.pr = pr * scale; this.fullW = Math.max(1, Math.floor(w * pr)); this.fullH = Math.max(1, Math.floor(h * pr)); const W = Math.max(1, Math.floor(w * pr)), H = Math.max(1, Math.floor(h * pr)); if (!this.temporal) keep = scale;
     this.pw = Math.max(1, Math.round(W * scale)); this.ph = Math.max(1, Math.round(H * scale)); this.ow = Math.max(this.pw, Math.round(W * keep)); this.oh = Math.max(this.ph, Math.round(H * keep)); this.scale = this.pw / this.ow; this.small = this.ow < W - 1;
     if (this.scene.width !== this.pw || this.scene.height !== this.ph) this.scene.setSize(this.pw, this.ph);
   }
@@ -137,6 +137,7 @@ export class Pipeline {
   render(scene, camera, o = {}) {
     const r = this.renderer, F = this.f, on = this.on, M = this.mat, dt = o.dt ?? 0.016; this.time += dt;
     const auto = r.autoClear; this.track(camera); if (this.first) { this.prevVP.copy(this.vp); this.first = false; }
+    const Y = this.carLayer, mine = !!Y && Y.prepare(camera, F.slim && !this.exact && !o.output && !o.inside && this.pw < this.fullW * 0.93 && !on.dof && !(on.velocity && this.velocityPass));
     const TA = this.temporal; tick.value = TA ? (tick.value + 1) % 64 : 0; if (TA) TA.before(camera, this.pw, this.ph, this.scale);
     r.setRenderTarget(this.scene); r.autoClear = true; r.render(scene, camera);
 
@@ -155,9 +156,10 @@ export class Pipeline {
 
     const D = this.dof, dof = on.dof && D.aperture > 0.001, vel = on.velocity && this.velocityPass && (o.shutter ?? 0) > 0, haze = on.haze && this.hazePass;
     const G = this.grade, slim = TA && F.slim && !this.exact && !dof && !vel && !haze && !o.output; G.uAdapt.value = this.adapt; G.uFlash.value = o.flash || 0; G.uTime.value = (this.time * 7) % 100;
+    if (mine) Y.draw(camera);
     if (slim) {
       this.glow(lit, lit, camera, o); G.tColor.value = lit.texture; const small = this.need('dev', 1, LDR); this.px(G.uPx, lit); G.uSpeed.value = 0; this.pass('gradeEarly', small);
-      const out = this.join(small, camera, true); G.tColor.value = out.texture; this.px(G.uPx, out); G.uSpeed.value = o.speedBlur || 0; G.uSize.value.set(out.width, out.height, 1 / out.width, 1 / out.height); this.pass(this.small ? 'finishUp' : 'finish', null);
+      const out = this.join(small, camera, true); G.tColor.value = out.texture; this.px(G.uPx, out); G.uSpeed.value = o.speedBlur || 0; G.uSize.value.set(out.width, out.height, 1 / out.width, 1 / out.height); this.pass(this.small ? 'finishUp' : 'finish', null); if (mine) Y.compose();
       r.autoClear = auto; this.prevVP.copy(this.vp); return;
     }
 
@@ -206,7 +208,7 @@ export class Pipeline {
     const G = this.grade, K = this.look?.bloom || [0.06, 2, 1, 0.6];
     if (on.bloom) {
       const n = F.bloomLevels, t = []; for (let i = 0; i < n; i++) t.push(this.need(`bloom${i}`, F.bloomDiv * 2 ** i, HDR, true));
-      const I = M.bloomIn.uniforms; I.tColor.value = src.texture; this.px(I.uPx, src, F.bloomDiv > 2 ? 1.5 : 1); I.uKnee.value.set(K[1], K[2]); this.pass('bloomIn', t[0]);
+      const I = M.bloomIn.uniforms; I.tColor.value = src.texture; this.px(I.uPx, src, F.bloomDiv > 2 ? 1.5 : 1); I.uKnee.value.set(K[1], K[2]); this.pass('bloomIn', t[0]); if (this.carLayer?.on) this.carLayer.shine(t[0]);
       for (let i = 1; i < n; i++) { M.bloomDown.uniforms.tColor.value = t[i - 1].texture; this.px(M.bloomDown.uniforms.uPx, t[i - 1]); this.pass('bloomDown', t[i]); }
       // back up: every level adds its own ring of glow
       let low = t[n - 1]; M.bloomUp.uniforms.uSpread.value = K[3];

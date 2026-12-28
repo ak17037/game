@@ -132,15 +132,24 @@ export function buildCityAtlas(size = 2048, night = false, scanned = false) {
   at(C.glassA, curtainWall(['#8fb0c4', '#4b6b80', '#2c4354', '#3a4b58'], '#d6dadd'));
   at(C.glassB, curtainWall(['#9a9484', '#5b564a', '#322f29', '#4a443a'], '#2b2a28'));
   at(C.ribbon, (c, e) => { fill(c, '#dcdad4'); speckle(c, 900, 0.05, 5); glass(c, 0, 66, S, 118); for (let x = 0; x < S; x += 64) fill(c, '#5b6064', x, 66, 5, 118); fill(c, 'rgba(0,0,0,0.3)', 0, 60, S, 6); for (let x = 0; x < 4; x++) if (R.chance(0.65)) light(e, x * 64 + 5, 68, 59, 114, '#f3f1e4'); });
-  const shop = (accent, inside) => (c, e) => {
+  // a lit shop behind glass. A: shelves and goods; B: a glass door beside dressed figures
+  const shop = (accent, inside, door) => (c, e) => {
+    const Q = new Rng(door ? 91 : 57);
     fill(c, accent); fill(c, 'rgba(255,255,255,0.08)', 0, 0, S, 20);
     const g = c.createLinearGradient(0, 40, 0, 256); g.addColorStop(0, inside[0]); g.addColorStop(1, inside[1]); c.fillStyle = g; c.fillRect(12, 34, 232, 196);
-    for (let i = 0; i < 26; i++) fill(c, `hsl(${R.int(360)},${30 + R.int(40)}%,${35 + R.int(35)}%)`, 18 + R.next() * 205, 120 + R.next() * 80, 8 + R.next() * 18, 12 + R.next() * 26);
+    for (let i = 0; i < 26; i++) { R.int(360); R.int(40); R.int(35); R.next(); R.next(); R.next(); R.next(); } // keeps the rest of the sheet as it was
+    const goods = (x0, x1, y, tall) => { for (let x = x0; x < x1 - 6;) { const w = 6 + Q.next() * 9, h = tall * (0.55 + Q.next() * 0.45), hue = [8, 32, 48, 95, 200, 350][Q.int(6)]; fill(c, `hsl(${hue},${28 + Q.int(34)}%,${38 + Q.int(34)}%)`, x, y - h, w, h); fill(c, 'rgba(255,255,255,0.35)', x + 1.5, y - h * 0.62, w - 3, h * 0.24); fill(c, 'rgba(0,0,0,0.25)', x + w - 1.2, y - h, 1.2, h); x += w + 1 + Q.next() * 2; } };
+    const shelf = (x0, x1, y) => { fill(c, '#b99a72', x0, y, x1 - x0, 4); fill(c, 'rgba(0,0,0,0.35)', x0, y + 4, x1 - x0, 5); };
+    for (const x of door ? [150, 214] : [44, 90, 166, 212]) { const l = c.createRadialGradient(x, 92, 2, x, 104, 52); l.addColorStop(0, 'rgba(255,226,170,0.75)'); l.addColorStop(1, 'rgba(255,226,170,0)'); c.fillStyle = l; c.fillRect(x - 52, 90, 104, 90); }
+    if (door) {
+      for (const [x, col] of [[158, '#b8483c'], [190, '#33597c'], [222, '#d2b45c']]) { fill(c, '#d9c8b4', x - 4, 112, 8, 10); fill(c, col, x - 10, 122, 20, 44); fill(c, col, x - 14, 124, 5, 28); fill(c, col, x + 9, 124, 5, 28); fill(c, '#2c2f36', x - 8, 166, 7, 42); fill(c, '#2c2f36', x + 1, 166, 7, 42); } shelf(134, 244, 210); goods(136, 242, 228, 15);
+    } else for (const [a, b] of [[14, 123], [133, 243]]) { for (const [y, t] of [[128, 26], [166, 28], [204, 28]]) { goods(a + 2, b, y, t); shelf(a, b, y); } goods(a + 2, b, 229, 14); }
     fill(c, 'rgba(190,215,230,0.16)', 12, 34, 232, 196); c.fillStyle = 'rgba(255,255,255,0.12)'; c.beginPath(); c.moveTo(40, 230); c.lineTo(110, 34); c.lineTo(160, 34); c.lineTo(90, 230); c.fill();
     c.fillStyle = accent; c.fillRect(124, 34, 8, 196); c.fillRect(12, 84, 232, 6);
+    if (door) { fill(c, accent, 12, 90, 10, 166); fill(c, accent, 114, 90, 10, 166); fill(c, accent, 12, 90, 112, 8); fill(c, 'rgba(20,24,28,0.55)', 22, 98, 92, 146); fill(c, 'rgba(200,222,235,0.22)', 22, 98, 40, 146); fill(c, accent, 22, 236, 92, 20); fill(c, '#d7dadb', 102, 150, 5, 40); fill(c, '#f3f1ea', 48, 132, 38, 16); fill(c, '#2c7a4b', 51, 135, 32, 10); }
     if (e) { light(e, 12, 34, 232, 196, '#ffe2b4'); fill(e, '#000', 124, 34, 8, 196); }
   };
-  at(C.shopA, shop('#3c4146', ['#5d5446', '#2a251f'])); at(C.shopB, shop('#6e4a33', ['#7a5c3a', '#33241a']));
+  at(C.shopA, shop('#3c4146', ['#6d6353', '#352e26'])); at(C.shopB, shop('#6e4a33', ['#7a5c3a', '#33241a'], true));
   at(C.roller, (c) => { wall.corrugated(c); fill(c, '#5c6166', 18, 38, 220, 218); for (let y = 44; y < S; y += 14) { fill(c, '#a8adb1', 26, y, 204, 11); fill(c, 'rgba(255,255,255,0.25)', 26, y, 204, 3); } fill(c, '#e0b73a', 18, 226, 8, 30); fill(c, '#e0b73a', 230, 226, 8, 30); });
   at(C.winInd, (c, e) => { wall.corrugated(c); fill(c, '#6a6f73', 12, 74, 232, 100); for (let y = 0; y < 2; y++) for (let x = 0; x < 6; x++) { glass(c, 17 + x * 38, 79 + y * 47, 33, 42, 1); if (R.chance(0.5)) light(e, 17 + x * 38, 79 + y * 47, 33, 42, '#e8efda'); } });
   at(C.winChalet, (c, e) => { wall.planks(c); win(c, e, 80, 64, 96, 112, { rows: 2, frame: '#f1ece0' }); for (const X of [42, 184]) { fill(c, '#7c2f24', X, 58, 30, 124); fill(c, 'rgba(0,0,0,0.25)', X + 4, 116, 22, 4); } fill(c, '#5a3b22', 62, 184, 132, 18); for (let i = 0; i < 26; i++) fill(c, R.pick(['#d8433b', '#e9b93a', '#e77fa4', '#4f7a35', '#4f7a35']), 64 + R.next() * 124, 174 + R.next() * 14, 8, 8); });
@@ -209,7 +218,7 @@ export function buildCityAtlas(size = 2048, night = false, scanned = false) {
 
   // ---------------------------------------------------------------- shop signs (256 x 64)
   const NAMES = ['BAKERY', 'NOODLE BAR', 'PIZZERIA', 'FLORIST', 'BOOKS', 'PHARMACY', 'HAIR STUDIO', 'SUSHI KAI', 'SURF SHOP', 'CYCLES', 'MINI MART', 'OPTICIAN', 'TAVERNA', 'COFFEE', 'HARDWARE', 'TOY BOX',
-    'LAUNDRY', 'RECORDS', 'GALLERY', 'TAILOR', 'DINER', 'GELATO', 'SEAFOOD', 'HOTEL', 'PET CORNER', 'SHOES', 'TRAVEL', 'SAVINGS BANK', 'GYM', 'CINEMA', 'TEA HOUSE', 'GROCER'];
+    'LAUNDRY', 'RECORDS', 'GALLERY', 'TAILOR', 'DINER', 'GELATO', 'SEAFOOD', 'HOTEL', 'PET CORNER', 'SHOES', 'TRAVEL', 'CINEMA', 'GREEN PARK', 'PALM COURT', 'LAKE VIEW', 'SUNRISE']; // the last four name housing societies
   const COLS = [['#7a1f1f', '#ffe9c9'], ['#15324f', '#fff'], ['#205c3b', '#f7f3df'], ['#2b2b2e', '#ffd23f'], ['#f2ede0', '#a3282a'], ['#0f6d78', '#fff'], ['#5b2a6e', '#ffd9f0'], ['#d9642a', '#fff']];
   NAMES.forEach((name, i) => {
     const X = (i % 8) * S, Y = 7 * S + Math.floor(i / 8) * 64, [bg, fg] = COLS[(i * 5 + (i >> 3)) % COLS.length];

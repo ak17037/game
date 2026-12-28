@@ -17,6 +17,7 @@ import { Cockpit, loadCockpit } from '../render/cockpit.js';
 import { Reflections, mirrorMaterial } from '../render/reflections.js';
 import { Steam, Motes, HeatHaze, softUniforms } from '../render/atmosphere.js';
 import { CarMotion } from '../render/motion.js';
+import { CarLayer, CAR_LAYER } from '../render/post/carLayer.js';
 import { ExhaustFlames } from '../render/flames.js';
 import { Backfire } from '../game/backfire.js';
 import { puddleAt } from '../render/surface/road.js';
@@ -165,7 +166,9 @@ async function init() {
   }
   { // cars move on their own: the temporal pass follows each inside its box
     const b = new THREE.Box3(), s = new THREE.Vector3(), I = new THREE.Matrix4(), M4 = new THREE.Matrix4();
-    for (const m of models.values()) { m.root.updateMatrixWorld(true); I.copy(m.root.matrixWorld).invert(); b.makeEmpty(); m.root.traverse((o) => { if (!o.isMesh || (o.material.transparent && !o.castShadow)) return; o.geometry.boundingBox || o.geometry.computeBoundingBox(); b.union(o.geometry.boundingBox.clone().applyMatrix4(M4.multiplyMatrices(I, o.matrixWorld))); }); b.getSize(s); const half = new THREE.Vector3(Math.min(s.x / 2, 1.25) + 0.05, Math.min(b.max.y, 1.6) / 2 + 0.02, Math.min(s.z / 2, 3) + 0.05); env.pipeline.temporal.movers.push({ root: m.root, half, mid: new THREE.Vector3(0, half.y + 0.03, (b.max.z + b.min.z) / 2), on: m.cockpit ? () => !m.cockpit.on : null }); }
+    for (const m of models.values()) { m.root.updateMatrixWorld(true); I.copy(m.root.matrixWorld).invert(); b.makeEmpty(); m.root.traverse((o) => { if (!o.isMesh || (o.material.transparent && !o.castShadow)) return; o.geometry.boundingBox || o.geometry.computeBoundingBox(); b.union(o.geometry.boundingBox.clone().applyMatrix4(M4.multiplyMatrices(I, o.matrixWorld))); }); b.getSize(s); const half = new THREE.Vector3(Math.min(s.x / 2, 1.25) + 0.05, Math.min(b.max.y, 1.6) / 2 + 0.02, Math.min(s.z / 2, 3) + 0.05); env.pipeline.temporal.movers.push({ root: m.root, half, mid: new THREE.Vector3(0, half.y + 0.03, (b.max.z + b.min.z) / 2), on: m === models.get(race.player) ? () => !m.cockpit?.on && !env.pipeline.carLayer?.on : null }); }
+    // where the scene is drawn smaller than the screen, the player's car gets a picture of its own
+    if (env.pipeline.f.slim && env.pipeline.temporal) { const m = models.get(race.player), L = env.pipeline.carLayer = new CarLayer(env.pipeline, env.scene); L.adopt(m, env.pipeline.temporal.movers[[...models.values()].indexOf(m)], fxScene); for (const k of R?.mirrors || []) k.cam.layers.enable(CAR_LAYER); }
     // From the driver's seat a millimetre of suspension travel is more than a pixel, so the
     // cabin follows the sprung body and the steering wheel its own turn. The box starts well
     // above the ground: road beside the car that counted as car left two smeared lines.
@@ -596,7 +599,8 @@ function syncModels(dt) {
     m.root.rotation.y = ps.yaw;
     // pitch the chassis with the road gradient along the car's heading
     const along = Math.cos(ps.yaw - track.heading[v.q.i >= 0 ? v.q.i : 0]);
-    m.root.rotation.x = -Math.atan(ps.grade * along);
+    if (track.slope) { const g = track.slope(ps.x, ps.z), s = Math.sin(ps.yaw), c = Math.cos(ps.yaw); m.root.rotation.x = -Math.atan(g[0] * s + g[1] * c); m.root.rotation.z = Math.atan(g[0] * c - g[1] * s); } // open ground: the slope under the car, whichever street it is on
+    else m.root.rotation.x = -Math.atan(ps.grade * along);
     m.root.visible = true;
     let upshift = false;
     for (const ev of v.events) {
@@ -614,7 +618,7 @@ function syncModels(dt) {
     const pop = m.fire.update(started && !paused ? dt : 0, v, upshift); if (pop) popSound(e, pop);
     const inside = e.isPlayer && !!m.cockpit && inCabin();
     const detail = inside ? (m.step = 0) : carDetail(m, e.isPlayer, camDist(ps.x, ps.z) * zoom);
-    const f = fleetAt[at] ?? -1, shared = f >= 0 && detail > 0 && detail < PICTURE && !v.ghost;
+    const f = fleetAt[at] ?? -1, shared = f >= 0 && !(e.isPlayer && env.pipeline.carLayer) && detail > 0 && detail < PICTURE && !v.ghost;
     if (f >= 0) fleet.set(f, shared ? detail : -1);
     if (detail === PICTURE) { m.root.visible = false; carPics.add(at, ps.x, ps.y, ps.z, ps.yaw); } else { m.setDetail(shared ? -1 : detail); m.update(v, { night, wet, view: ps, close: !inside && camDist(ps.x, ps.z) * zoom < 4 }); }
     if (e.isPlayer) env.pipeline.temporal && (env.pipeline.temporal.cabin = inside ? 0.05 / 2.4 : 0); // nearer than 2.4 m, see temporal.js

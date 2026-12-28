@@ -52,7 +52,11 @@ export class Environment {
   constructor(canvas, cfg) {
     this.cfg = cfg;
     this.qualityName = resolveQuality(cfg.quality, cfg.gpu);
-    const q = this.q = QUALITY[this.qualityName];
+    let q = QUALITY[this.qualityName]; const wide = window.innerWidth * window.innerHeight * Math.min(window.devicePixelRatio || 1, q.pr) ** 2 > 1.2e6;
+    // Medium on an integrated chip and a full-HD screen: depth in the asphalt's cracks and extra
+    // texture samples cost 1.6 ms of a frame's 16.7 and hardly show at the size it is drawn at
+    if (this.qualityName === 'medium' && wide && slowCard(cfg.gpu)) q = { ...q, road: 0, aniso: 2, draw: 350e3 };
+    this.q = q;
     // Sharpness (Settings): finer mip levels and stronger sharpening, 0.5 = as designed
     const crisp = this.crisp = Math.min(1, Math.max(0, cfg.sharpness ?? 0.5));
     setSharp(q.bias - (crisp - 0.5) * 0.6, q.aniso);
@@ -374,7 +378,7 @@ export class Environment {
 
   // An integrated chip has a number of pixels to spend, not a share of the screen
   fit(w, h) {
-    const now = this.scale / this.top, all = w * h * this.basePR ** 2; this.keep = this.integrated ? Math.min(1, Math.sqrt(2.1e6 / all)) : 1; if (this.keep > 0.97) this.keep = 1;
+    const now = this.scale / this.top, all = w * h * this.basePR ** 2; this.keep = this.integrated ? Math.min(1, Math.sqrt(1.05e6 / all)) : 1; if (this.keep > 0.97) this.keep = 1;
     if (!this.integrated || !this.q.draw) { this.scale = Math.max(this.dyn.floor, this.top * (this.share ?? now)); this.share = undefined; return; }
     this.top = Math.min(this.q.scale[0], Math.max(this.q.scale[1], Math.sqrt(this.q.draw / all))); this.dyn.floor = Math.min(this.top, Math.max(this.q.scale[1], this.top * 0.85));
     this.scale = Math.max(this.dyn.floor, this.top * (this.share ?? now)); this.share = undefined;

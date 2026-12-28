@@ -7,10 +7,12 @@ import { smokeSprite } from './textures.js';
 
 // depth of the scene behind a sprite: hides what is behind walls and fades the
 // line where a sprite would cut into the ground
-export const softUniforms = { tDepth: { value: null }, uCam: { value: new THREE.Vector4() }, uRes: { value: new THREE.Vector2(1, 1) } };
+export const softUniforms = { tDepth: { value: null }, uCam: { value: new THREE.Vector4() }, uRes: { value: new THREE.Vector2(1, 1) }, uSub: { value: new THREE.Vector4(0, 0, 1, 1) } }; // uSub: where a part of the screen drawn on its own lies in it (post/carLayer.js)
+// Drawn over a picture without touching its alpha, which in the car's own picture says where the car is
+export const over = (add = false) => ({ blending: THREE.CustomBlending, blendSrc: THREE.SrcAlphaFactor, blendDst: add ? THREE.OneFactor : THREE.OneMinusSrcAlphaFactor, blendSrcAlpha: THREE.ZeroFactor, blendDstAlpha: THREE.OneFactor });
 export const SOFT = `
-uniform highp sampler2D tDepth; uniform vec4 uCam; uniform vec2 uRes;
-float softEdge( float z, float over ) { float d = textureLod( tDepth, gl_FragCoord.xy / uRes, 0.0 ).r, s = uCam.x * uCam.y / ( uCam.y - ( uCam.y - uCam.x ) * d ); return clamp( ( s - z ) / over, 0.0, 1.0 ); }`;
+uniform highp sampler2D tDepth; uniform vec4 uCam, uSub; uniform vec2 uRes;
+float softEdge( float z, float over ) { float d = textureLod( tDepth, ( gl_FragCoord.xy * uSub.zw + uSub.xy ) / uRes, 0.0 ).r, s = uCam.x * uCam.y / ( uCam.y - ( uCam.y - uCam.x ) * d ); return clamp( ( s - z ) / over, 0.0, 1.0 ); }`;
 
 export class Steam {
   // sources: [{ x, y, z, kind }]  kind: vent (street), stack (chimney), pond (mist off water)
