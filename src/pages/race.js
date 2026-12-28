@@ -17,6 +17,8 @@ import { Cockpit, loadCockpit } from '../render/cockpit.js';
 import { Reflections, mirrorMaterial } from '../render/reflections.js';
 import { Steam, Motes, HeatHaze, softUniforms } from '../render/atmosphere.js';
 import { CarMotion } from '../render/motion.js';
+import { ExhaustFlames } from '../render/flames.js';
+import { Backfire } from '../game/backfire.js';
 import { puddleAt } from '../render/surface/road.js';
 import { fetchScans, useScans, scans } from '../render/surface/scans.js';
 import { resolveQuality } from '../render/gpu.js';
@@ -96,7 +98,7 @@ const models = new Map();
 let skids, smoke, sparks, spray, rain, ghost = null, lineMesh = null;
 let paused = false, finished = false, started = false, finishScheduled = false;
 let flash = 0;
-let fxScene = null, steam = null, motes = null, haze = null, motion = null, photo = null, drops = null, debris = null, carPics = null, fleet = null, fleetAt = [], pacer = null, dev = null;
+let fxScene = null, steam = null, motes = null, haze = null, motion = null, flames = null, photo = null, drops = null, debris = null, carPics = null, fleet = null, fleetAt = [], pacer = null, dev = null;
 const assistState = {};
 
 async function init() {
@@ -122,6 +124,7 @@ async function init() {
   const quality = env.qualityName;
   world = await buildWorld(env.scene, track, { theme: trackDef.theme, night, wet, quality, pause: yieldTask, renderer: env.renderer, settings, features: env.q, kit, ao: await bakeLoad, seed: worldSeed, shadows: env.shadows, reflective: !!env.reflections, wind: WEATHER[weatherId].wet ? 1.1 : timeId === 'morning' ? 0.35 : 0.6 });
   env.attachScenery(world.scenery);
+  const flash = settings.flames !== false && env.q.flames.flash ? ExhaustFlames.light() : null; if (flash) env.scene.add(flash);
   if (wet && R?.texture) env.reflect(world.road, R.texture, true); // the wet road mirrors what stands around the car
   // water, smoke and steam are drawn over the resolved picture and read its depth
   fxScene = new THREE.Scene();
@@ -188,6 +191,8 @@ async function init() {
   drops = new ParticlePool(fxScene, { kind: 'streak', name: 'drops', start: 48, limit: lim(260), gravity: -9.8, drag: 0.5 });
   const dropLum = night ? 0.16 : 0.8;
   world.water.onSplash = (x, y, z, k) => { for (let q = 0; q < 5 + k * 12; q++) { const a = Math.random() * 6.283, o = 0.3 + Math.random() * 1.1 * k; drops.emit(x + Math.cos(a) * 0.08, y + 0.05, z + Math.sin(a) * 0.08, Math.cos(a) * o, 1.4 + Math.random() * 2.4 * k, Math.sin(a) * o, 0.05 + Math.random() * 0.05, 0.45 + Math.random() * 0.35, 0.75, dropLum, dropLum, dropLum, 0); } };
+  if (settings.flames !== false) { flames = new ExhaustFlames(fxScene, env.q.flames, race.entries.length * 2); flames.light = flash; }
+  for (const e of race.entries) models.get(e).fire = new Backfire(e.car);
   buildAir(night, wet);
   rain = wet ? new Rain(env.scene, quality === 'low' ? 2500 : quality === 'medium' ? 4000 : 6000) : null;
   if (rain) rain.opacity0 = night ? 0.35 : rain.lines.material.opacity;
@@ -216,7 +221,7 @@ async function init() {
   await yieldTask('controls');
   await precompile();
   window.__hr = {
-    race, track, env, world, rig, models, pacer, dev, hud, audio, input, settings, fx: { skids, smoke, sparks, spray, steam, motes, haze, motion, fxScene }, photo, buildCar, loadCarModels,
+    race, track, env, world, rig, models, pacer, dev, hud, audio, input, settings, fx: { skids, smoke, sparks, spray, steam, motes, haze, motion, flames, fxScene }, photo, buildCar, loadCarModels,
     tick: (sec, h = 1 / 60) => { for (let t = 0; t < sec; t += h) tick(h); },
     // simulation only (no rendering), for automated driving checks
     sim: (sec, h = 1 / 60, each) => { for (let t = 0; t < sec; t += h) { simulate(h); if (each) each(t); } },
@@ -267,7 +272,7 @@ function buildAir(night, wet) {
   if (P.f.haze) { haze = new HeatHaze(); P.hazePass = haze.pass; }
   if (P.f.velocity) { motion = new CarMotion(P); for (const e of race.entries) motion.add(models.get(e)); P.velocityPass = motion.pass; }
 }
-const hotV = new THREE.Vector3(), shutterFor = (dt) => clamp(0.16 / 60 / Math.max(dt, 1 / 240), 0.04, 0.3);
+const hotV = new THREE.Vector3(), shutterFor = (dt) => clamp(0.30 / 60 / Math.max(dt, 1 / 240), 0.08, 0.9); // open for 1/200 s
 function airEffects(dt, scale) {
   const P = env.pipeline, cam = rig.camera; P.track(cam);
   softUniforms.tDepth.value = P.scene.depthTexture; softUniforms.uCam.value.copy(P.cam); softUniforms.uRes.value.set(P.pw, P.ph);
@@ -278,11 +283,11 @@ function airEffects(dt, scale) {
     haze.begin();
     for (const e of race.entries) {
       const v = e.vehicle, m = models.get(e); if (v.p.ev || camDist(v.x, v.z) > 34 || !m.exhaust?.length) continue;
-      const load = clamp(0.35 + v.controls.throttle * 0.5 + m.flame, 0, 1.2) * clamp(v.rpm / v.p.engine.redline, 0.25, 1), away = clamp(v.speed / 40, 0, 1);
-      hotV.setFromMatrixPosition(m.exhaust[0].matrixWorld); const s = Math.sin(v.yaw), c = Math.cos(v.yaw);
+      const load = clamp(0.35 + v.controls.throttle * 0.5 + m.fire.glow, 0, 1.2) * clamp(v.rpm / v.p.engine.redline, 0.25, 1), away = clamp(v.speed / 40, 0, 1);
+      m.exhaust[0].updateWorldMatrix(true, false); hotV.setFromMatrixPosition(m.exhaust[0].matrixWorld); const s = Math.sin(v.yaw), c = Math.cos(v.yaw);
       haze.add(hotV.x - s * 0.25, hotV.y + 0.12, hotV.z - c * 0.25, load * (1 - away * 0.55), 1.1, 0.75);
       haze.add(hotV.x - s * (0.8 + away), hotV.y + 0.30, hotV.z - c * (0.8 + away), load * 0.7 * (1 - away * 0.6), 1.5, 1.1);
-      if (m.flame > 0.2) haze.add(hotV.x - s * 0.4, hotV.y + 0.1, hotV.z - c * 0.4, 1, 1.4, 1.0);
+      if (m.fire.glow > 0.2) haze.add(hotV.x - s * 0.4, hotV.y + 0.1, hotV.z - c * 0.4, 1, 1.4, 1.0);
     }
   }
 }
@@ -579,9 +584,9 @@ function syncModels(dt) {
     const along = Math.cos(ps.yaw - track.heading[v.q.i >= 0 ? v.q.i : 0]);
     m.root.rotation.x = -Math.atan(ps.grade * along);
     m.root.visible = true;
-    let flame = 0;
+    let upshift = false;
     for (const ev of v.events) {
-      if (ev.type === 'shift' && ev.dir > 0 && !v.p.ev) { flame = 1; if (e.isPlayer) audio.oneShot('pop', 0.6); }
+      if (ev.type === 'shift' && ev.dir > 0) upshift = true;
       if (ev.type === 'wall' && ev.speed > 2.5) { onImpact(e, ev.speed, ev.x, ev.z); if (e.isPlayer) input.rumble(Math.min(1, ev.speed / 12), 0.6, 120 + Math.min(300, ev.speed * 25)); }
       else if (ev.type === 'wall' && ev.scrape > 5 && ev.kind !== 'tyres' && Math.random() < 0.6) {
         // bodywork grinding along steel or concrete
@@ -592,13 +597,12 @@ function syncModels(dt) {
       if (ev.type === 'shiftDenied' && e.isPlayer) race.message('Downshift refused — over-rev protection', 'warn');
     }
     v.events.length = 0;
-    if (!v.p.ev && v.limiter > 0.05) flame = Math.max(flame, 0.6);
-    if (!v.p.ev && v.controls.throttle < 0.05 && v.rpm > v.p.engine.redline * 0.7 && Math.random() < 0.08) { flame = Math.max(flame, 0.7); if (e.isPlayer) audio.oneShot('pop', 0.35); }
+    const pop = m.fire.update(started && !paused ? dt : 0, v, upshift); if (pop) popSound(e, pop);
     const inside = e.isPlayer && !!m.cockpit && inCabin();
     const detail = inside ? (m.step = 0) : carDetail(m, e.isPlayer, camDist(ps.x, ps.z) * zoom);
     const f = fleetAt[at] ?? -1, shared = f >= 0 && detail > 0 && detail < PICTURE && !v.ghost;
     if (f >= 0) fleet.set(f, shared ? detail : -1);
-    if (detail === PICTURE) { m.root.visible = false; carPics.add(at, ps.x, ps.y, ps.z, ps.yaw); } else { m.setDetail(shared ? -1 : detail); m.update(v, { night, wet, flame, view: ps, close: !inside && camDist(ps.x, ps.z) * zoom < 4 }); }
+    if (detail === PICTURE) { m.root.visible = false; carPics.add(at, ps.x, ps.y, ps.z, ps.yaw); } else { m.setDetail(shared ? -1 : detail); m.update(v, { night, wet, view: ps, close: !inside && camDist(ps.x, ps.z) * zoom < 4 }); }
     if (e.isPlayer) env.pipeline.temporal && (env.pipeline.temporal.cabin = inside ? 0.05 / 2.4 : 0); // nearer than 2.4 m, see temporal.js
     if (e.isPlayer && m.cockpit) { m.cockpit.show(inside, input.lookBack); m.cockpit.update(ps, v, dashInfo(e)); }
     // ghosting cars (recovered / pit lane) fade slightly
@@ -608,6 +612,23 @@ function syncModels(dt) {
     }
   }
   carPics?.end();
+}
+
+// the bang belongs to the flame that starts in this frame; rivals are heard close by
+const POP_RANGE = 55;
+function popSound(e, power) {
+  if (e.isPlayer) { audio.oneShot('pop', power); return; }
+  const c = rig.camera, dx = e.vehicle.x - c.position.x, dz = e.vehicle.z - c.position.z, d = Math.hypot(dx, dz); if (d > POP_RANGE) return;
+  const m = c.matrixWorld.elements; audio.oneShot('pop', power * 0.7 * (1 - d / POP_RANGE) ** 2, (dx * m[0] + dz * m[2]) / Math.max(d, 1));
+}
+// after the cars and the camera have their places for this frame
+function drawFlames() {
+  if (!flames) return; flames.begin(); const cam = rig.camera, range = env.q.flames.range;
+  for (const e of race.entries) {
+    const m = models.get(e), v = e.vehicle; if (!m.fire.burning || !m.root.visible || v.ghost || camDist(v.x, v.z) > range) continue;
+    if (m.exhaust.length) flames.add(m.exhaust, m.fire, v.speed, cam);
+  }
+  flames.end();
 }
 
 function onImpact(e, speed, x, z) {
@@ -859,7 +880,7 @@ function tick(dt, now = performance.now()) {
   world.scenery.update(rig.camera, tmpV, paused ? 0 : dt, world.tunnels);
   world.water.update(paused ? 0 : dt, env, rig.camera, tmpV);
   world.batches.update(rig.camera, world.tunnels, world.scenery.horizon);
-  airEffects(paused ? 0 : dt, scale);
+  airEffects(paused ? 0 : dt, scale); drawFlames();
   lampTimer -= dt; if (lampTimer <= 0) { lampTimer = 0.4; env.placeLamps(world.lamps, rig.camera.position); }
   const lightsOn = race.phase === 'lights' ? race.lights : 0;
   world.startLights.forEach((m, k) => { m.emissiveIntensity = k < lightsOn ? 6 : 0; });
@@ -891,7 +912,7 @@ function tick(dt, now = performance.now()) {
   env.render(rig.camera, {
     dt: paused ? 0 : dt, car: models.get(playerE), inside: inCabin(), flash,
     speedBlur: settings.motionBlur && chase && !still ? clamp((pv.speed - 45) / 45, 0, 1) : 0,
-    // a short shutter, the same at any frame rate: a hint of speed, never a smeared street
+    // a short shutter, the same at any frame rate: a hint of speed on what moves by itself
     // (none in the cockpit: the cabin moves with the eye and has to stay sharp)
     shutter: still || inCabin() ? 0 : shutterFor(dt),
     hotRoad: env.look.haze,

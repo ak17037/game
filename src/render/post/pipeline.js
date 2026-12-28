@@ -32,7 +32,7 @@ const HDRA = { format: THREE.RGBAFormat, type: THREE.HalfFloatType };
 const LDR = { format: THREE.RGBAFormat, type: THREE.UnsignedByteType };
 
 export class Pipeline {
-  // features: { samples, ao, mist, bloomDiv, rays, lens, dofTaps, velocity, haze, temporal }
+  // features: { samples, ao, mist, bloomDiv, rays, lens, dofTaps, velocity, cameraBlur, haze, temporal }
   constructor(renderer, features) {
     this.renderer = renderer; this.f = { samples: 0, ao: 0, mist: true, bloomDiv: 2, bloomLevels: 5, rays: 0, dofTaps: 24, velocity: false, haze: false, temporal: false, ...features };
     this.w = this.h = 1; this.pr = 1; this.scale = 1; this.temporal = this.f.temporal ? new Temporal() : null; this.on = { ao: !!this.f.ao, bloom: !!this.f.bloomDiv, rays: !!this.f.rays, velocity: !!this.f.velocity, haze: !!this.f.haze, dof: false, mist: !!this.f.mist };
@@ -93,7 +93,8 @@ export class Pipeline {
     this.dofU = new THREE.Vector4(); const dof = () => ({ uDof: U(this.dofU) });
     this.shader('dofIn', S.DOF_IN, { ...cam(), ...dof(), tColor: U(null), uPx: U(v2()) });
     this.shader('dofBlur', S.DOF_BLUR, { ...dof(), tColor: U(null), uPx: U(v2()) }, { TAPS: this.f.dofTaps });
-    this.lensU = { ...cam(), ...dof(), tColor: U(null), uPx: U(v2()), uTime: U(0), tHaze: U(null), uHot: U(new THREE.Vector3()), tDof: U(null), tVel: U(null), uWorld2Prev: U(this.prevVP), uCamPos: U(new THREE.Vector3()), uShutter: U(new THREE.Vector2(0.45, 0.035)) };
+    this.lensU = { ...cam(), ...dof(), tColor: U(null), uPx: U(v2()), uTime: U(0), tHaze: U(null), uHot: U(new THREE.Vector3()), tDof: U(null), tMotion: U(null) };
+    if (this.f.velocity) this.shader('motion', S.MOTION, { ...cam(), tColor: U(null), tVel: U(null), uPx: U(v2()), uShutter: U(new THREE.Vector2(0.45, 0.035)), uWorld2Prev: U(this.prevVP), uCamPos: U(new THREE.Vector3()) }, this.f.cameraBlur ? { CAMERA: 1 } : {});
     this.lens = new Map();
     this.shader('grade', S.GRADE, {
       tColor: U(null), tBloom: U(null), tRays: U(null), uPx: U(v2()), uSpeed: U(0), uVignette: U(0.22), uTime: U(0), uFlash: U(0), uExposure: U(1), uContrast: U(1.1), uSaturation: U(1.1), uSharpen: U(0.25), uAA: U(0), uBloom: U(0), uRays: U(0), uClear: U(0), uAdapt: U(1), uSize: U(new THREE.Vector4()),
@@ -173,7 +174,7 @@ export class Pipeline {
         M.dofIn.uniforms.tColor.value = done.texture; this.px(M.dofIn.uniforms.uPx, done); this.pass('dofIn', a);
         M.dofBlur.uniforms.tColor.value = a.texture; this.px(M.dofBlur.uniforms.uPx, a); this.pass('dofBlur', b); L.tDof.value = b.texture;
       }
-      if (vel) { const t = this.need('velocity', 2, { ...HDRA, filter: THREE.NearestFilter }); this.velocityPass(r, t, camera); L.tVel.value = t.texture; L.uShutter.value.x = o.shutter; L.uCamPos.value.copy(camera.position); }
+      if (vel) { const t = this.need('velocity', 2, { ...HDRA, filter: THREE.NearestFilter }); const b = this.need('motion', 2, HDRA, true), V = M.motion.uniforms; this.velocityPass(r, t, camera); V.tVel.value = t.texture; V.tColor.value = done.texture; this.px(V.uPx, done); V.uShutter.value.x = o.shutter; V.uCamPos.value.copy(camera.position); this.pass('motion', b); L.tMotion.value = b.texture; }
       if (haze) { const t = this.need('haze', 4, HDRA); this.hazePass(r, t, camera); L.tHaze.value = t.texture; L.uHot.value.set(o.hotRoad || 0, this.ground, camera.position.y); }
       L.tColor.value = done.texture; this.px(L.uPx, done); L.uTime.value = this.time % 1000;
       if (!this.lens.has(key)) this.lens.set(key, this.shader(`lens-${key}`, S.LENS, L, { ...(dof && { USE_DOF: 1 }), ...(vel && { USE_VELOCITY: 1 }), ...(haze && { USE_HAZE: 1 }) }));
@@ -183,7 +184,7 @@ export class Pipeline {
     this.glow(out, lit, camera, o);
 
     // ---- develop
-    G.tColor.value = out.texture; this.px(G.uPx, out); G.uSpeed.value = vel ? 0 : o.speedBlur || 0;
+    G.tColor.value = out.texture; this.px(G.uPx, out); G.uSpeed.value = vel ? 0 : o.speedBlur || 0; // (with motion blur on, camera blur is part of it)
     G.uSize.value.set(out.width, out.height, 1 / out.width, 1 / out.height); this.pass(this.small && !o.output ? 'gradeUp' : 'grade', o.output || null);
     r.autoClear = auto; this.prevVP.copy(this.vp);
   }

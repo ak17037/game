@@ -36,6 +36,7 @@ export class AudioEngine {
     // kerb rumble
     const ko = ctx.createOscillator(), kf = ctx.createBiquadFilter(); ko.type = 'square'; ko.frequency.value = 38; kf.type = 'lowpass'; kf.frequency.value = 160; this.kerbGain = G(0, this.fx); ko.connect(kf); kf.connect(this.kerbGain); ko.start(); this.kerbOsc = ko;
     this.shots = Array.from({ length: 10 }, () => this.shotVoice()); this.shot = 0;
+    this.bangs = Array.from({ length: 6 }, () => this.shotVoice()); this.bang = 0; // the exhaust has its own, so a crackle never cuts off an impact
     this.ambience();
     this.music = new Music(ctx, this.master, this.place.seed ?? 1, verb); this.music.start();
   }
@@ -86,17 +87,18 @@ export class AudioEngine {
     const ctx = this.ctx, pan = ctx.createStereoPanner(), n = this.noiseVoice('lowpass', 800, 1, pan); pan.connect(this.fx);
     const parts = [1, 2.76].map((m) => { const o = ctx.createOscillator(), g = this.G(0, pan); o.type = 'sine'; o.frequency.value = 400 * m; o.connect(g); o.start(); return { o, g, m }; }); return { pan, n, parts };
   }
-  fire({ type = 'lowpass', f = 800, q = 1, noise = 0, len = 0.2, tone = 0, hz = 400, ring = 0.3, spread = 1, slide = 1, pan = 0, attack = 0.002 }) {
-    const v = this.shots[this.shot++ % this.shots.length], t = this.ctx.currentTime, env = (p, a, d) => { p.cancelScheduledValues(t); p.setValueAtTime(0.0001, t); if (a <= 0.0002) return; p.linearRampToValueAtTime(a, t + attack); p.exponentialRampToValueAtTime(0.0001, t + attack + d); };
+  fire({ type = 'lowpass', f = 800, q = 1, noise = 0, len = 0.2, tone = 0, hz = 400, ring = 0.3, spread = 1, slide = 1, pan = 0, attack = 0.002, bang = false }) {
+    const v = bang ? this.bangs[this.bang++ % this.bangs.length] : this.shots[this.shot++ % this.shots.length], t = this.ctx.currentTime, env = (p, a, d) => { p.cancelScheduledValues(t); p.setValueAtTime(0.0001, t); if (a <= 0.0002) return; p.linearRampToValueAtTime(a, t + attack); p.exponentialRampToValueAtTime(0.0001, t + attack + d); };
     v.pan.pan.setValueAtTime(clamp(pan, -1, 1), t); v.n.f.type = type; v.n.f.frequency.setValueAtTime(f, t); v.n.f.Q.setValueAtTime(q, t); env(v.n.g.gain, noise, len);
-    v.parts.forEach((p, k) => { const h = hz * (k ? p.m * spread : 1); p.o.frequency.cancelScheduledValues(t); p.o.frequency.setValueAtTime(h, t); if (slide !== 1) p.o.frequency.exponentialRampToValueAtTime(h * slide, t + ring); env(p.g.gain, k && spread === 0 ? 0 : tone * (k ? 0.5 : 1), ring * (k ? 0.6 : 1)); });
+    v.parts.forEach((p, k) => { const h = hz * (k ? p.m * spread : 1); p.o.frequency.cancelScheduledValues(t); p.o.frequency.setValueAtTime(h, t); if (slide !== 1 && h > 0) p.o.frequency.exponentialRampToValueAtTime(h * slide, t + ring); env(p.g.gain, k && spread === 0 ? 0 : tone * (k ? 0.5 : 1), ring * (k ? 0.6 : 1)); });
   }
 
   oneShot(type, strength = 1, pan = 0) {
     if (!this.ctx || this.muted) return; const s = this.settings.sfxVolume ?? 0.8, r = Math.random;
     if (type === 'beep') this.fire({ tone: 0.25 * s, hz: 880, ring: 0.24, spread: 0, attack: 0.008 }); else if (type === 'go') this.fire({ tone: 0.25 * s, hz: 1320, ring: 0.6, spread: 0, attack: 0.008 });
     else if (type === 'impact') { const k = Math.min(1, 0.15 + strength * 0.05) * s; this.fire({ f: 420 + strength * 45, noise: k, len: 0.34, pan }); this.fire({ type: 'bandpass', f: 1800 + r() * 900, q: 3, noise: k * 0.5, len: 0.12, tone: k * 0.22, hz: 190 + r() * 160, ring: 0.45, spread: 0.8 + r() * 0.5, pan }); } // thud, then the panel rings
-    else if (type === 'pop') this.fire({ type: 'bandpass', f: 180 + r() * 140, q: 2, noise: 0.35 * s * strength, len: 0.08 }); else if (type === 'shift') this.fire({ type: 'highpass', f: 1800, noise: 0.05 * s, len: 0.05, tone: 0.05 * s, hz: 140, ring: 0.07, spread: 0, slide: 0.6 });
+    else if (type === 'pop') { const k = s * strength; this.fire({ f: 620 + r() * 500, q: 1.4, noise: 0.55 * k, len: 0.07 + 0.05 * strength, tone: 0.34 * k, hz: 105 + r() * 45, ring: 0.09, spread: 0, slide: 0.45, pan, bang: true }); this.fire({ type: 'bandpass', f: 1700 + r() * 1500, q: 0.9, noise: 0.30 * k * strength, len: 0.028, pan, attack: 0.0008, bang: true }); } // a thump out of the pipe with a crack on top
+    else if (type === 'shift') this.fire({ type: 'highpass', f: 1800, noise: 0.05 * s, len: 0.05, tone: 0.05 * s, hz: 140, ring: 0.07, spread: 0, slide: 0.6 });
     else if (type === 'spark') this.fire({ type: 'highpass', f: 5200 + r() * 2600, noise: 0.10 * s * strength, len: 0.05 + r() * 0.05, pan }); else if (type === 'splash') this.fire({ type: 'bandpass', f: 1500, q: 0.6, noise: 0.16 * s * strength, len: 0.32, pan, attack: 0.02 });
   }
 

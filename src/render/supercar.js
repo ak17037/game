@@ -284,13 +284,8 @@ export function buildSupercar(car, colors, number, opts = {}) {
   for (const n of numbers) n.visible = !opts.showroom;
   for (const n of drivers) n.visible = !opts.showroom;
 
-  // exhaust flames
-  const exhaust = [1, -1].map((s) => {
-    const f = new THREE.Sprite(new THREE.SpriteMaterial({ map: radial('rgba(255,220,140,1)', 'rgba(255,80,0,0)', 64), color: 0xffb060, blending: THREE.AdditiveBlending, transparent: true, depthWrite: false, opacity: 0 }));
-    f.position.set(s * 0.105, 0.625, zR - 0.02); f.scale.set(0.3, 0.3, 1); f.visible = false;
-    owned.push(f.material); shell.add(f);
-    return f;
-  });
+  // the mouths of the exhaust pipes, where flames.js lights up
+  const exhaust = [1, -1].map((s) => { const p = new THREE.Object3D(); p.position.set(s * 0.105, 0.625, zR - 0.02); shell.add(p); return p; });
   // contact shadow
   const aoGeo = new THREE.PlaneGeometry(car.dims.width * 1.3, L * 1.12);
   const contact = new THREE.Mesh(aoGeo, new THREE.MeshBasicMaterial({ map: radial('rgba(0,0,0,0.8)', 'rgba(0,0,0,0)', 128), transparent: true, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -2 }));
@@ -309,7 +304,7 @@ export function buildSupercar(car, colors, number, opts = {}) {
     root, body, shell, contact, wheels, exhaust, headlight, screen, wing: wingGroups[0], flap: wingGroups[0], steerNode: steerNodes[0],
     mats: { paint, tail, brake, head, caliper: M('M_BrakeCaliper') },
     lights: { head: [], tail: [], rain: null },
-    bounds: { zF, zR }, flame: 0, detailed: true, supercar: true,
+    bounds: { zF, zR }, detailed: true, supercar: true,
     triangles: lods.map((t) => Math.round(t.triangles)),
     lod: 0,
     worn: M, receives: (name) => !NO_AO.has(name),
@@ -345,14 +340,6 @@ export function buildSupercar(car, colors, number, opts = {}) {
       if (headlight) headlight.intensity = state.night ? 260 : state.wet ? 60 : 0;
       const target = v.drsOpen ? wingBase - 0.32 : braking && v.speed > 30 ? wingBase + 0.30 : wingBase; // DRS / airbrake
       for (const w of wingGroups) w.rotation.x += (target - w.rotation.x) * 0.2;
-      if (state.flame) this.flame = Math.max(this.flame, state.flame);
-      this.flame *= 0.86;
-      for (const f of exhaust) {
-        f.visible = this.flame > 0.02;
-        if (!f.visible) continue;
-        f.material.opacity = Math.min(1, this.flame);
-        const s = 0.22 + this.flame * 0.42 + Math.random() * 0.08; f.scale.set(s, s, 1);
-      }
       // every redraw is sent to the graphics card, which is slow: only where it can be read
       if (screen && this.lod === 0 && state.close) screen.draw(v);
     },

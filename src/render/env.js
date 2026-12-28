@@ -23,7 +23,10 @@ import { scans } from './surface/scans.js';
 //            aniso: texture samples along flat views
 //   shadow   cascade set in shadows.js, null = no sun shadows
 //   ao       occlusion samples; rays: buffer divisor of the sun shafts
-//   velocity per-object motion blur; haze: heat shimmer; dof: gameplay depth of field
+//   velocity motion blur of cars and wheels (Settings can also force it on or off);
+//            haze: heat shimmer; dof: gameplay depth of field
+//   flames   exhaust flames: discs per flame, how far away they are drawn (m), and whether
+//            they light up what is around them (one point light, which every lit pixel pays for)
 //   probe    live reflections on the cars: [cube size, frames per face]
 //   mirror   side mirrors: frames between two pictures (a quarter of the screen's width),
 //            left and right in turn: 1 makes each new every second frame. Medium takes 4,
@@ -34,10 +37,10 @@ import { scans } from './surface/scans.js';
 //            and no visible repeat; rooms: rooms behind windows; decals: metres of road per mark
 //   steam    puffs per source; lights: real lamp lights at night
 export const QUALITY = {
-  low:    { pr: 1.25, scale: [0.75, 0.38], draw: 420e3, bias: -0.7, aniso: 2, samples: 0, shadow: null, bloomDiv: 0, bloomLevels: 4, ao: 0, mist: false, rays: 0, velocity: false, haze: false, dof: false, dofTaps: 16, probe: null, mirror: null, road: 0, relief: 0, water: 0, scans: 0, rooms: false, decals: 0, steam: 0, lights: 2 },
-  medium: { pr: 1.5, scale: [0.80, 0.38], draw: 430e3, bias: -0.8, aniso: 4, samples: 0, shadow: 'medium', bloomDiv: 6, bloomLevels: 3, ao: 0, mist: true, rays: 8, velocity: false, haze: false, dof: false, dofTaps: 20, probe: [128, 6], mirror: 4, road: 3, relief: 1, water: 1, scans: 1, rooms: false, decals: 20, steam: 10, lights: 4 },
-  high:   { pr: 1.5, scale: [1, 0.55], draw: 0, bias: -0.5, aniso: 8, samples: 0, shadow: 'high', bloomDiv: 2, bloomLevels: 5, ao: 8, mist: true, rays: 4, velocity: true, haze: true, dof: true, dofTaps: 24, probe: [128, 1], mirror: 1, road: 12, relief: 4, water: 2, scans: 2, rooms: true, decals: 13, steam: 18, lights: 6 },
-  ultra:  { pr: 2, scale: [1, 0.55], draw: 0, bias: -0.5, aniso: 16, samples: 4, shadow: 'ultra', bloomDiv: 2, bloomLevels: 6, ao: 14, mist: true, rays: 3, velocity: true, haze: true, dof: true, dofTaps: 36, probe: [256, 1], mirror: 1, road: 22, relief: 7, water: 2, scans: 2, rooms: true, decals: 10, steam: 28, lights: 8 },
+  low:    { pr: 1.25, scale: [0.75, 0.38], draw: 420e3, bias: -0.7, aniso: 2, samples: 0, shadow: null, bloomDiv: 0, bloomLevels: 4, ao: 0, mist: false, rays: 0, velocity: false, haze: false, dof: false, dofTaps: 16, flames: { discs: 4, range: 60, flash: false }, probe: null, mirror: null, road: 0, relief: 0, water: 0, scans: 0, rooms: false, decals: 0, steam: 0, lights: 2 },
+  medium: { pr: 1.5, scale: [0.80, 0.38], draw: 430e3, bias: -0.8, aniso: 4, samples: 0, shadow: 'medium', bloomDiv: 6, bloomLevels: 3, ao: 0, mist: true, rays: 8, velocity: false, haze: false, dof: false, dofTaps: 20, flames: { discs: 5, range: 110, flash: false }, probe: [128, 6], mirror: 4, road: 3, relief: 1, water: 1, scans: 1, rooms: false, decals: 20, steam: 10, lights: 4 },
+  high:   { pr: 1.5, scale: [1, 0.55], draw: 0, bias: -0.5, aniso: 8, samples: 0, shadow: 'high', bloomDiv: 2, bloomLevels: 5, ao: 8, mist: true, rays: 4, velocity: true, haze: true, dof: true, dofTaps: 24, flames: { discs: 7, range: 180, flash: true }, probe: [128, 1], mirror: 1, road: 12, relief: 4, water: 2, scans: 2, rooms: true, decals: 13, steam: 18, lights: 6 },
+  ultra:  { pr: 2, scale: [1, 0.55], draw: 0, bias: -0.5, aniso: 16, samples: 4, shadow: 'ultra', bloomDiv: 2, bloomLevels: 6, ao: 14, mist: true, rays: 3, velocity: true, haze: true, dof: true, dofTaps: 36, flames: { discs: 9, range: 260, flash: true }, probe: [256, 1], mirror: 1, road: 22, relief: 7, water: 2, scans: 2, rooms: true, decals: 10, steam: 28, lights: 8 },
 };
 
 // A surface seen edge-on far away now and then works out as "not a number". The wet road
@@ -208,7 +211,8 @@ export class Environment {
     }
 
     // ---------------------------------------------------------------- picture
-    const P = this.pipeline = new Pipeline(renderer, { samples: was('MSAA') ? 0 : q.samples, ao: cfg.ao === false ? 0 : q.ao, mist: q.mist, bloomDiv: cfg.bloom === false ? 0 : q.bloomDiv, bloomLevels: q.bloomLevels, rays: cfg.rays === false ? 0 : q.rays, velocity: q.velocity && cfg.objectBlur !== false, haze: q.haze && cfg.haze !== false, dofTaps: q.dofTaps, temporal: true, slim: !q.velocity && !q.haze });
+    const blur = cfg.objectBlur === 'on' || (q.velocity && cfg.objectBlur !== 'off' && cfg.objectBlur !== false); // an older save has true or false
+    const P = this.pipeline = new Pipeline(renderer, { samples: was('MSAA') ? 0 : q.samples, ao: cfg.ao === false ? 0 : q.ao, mist: q.mist, bloomDiv: cfg.bloom === false ? 0 : q.bloomDiv, bloomLevels: q.bloomLevels, rays: cfg.rays === false ? 0 : q.rays, velocity: blur, cameraBlur: !!cfg.motionBlur, haze: q.haze && cfg.haze !== false, dofTaps: q.dofTaps, temporal: true, slim: !blur && !q.haze });
     P.grade.uSharpen.value *= crisp * 2;
     P.setLook(this.look); P.sunDir.copy(lightDir); P.sunColor.set(sunColor);
     if (q.mist) {
@@ -345,7 +349,7 @@ export class Environment {
     const scaleTo = (lo) => () => { const prev = this.scale; d.hold = Math.min(160, (d.hold || 10) * 2); d.barred = d.hold; this.setScale(Math.max(lo, this.scale * (Math.max(d.ema, d.gpu || 0) > 28 ? 0.82 : 0.9))); d.before = d.ema; d.check = prev; };
     const P = this.pipeline, on = P.on;
     if (on.ao) return shed('ambient occlusion', () => { on.ao = false; P.drop('ao'); });
-    if (on.velocity || on.haze) return shed('lens effects', () => { on.velocity = on.haze = false; P.drop('velocity'); P.drop('haze'); P.drop('lens'); });
+    if (on.velocity || on.haze) return shed('lens effects', () => { on.velocity = on.haze = false; P.drop('velocity'); P.drop('motion'); P.drop('haze'); P.drop('lens'); });
     if (P.scene.samples > 0) return shed('MSAA', () => P.setSamples(0));
     // temporal upscaling hides a somewhat lower scale well; below that, sharpness is
     // worth more than any effect and goes last

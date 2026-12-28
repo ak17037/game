@@ -34,7 +34,7 @@ function defaults() {
     championship: null,
     settings: {
       quality: 'auto', gpu: 'auto', ao: true, gfxRev: 2, dynamicRes: true, pacing: true, resolution: 1, shadows: true, bloom: true, motionBlur: false, particles: true,
-      reflections: true, mirrors: true, rays: true, haze: true, objectBlur: true, dof: true, scans: true, interiors: true, sharpness: 0.5,
+      reflections: true, mirrors: true, rays: true, haze: true, objectBlur: 'auto', flames: true, dof: true, scans: true, interiors: true, sharpness: 0.5,
       camera: 'chase', fov: 62, cockpitFov: 75, shake: 0.6, units: 'kmh',
       physics: 'simple', handling: 'sport', abs: true, tc: true, stability: true, steeringAid: true, autoGears: true, racingLine: 'braking', autoDrs: false,
       volume: 0.8, engineVolume: 0.9, sfxVolume: 0.8, musicVolume: 0.45, showFps: false, showStats: false, sceneryDensity: 'normal', sceneryDistance: 'normal', sensitivity: 1, deadzone: 0.08, steerCurve: 1.5, rumble: true, bindings: {},

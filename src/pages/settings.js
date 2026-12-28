@@ -56,9 +56,11 @@ gfx.append(toggle('Ambient occlusion', 'High and Ultra: darkens creases, wheel a
 gfx.append(toggle('Bloom', 'Glow on lights, brake discs and the sun.', S.bloom, set('bloom')));
 gfx.append(toggle('Sun rays', 'Shafts of light through trees and between buildings when the sun is low.', S.rays !== false, set('rays')));
 gfx.append(toggle('Heat haze', 'High and Ultra: shimmer behind exhausts and over hot asphalt.', S.haze !== false, set('haze')));
-gfx.append(toggle('Motion blur', 'High and Ultra: wheels, cars and scenery blur by how they move.', S.objectBlur !== false, set('objectBlur')));
+const blurField = field('Motion blur', segmented([{ value: 'auto', label: 'Auto' }, { value: 'on', label: 'On' }, { value: 'off', label: 'Off' }], S.objectBlur === false ? 'off' : S.objectBlur === true ? 'auto' : S.objectBlur || 'auto', set('objectBlur'))); blurField.style.marginTop = '16px'; gfx.append(blurField);
+gfx.append(h('<div class="hint" style="margin:-8px 0 16px">Spinning wheels and passing cars blur by how they move; the road stays sharp. Auto: High and Ultra only. On: also on Low and Medium, where it costs frames.</div>'));
+gfx.append(toggle('Exhaust flames', 'Bangs on lifting off and on fast upshifts, anti-lag on the race cars. High and Ultra: they light up the road.', S.flames !== false, set('flames')));
 gfx.append(toggle('Depth of field', 'High and Ultra: the TV camera softens what is out of focus. Photo mode always has it.', S.dof !== false, set('dof')));
-gfx.append(toggle('Speed blur', 'Extra radial blur at the screen edges at high speed.', S.motionBlur, set('motionBlur')));
+gfx.append(toggle('Camera blur', 'A light blur of the scenery at speed. Off: only what moves by itself is blurred.', S.motionBlur, set('motionBlur')));
 gfx.append(toggle('Particles', 'Tyre smoke, dust, spray and sparks.', S.particles, set('particles')));
 
 const as = $('#assists');

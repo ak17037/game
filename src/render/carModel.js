@@ -339,9 +339,9 @@ function buildProcedural(car, colors, number, opts = {}) {
     for (const s of car.engine.cylinders > 6 ? [1, -1] : [0]) {
       const ex = new THREE.Mesh(new THREE.CylinderGeometry(0.045, 0.05, 0.2, 14, 1, true), mats.chrome);
       ex.rotation.x = Math.PI / 2; ex.position.set(s * 0.24, 0.3, B.zR + 0.02); shell.add(ex);
-      const flame = new THREE.Sprite(new THREE.SpriteMaterial({ map: radial('rgba(255,220,140,1)', 'rgba(255,80,0,0)', 64), color: 0xffb060, blending: THREE.AdditiveBlending, transparent: true, depthWrite: false, opacity: 0 }));
-      flame.position.set(s * 0.24, 0.3, B.zR - 0.18); flame.scale.set(0.35, 0.35, 1); shell.add(flame);
-      exhaust.push(flame);
+      const pipe = new THREE.Object3D(); // where flames.js lights up
+      pipe.position.set(s * 0.24, 0.3, B.zR - 0.08); shell.add(pipe);
+      exhaust.push(pipe);
     }
   }
 
@@ -376,7 +376,7 @@ function buildProcedural(car, colors, number, opts = {}) {
 
   const api = {
     root, body, wheels, mats, lights, exhaust, wing, flap, headlight, bounds: { zF: B.zF, zR: B.zR },
-    flame: 0, wingAngle, mirrorSpots,
+    wingAngle, mirrorSpots,
     update(v, state = {}) {
       // body motion
       const P = state.view || v; // between two physics steps
@@ -402,10 +402,6 @@ function buildProcedural(car, colors, number, opts = {}) {
       if (headlight) headlight.intensity = state.night ? 260 : state.wet ? 60 : 0;
       // DRS flap
       if (flap && flap !== wing) flap.rotation.x += ((v.drsOpen ? wingAngle - 0.05 : wingAngle + 0.35) - flap.rotation.x) * 0.25;
-      // exhaust flames on shifts / limiter / overrun
-      if (state.flame) this.flame = Math.max(this.flame, state.flame);
-      this.flame *= 0.86;
-      for (const f of exhaust) { f.material.opacity = Math.min(1, this.flame); const s = 0.25 + this.flame * 0.45 + Math.random() * 0.08; f.scale.set(s, s, 1); }
     },
     // level of detail: 0 near, 1 mid (no wheel internals), 2 far (no shadows either)
     lod: 0,
@@ -606,9 +602,9 @@ function buildFromModel(car, parts, colors, number, opts) {
   const exhaust = [];
   if (car.engine.type !== 'ev') {
     for (const s of car.engine.cylinders > 6 && !formula ? [1, -1] : [0]) {
-      const flame = new THREE.Sprite(new THREE.SpriteMaterial({ map: radial('rgba(255,220,140,1)', 'rgba(255,80,0,0)', 64), color: 0xffb060, blending: THREE.AdditiveBlending, transparent: true, depthWrite: false, opacity: 0 }));
-      flame.position.set(s * 0.24, formula ? 0.42 : 0.3, zR - 0.15); flame.scale.set(0.35, 0.35, 1); shell.add(flame);
-      exhaust.push(flame);
+      const pipe = new THREE.Object3D(); // where flames.js lights up
+      pipe.position.set(s * 0.24, formula ? 0.42 : 0.3, zR + 0.03); shell.add(pipe);
+      exhaust.push(pipe);
     }
   }
 
@@ -663,7 +659,7 @@ function buildFromModel(car, parts, colors, number, opts) {
   const steerRatio = formula ? 4.2 : 6;
   const api = {
     root, body, wheels, mats, lights, exhaust, wing: flap, flap, headlight, bounds: { zF, zR },
-    flame: 0, wingAngle, steerNode, detailed: true, mirrorSpots, eye,
+    wingAngle, steerNode, detailed: true, mirrorSpots, eye,
     update(v, state = {}) {
       const P = state.view || v; // between two physics steps
       body.rotation.x = P.susp.pitch;
@@ -689,9 +685,6 @@ function buildFromModel(car, parts, colors, number, opts) {
       mats.head.emissiveIntensity = state.night || state.wet ? 5 : 0.6;
       if (headlight) headlight.intensity = state.night ? 260 : state.wet ? 60 : 0;
       if (flap) flap.rotation.x += ((v.drsOpen ? flapBase - 0.5 : flapBase) - flap.rotation.x) * 0.25;
-      if (state.flame) this.flame = Math.max(this.flame, state.flame);
-      this.flame *= 0.86;
-      for (const f of exhaust) { f.material.opacity = Math.min(1, this.flame); const s = 0.25 + this.flame * 0.45 + Math.random() * 0.08; f.scale.set(s, s, 1); }
     },
     lod: 0,
     setDetail(level) {

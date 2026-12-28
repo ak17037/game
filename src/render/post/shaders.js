@@ -149,8 +149,41 @@ void main(){
   outColor = vec4(s / w, max(max(c0.a, 0.0), near));
 }`;
 
+// ---------------------------------------------------------------- motion blur
+// Streaks of cars and wheels at half the picture's size, from the vectors in motion.js:
+// colour times weight, weight. Where nothing moves the weight is 0 and the lens pass keeps
+// the sharp picture. Each step follows the vector found where it stands, so the streaks of
+// a wheel run in a circle. With CAMERA the scenery gets its own from depth and camera.
+export const MOTION = HEAD + CAM + HASH + `
+uniform sampler2D tColor, tVel; uniform vec2 uPx, uShutter; // pixel of the full picture; strength, longest streak (uv)
+#ifdef CAMERA
+uniform mat4 uWorld2Prev; uniform vec3 uCamPos;
+#endif
+vec2 streak(vec2 v, float wheel){ v *= uShutter.x; return v * min(1.0, uShutter.y * (1.0 + 3.0 * wheel) / max(length(v), 1e-6)); }
+void main(){
+  vec4 v = textureLod(tVel, vUv, 0.0); bool own = v.z > 0.5; vec2 vel = v.xy;
+#ifdef CAMERA
+  if (!own) { float d = textureLod(tDepth, vUv, 0.0).r; if (d < 0.99999) { vec3 w = mat3(uView2World) * viewPos(vUv, linZ(d)) + uCamPos; vec4 p = uWorld2Prev * vec4(w, 1.0); vel = (vUv - (p.xy / p.w * 0.5 + 0.5)) * 0.6; } }
+#else
+  if (!own) { outColor = vec4(0.0); return; }
+#endif
+  vel = streak(vel, v.w); float k = smoothstep(1.2, 3.0, length(vel / uPx)); // half size would only soften a short streak
+  if (k <= 0.0) { outColor = vec4(0.0); return; }
+  float j = ign(gl_FragCoord.xy); vec3 s = textureLod(tColor, vUv, 0.0).rgb; float n = 1.0;
+  for (int side = -1; side <= 1; side += 2) {
+    vec2 q = vUv, u = vel;
+    for (int i = 0; i < 4; i++) {
+      q += u * float(side) * (i == 0 ? (side < 0 ? j : 1.0 - j) + 0.01 : 1.0) / 8.0; if (q.x < 0.0 || q.x > 1.0 || q.y < 0.0 || q.y > 1.0) break;
+      // wheels, bodies and scenery keep to themselves: clean outlines
+      vec4 o = textureLod(tVel, q, 0.0); if (abs(o.z - v.z) + abs(o.w - v.w) > 0.25) break; if (own) u = streak(o.xy, o.w);
+      s += textureLod(tColor, q, 0.0).rgb; n += 1.0;
+    }
+  }
+  outColor = vec4(s / n * k, k);
+}`;
+
 // ---------------------------------------------------------------- lens
-// Heat shimmer, depth of field and per-object motion blur in one pass.
+// Heat shimmer, depth of field and the motion blur made above, in one pass.
 export const LENS = HEAD + CAM + HASH + COC + `
 uniform sampler2D tColor; uniform vec2 uPx; uniform float uTime;
 #ifdef USE_HAZE
@@ -160,7 +193,7 @@ uniform sampler2D tHaze; uniform vec3 uHot; // hot-road strength, road height, c
 uniform sampler2D tDof;
 #endif
 #ifdef USE_VELOCITY
-uniform sampler2D tVel; uniform mat4 uWorld2Prev; uniform vec3 uCamPos; uniform vec2 uShutter; // strength, longest streak (uv)
+uniform sampler2D tMotion;
 #endif
 float wave(vec2 p){ return sin(p.x * 1.7 + 1.3 * sin(p.y * 1.1)) * sin(p.y * 2.3 + 1.7 * sin(p.x * 0.7)); }
 void main(){
@@ -185,21 +218,7 @@ void main(){
   { vec2 e = uPx * 1.5; vec4 b = (textureLod(tDof, uv, 0.0) * 2.0 + textureLod(tDof, uv + e, 0.0) + textureLod(tDof, uv - e, 0.0) + textureLod(tDof, uv + vec2(e.x, -e.y), 0.0) + textureLod(tDof, uv + vec2(-e.x, e.y), 0.0)) / 6.0; float k = max(abs(cocOf(z)), b.a); c = mix(c, b.rgb, smoothstep(0.06, 0.34, k)); }
 #endif
 #ifdef USE_VELOCITY
-  vec4 v = textureLod(tVel, vUv, 0.0); vec2 vel; bool own = v.z > 0.5;
-  if (own) vel = v.xy;
-  else if (d > 0.99999) vel = vec2(0.0);
-  else { vec3 w = mat3(uView2World) * viewPos(vUv, z) + uCamPos; vec4 p = uWorld2Prev * vec4(w, 1.0); vel = vUv - (p.xy / p.w * 0.5 + 0.5); }
-  vel *= uShutter.x; float l = length(vel); vel *= min(1.0, uShutter.y / max(l, 1e-6));
-  if (l > max(uPx.x, uPx.y) * 1.2) {
-    float j = ign(gl_FragCoord.xy) - 0.5; vec3 s = c; float w = 1.0;
-    for (int i = 0; i < 8; i++) {
-      vec2 q = uv + vel * ((float(i) + 0.5 + j) / 8.0 - 0.5); if (q.x < 0.0 || q.x > 1.0 || q.y < 0.0 || q.y > 1.0) continue;
-      // cars keep a clean outline: streaks of the scenery never pick them up
-      float o = textureLod(tVel, q, 0.0).z; if ((o > 0.5) != own) continue;
-      s += textureLod(tColor, q, 0.0).rgb; w += 1.0;
-    }
-    c = s / w;
-  }
+  { vec4 m = textureLod(tMotion, uv, 0.0); c = c * (1.0 - m.a) + m.rgb; }
 #endif
   outColor = vec4(c, 1.0);
 }`;

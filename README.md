@@ -77,7 +77,8 @@ picture on screen always has the screen's full resolution.
 | Interior for the cockpit camera: arms, wheel, live display; its leather, suede and carbon | `cockpit.js`, `cockpitSkins.js` |
 | Steam, dust, heat haze | `atmosphere.js` |
 | Smoke, sparks, spray, drops, debris: pooled particles | `pool.js` |
-| Motion vectors of cars and wheels | `motion.js` |
+| Motion blur of cars and wheels: their motion vectors; the blur itself, at half size, is `MOTION` in `post/shaders.js` | `motion.js` |
+| Exhaust flames of all cars in one draw call, and the light they share; when an exhaust bangs | `flames.js`, `src/game/backfire.js` |
 | Streets, buildings, plants, rocks and litter, placed around the track | `scenery/` |
 | Tunnels: modules, light, portals | `structures/` |
 | Static parts of the circuit, batched by material and place | `batcher.js` |
