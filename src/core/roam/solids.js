@@ -14,11 +14,13 @@ export class Solids {
     for (let a = Math.floor((x - ex) / CELL); a <= Math.floor((x + ex) / CELL); a++) for (let b = Math.floor((z - ez) / CELL); b <= Math.floor((z + ez) / CELL); b++) { const k = this.key(a, b); let l = this.cells.get(k); if (!l) this.cells.set(k, l = []); l.push(i); }
     return i;
   }
+  // no longer there: it was knocked over (loose.js)
+  off(i) { this.a[i * S + 6] = -99; }
   kind(i) { return KINDS[this.a[i * S + 7]] || 'concrete'; }
 
   each(x0, z0, x1, z1, fn) {
     const t = ++this.turn;
-    for (let a = Math.floor(x0 / CELL); a <= Math.floor(x1 / CELL); a++) for (let b = Math.floor(z0 / CELL); b <= Math.floor(z1 / CELL); b++) { const l = this.cells.get(this.key(a, b)); if (l) for (const i of l) if (this.stamp[i] !== t) { this.stamp[i] = t; fn(i); } }
+    for (let a = Math.floor(x0 / CELL); a <= Math.floor(x1 / CELL); a++) for (let b = Math.floor(z0 / CELL); b <= Math.floor(z1 / CELL); b++) { const l = this.cells.get(this.key(a, b)); if (l) for (const i of l) if (this.stamp[i] !== t && this.a[i * S + 6] > -90) { this.stamp[i] = t; fn(i); } }
   }
 
   // Contacts of a car, in the form Vehicle.collideBarriers() solves: point, direction away
@@ -28,6 +30,8 @@ export class Solids {
     const hl = v.car.dims.length / 2, hw = v.car.dims.width / 2, s = Math.sin(v.yaw), c = Math.cos(v.yaw), R = Math.hypot(hl, hw) + 0.1, A = this.a, X = v.x, Z = v.z;
     this.each(X - R, Z - R, X + R, Z + R, (i) => {
       const o = i * S, bx = A[o], bz = A[o + 1], bw = A[o + 2], bd = A[o + 3], bc = A[o + 4], bs = A[o + 5]; if (Math.hypot(X - bx, Z - bz) > R + Math.hypot(bw, bd)) return;
+      // things that give way ask first, once the car really touches them (loose.js)
+      if (this.gate && this.overlap(X, Z, s, c, hl, hw, bx, bz, bw, bd, bc, bs) && this.gate(i, v)) return;
       const cl = (X - bx) * bc - (Z - bz) * bs, cf = (X - bx) * bs + (Z - bz) * bc; // the car's centre in the box
       for (let k = 0; k < OUTLINE.length; k += 2) {
         const f = OUTLINE[k] * hl, l = OUTLINE[k + 1] * hw, px = X + s * f + c * l, pz = Z + c * f - s * l, u = (px - bx) * bc - (pz - bz) * bs, w = (px - bx) * bs + (pz - bz) * bc;
@@ -41,6 +45,12 @@ export class Solids {
         const a = hl - Math.abs(f), b = hw - Math.abs(l), F = f > 0 ? -1 : 1, L = l > 0 ? -1 : 1; out.push(a < b ? { x: px, z: pz, nx: s * F, nz: c * F, depth: a, i, side: 1 } : { x: px, z: pz, nx: c * L, nz: -s * L, depth: b, i, side: 1 });
       }
     });
+  }
+
+  // do a car and a box touch? (separating axes)
+  overlap(X, Z, s, c, hl, hw, bx, bz, bw, bd, bc, bs) {
+    const dx = bx - X, dz = bz - Z, a = Math.abs(s * bc - c * bs), b = Math.abs(s * bs + c * bc), e = Math.abs(c * bc + s * bs), f = Math.abs(c * bs - s * bc);
+    return Math.abs(dx * s + dz * c) < hl + bw * a + bd * b && Math.abs(dx * c - dz * s) < hw + bw * e + bd * f && Math.abs(dx * bc - dz * bs) < bw + hl * a + hw * e && Math.abs(dx * bs + dz * bc) < bd + hl * b + hw * f;
   }
 
   // first solid thing between (x, z) and a camera: the camera comes in front of it

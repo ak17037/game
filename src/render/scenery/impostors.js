@@ -6,15 +6,17 @@
 // in one draw call.
 import * as THREE from 'three';
 import { patch, swap, after } from '../surface/patch.js';
+import { TRIM } from './trimKit.js';
 
 const VIEWS = 8, CELL = 128, SIZE = 2048, PER_ROW = SIZE / CELL / VIEWS, PITCH = 0.09;
 
-const VERT = 'attribute vec4 aFlag; attribute vec3 color; varying vec2 vU; varying vec3 vN, vC; varying float vT; void main() { vU = uv; vN = normal; vC = color * ( 0.55 + 0.45 * aFlag.w ); vT = aFlag.x; gl_Position = projectionMatrix * modelViewMatrix * vec4( position, 1.0 ); }';
+const VERT = 'attribute vec4 aFlag; attribute vec3 color; varying vec2 vU; varying vec3 vN, vC, vP; varying vec2 vK; varying float vT; void main() { vP = position; vK = aFlag.yz; vU = uv; vN = normal; vC = color * ( 0.55 + 0.45 * aFlag.w ); vT = aFlag.x; gl_Position = projectionMatrix * modelViewMatrix * vec4( position, 1.0 ); }';
 const FRAG = {
-  color: 'varying vec2 vU; varying vec3 vC; uniform sampler2D tMap; void main() { gl_FragColor = vec4( sqrt( texture2D( tMap, vU ).rgb * vC ), 1.0 ); }',
+  // uKit 2: a model of the trim kit, whose vertices say how the sheet is read
+  color: `varying vec2 vU, vK; varying vec3 vC, vN, vP; uniform sampler2D tMap; uniform float uKit;${TRIM} void main() { vec3 c; if ( uKit > 1.5 ) { vec4 t = trimColor( tMap, vU, vK.x, vP, vN, 1.0 ); c = tkKind == 2 ? mix( t.rgb, vec3( 0.17, 0.24, 0.30 ), t.a * 0.6 ) : t.rgb; } else c = texture2D( tMap, vU ).rgb; gl_FragColor = vec4( sqrt( c * vC ), 1.0 ); }`,
   shape: 'varying vec3 vN; varying float vT; void main() { gl_FragColor = vec4( normalize( vN ) * 0.5 + 0.5, 0.25 + 0.75 * vT ); }',
   // uKit: the picture has no glow of its own; its window panes are told by its alpha
-  glow: 'varying vec2 vU; uniform sampler2D tMap; uniform float uKit; void main() { vec4 c = texture2D( tMap, vU ); float on = step( 0.45, fract( sin( dot( floor( vU * 150.0 ), vec2( 12.9898, 78.233 ) ) ) * 43758.5453 ) ); gl_FragColor = vec4( mix( c.rgb, vec3( 0.62, 0.44, 0.22 ) * c.a * on, uKit ), 1.0 ); }',
+  glow: `varying vec2 vU, vK; varying vec3 vN, vP; uniform sampler2D tMap; uniform float uKit;${TRIM} void main() { if ( uKit > 1.5 ) { vec4 t = trimColor( tMap, vU, vK.x, vP, vN, 1.0 ); float o = vK.y > 0.35 && vK.y < 0.45 ? 1.0 : vK.y > 0.2 && vK.y < 0.35 ? t.a * 0.8 : tkKind == 2 ? t.a * step( 0.66, tkHash( tkBay ) ) : t.a * step( 0.5, vK.y ) * step( 0.52, fract( vK.y * 0.377 ) ); gl_FragColor = vec4( vec3( 0.62, 0.44, 0.22 ) * o, 1.0 ); return; } vec4 c = texture2D( tMap, vU ); float on = step( 0.45, fract( sin( dot( floor( vU * 150.0 ), vec2( 12.9898, 78.233 ) ) ) * 43758.5453 ) ); gl_FragColor = vec4( mix( c.rgb, vec3( 0.62, 0.44, 0.22 ) * c.a * on, uKit ), 1.0 ); }`,
 };
 
 export class Impostors {
@@ -29,7 +31,7 @@ export class Impostors {
       const rt = this.rt[kind], mat = new THREE.ShaderMaterial({ vertexShader: VERT, fragmentShader: FRAG[kind], uniforms: { tMap: { value: kind === 'glow' ? glow : map }, uKit: { value: 0 } }, side: THREE.DoubleSide, toneMapped: false });
       renderer.setRenderTarget(rt); renderer.setClearColor(kind === 'shape' ? 0x808080 : 0x000000, 0); renderer.clear();
       items.forEach((it, n) => {
-        const r = Math.hypot(it.w, it.d) / 2 * 1.02, dist = 300; mat.uniforms.tMap.value = it.kit || (kind === 'glow' ? glow : map); mat.uniforms.uKit.value = it.kit ? 1 : 0; cam.left = -r; cam.right = r; cam.top = it.h * 1.01; cam.bottom = 0; cam.updateProjectionMatrix();
+        const r = Math.hypot(it.w, it.d) / 2 * 1.02, dist = 300; mat.uniforms.tMap.value = it.kit || (kind === 'glow' ? glow : map); mat.uniforms.uKit.value = it.trim ? 2 : it.kit ? 1 : 0; cam.left = -r; cam.right = r; cam.top = it.h * 1.01; cam.bottom = 0; cam.updateProjectionMatrix();
         holder.clear(); const undo = []; if (it.geometry) holder.add(new THREE.Mesh(it.geometry, mat)); else { it.root.updateMatrixWorld(true); it.root.traverse((o) => { if (!o.isMesh || !o.visible || [].concat(o.material)[0].transparent && kind === 'shape') return; const m = new THREE.Mesh(o.geometry, plain([].concat(o.material)[0], kind, it.paint)); m.matrixAutoUpdate = false; m.matrix.copy(it.inverse).multiply(o.matrixWorld); holder.add(m); undo.push(m.material); }); }
         for (let k = 0; k < VIEWS; k++) {
           const a = k / VIEWS * Math.PI * 2, cx = (n % PER_ROW) * VIEWS + k, cy = Math.floor(n / PER_ROW);

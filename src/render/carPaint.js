@@ -61,7 +61,11 @@ const FLAKES = /* glsl */`
   vec3 paintN = normal;
   float ndv = saturate(dot(paintN, normalize(vViewPosition)));
   // pearl: a thin interference layer that shows towards the edges of the body
-  diffuseColor.rgb = mix(diffuseColor.rgb, uPearlColor, uPearl * pow(1.0 - ndv, 2.2));
+  float ink = 1.0;
+  #ifdef USE_MAP
+    ink = dot(sampledDiffuseColor.rgb, vec3(0.3333)); // printed stripes and dirt have no pearl
+  #endif
+  diffuseColor.rgb = mix(diffuseColor.rgb, uPearlColor, ink * uPearl * pow(1.0 - ndv, 2.2));
   if (uFlakeStrength > 0.0) {
     // flakes smaller than a pixel would shimmer: grow them to about a pixel and
     // fade them out, so the sparkle melts into plain metallic paint with distance
@@ -90,9 +94,12 @@ function pearlFor(base) {
   return c.setHSL((hsl.h + (warm ? 0.055 : -0.07) + 1) % 1, Math.min(1, hsl.s * 0.9), Math.min(0.72, hsl.l + 0.20));
 }
 
-export function createCarPaint(params = {}, { map = null, aoMap = null, aoMapIntensity = 0.9 } = {}) {
+// wear: { map, roughnessMap }: printed livery, dirt and stone chips that multiply the chosen
+// colour; the roughness map holds CLEAN on spotless paint and more on dirt
+const CLEAN = 0.42;
+export function createCarPaint(params = {}, { map = null, aoMap = null, aoMapIntensity = 0.9, wear = null } = {}) {
   const P = { ...PAINT_DEFAULTS, ...params };
-  const mat = new THREE.MeshPhysicalMaterial({ map, aoMap, aoMapIntensity, envMapIntensity: 0.8 });
+  const mat = new THREE.MeshPhysicalMaterial({ map: map || wear?.map || null, aoMap, aoMapIntensity, envMapIntensity: 0.8, ...(wear ? { roughnessMap: wear.roughnessMap, clearcoatRoughnessMap: wear.roughnessMap } : null) });
   mat.name = 'M_CarPaint';
   const u = { uFlakeDensity: { value: 0 }, uFlakeSize: { value: 0 }, uFlakeStrength: { value: 0 }, uPearl: { value: 0 }, uPearlColor: { value: new THREE.Color() } };
   mat.onBeforeCompile = (sh) => {
@@ -102,7 +109,7 @@ export function createCarPaint(params = {}, { map = null, aoMap = null, aoMapInt
     sh.fragmentShader = sh.fragmentShader.replace('#include <common>', '#include <common>\n' + HEAD)
       .replace('#include <normal_fragment_maps>', '#include <normal_fragment_maps>\n' + FLAKES);
   };
-  mat.customProgramCacheKey = () => 'car-paint-v1';
+  mat.customProgramCacheKey = () => 'car-paint-v2';
   // runtime parameters: mat.userData.setPaint({ flakeStrength: 0.6, ... })
   mat.userData.paint = P;
   mat.userData.setPaint = (next) => {
@@ -112,7 +119,8 @@ export function createCarPaint(params = {}, { map = null, aoMap = null, aoMapInt
     const depth = 1 + 0.45 * P.metallic;
     if (!map) mat.color.setRGB(base.r ** depth, base.g ** depth, base.b ** depth);
     mat.metalness = P.metallic; mat.roughness = P.roughness;
-    mat.clearcoat = P.clearcoat; mat.clearcoatRoughness = P.clearcoatRoughness;
+    if (wear) mat.roughness /= CLEAN;
+    mat.clearcoat = P.clearcoat; mat.clearcoatRoughness = wear ? P.clearcoatRoughness / CLEAN + 0.03 : P.clearcoatRoughness;
     u.uFlakeDensity.value = P.flakeDensity; u.uFlakeSize.value = Math.max(1e-5, P.flakeSize);
     u.uFlakeStrength.value = P.flakeStrength; u.uPearl.value = P.pearlIntensity;
     u.uPearlColor.value.copy(P.pearlColor ? srgb(P.pearlColor) : pearlFor(base)); mat.userData.pearl = u.uPearlColor.value;

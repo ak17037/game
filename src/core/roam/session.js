@@ -6,7 +6,7 @@ import { Race } from '../race.js';
 export class RoamSession extends Race {
   constructor(city, cfg) {
     super(city, { ...cfg, mode: 'timetrial', opponents: 0, laps: 1, rules: { ...cfg.rules, penalties: false, flags: false, drs: false, tyreWear: false, fuel: false, ghost: false } });
-    this.roam = true; this.messages.length = 0; this.message('Free Roam: the whole city is open. R puts the car back on the road.', 'info');
+    this.roam = true; this.player.vehicle.opts.street = true; this.messages.length = 0; this.message('Free Roam: the whole city is open. R puts the car back on the road.', 'info');
   }
   buildGrid() {
     super.buildGrid(); const c = this.track, e = this.player, v = e.vehicle, at = c.spawn(), p = c.pointAt(at.s, at.lat); this.put(v, p.x, p.y, p.z, p.heading);

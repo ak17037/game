@@ -26,7 +26,7 @@ class Mesh {
 export class ChunkBuilder {
   constructor(city, ground, density) {
     this.city = city; this.ground = ground; this.density = density; const T = city.byTag, trees = city.protos.map((p, i) => [p, i]).filter(([p]) => p.kind === 'tree'), some = (tags) => trees.filter(([p]) => p.tags.some((t) => tags.includes(t))).map(([, i]) => i);
-    this.wild = some(['park', 'garden', 'wild']); this.bushes = T.get('bush') || []; this.R = new Rng(1); this.byChunk = new Map(); this.sort();
+    this.wild = some(['park', 'garden', 'wild']); this.bushes = T.get('bush') || []; this.meadow = T.get('meadow')?.[0]; this.R = new Rng(1); this.byChunk = new Map(); this.sort();
   }
 
   // which roads and junctions touch which chunk
@@ -47,7 +47,7 @@ export class ChunkBuilder {
     if (own) { for (const e of own.edges) this.street(e); for (const [i, j] of own.nodes) this.junction(i, j); for (const b of own.blocks) this.pad(b); for (const i of own.ring) this.loop(i); }
     const out = new InstanceBuffer(320), plan = C.chunks.get(k), rad = C.radius, P = C.protos; let top = -1e9;
     if (plan) for (let a = plan.items, q = 0; q < a.length; q += STRIDE) { const p = a[q], pr = P[p], s = Math.max(a[q + 5], a[q + 7], pr.kind === 'fence' || pr.kind === 'cable' ? 0 : a[q + 6]); out.push(p, a[q + 1], a[q + 2], a[q + 3], a[q + 4], a[q + 5], a[q + 6], a[q + 7], a[q + 8], a[q + 9], a[q + 10], a[q + 11], a[q + 12], a[q + 13], a[q + 14], rad[p] * s); top = Math.max(top, a[q + 2] + pr.h * a[q + 6]); }
-    top = Math.max(top, this.woods(cx, cz, out)); const n = out.n, y = this.ground.height(ox, oz), meshes = {}; for (const m in M) { const d = M[m].data(); if (d) meshes[m] = d; }
+    this.bank(out); top = Math.max(top, this.woods(cx, cz, out)); const n = out.n, y = this.ground.height(ox, oz), meshes = {}; for (const m in M) { const d = M[m].data(); if (d) meshes[m] = d; }
     return { cx, cz, x: ox, z: oz, y, top: Math.max(top, y + 3), buf: { n, p: out.p.slice(0, n), m: out.m.slice(0, n * 12), c: out.c.slice(0, n * 3), u: out.u.slice(0, n * 2), r: out.r.slice(0, n) }, meshes };
   }
 
@@ -78,7 +78,7 @@ export class ChunkBuilder {
     else for (const side of [1, -1]) this.strip(M.walk, e, s0 + 4.2, s1, side * H, side * (H + 0.9), 0.0, YARD);
     // ---- paint
     const a = s0 + (e.ramp ? 6 : ROUND + 4.6), b = s1 - (e.ramp ? 3 : ROUND + 4.6), P = M.paint, line = (l, w, col, on = 0, off = 0) => { if (!on) { this.strip(P, e, a, b, l - w / 2, l + w / 2, 0.012, col, { step: 16 }); return; } for (let s = a + 2; s + on < b; s += on + off) this.strip(P, e, s, s + on, l - w / 2, l + w / 2, 0.012, col); };
-    if (wide) { line(0.16, 0.12, AMBER); line(-0.16, 0.12, AMBER); line(3.3, 0.13, LINE, 3, 6); line(-3.3, 0.13, LINE, 3, 6); if (e.ramp) { line(H - 0.35, 0.14, LINE); line(-H + 0.35, 0.14, LINE); } } else line(0, 0.12, LINE, 3, 5);
+    if (wide) { line(0.16, 0.12, AMBER); line(-0.16, 0.12, AMBER); for (const l of [3.75, 7.7]) { line(l, 0.13, LINE, l < 5 ? 3 : 1.4, l < 5 ? 6 : 1.6); line(-l, 0.13, LINE, l < 5 ? 3 : 1.4, l < 5 ? 6 : 1.6); } if (e.ramp) { line(H - 0.35, 0.14, LINE); line(-H + 0.35, 0.14, LINE); } } else line(0, 0.12, LINE, 3, 5);
     for (const [s, d] of e.ramp ? [[s0 + ROUND + 1, 1], [s1 - 1.2, 0]] : [[s0 + ROUND + 0.7, 1], [s1 - ROUND - 0.7, -1]]) { // zebra, then the stop line of the lane that arrives
       if (d) for (let l = -H + 0.5; l < H - 0.4; l += 1.05) this.strip(P, e, Math.min(s, s + d * 2.8), Math.max(s, s + d * 2.8), l, l + 0.52, 0.012, LINE);
       const q = d ? s + d * 3.5 : s, half = d < 0 || !d ? [-H + 0.3, -0.3] : [0.3, H - 0.3]; this.strip(P, e, q - 0.18, q + 0.18, half[0], half[1], 0.012, LINE);
@@ -128,13 +128,24 @@ export class ChunkBuilder {
     if (i0 % 8 === 0) for (const l of [-4.1, 4.1]) band(M.paint, i0, i0 + 2, l - 0.07, l + 0.07, 0.012, LINE);
   }
 
+  // reeds along the shore of the park's lake, in clumps with gaps
+  bank(out) {
+    const C = this.city, L = C.lake, reed = C.byTag.get('reed')?.[0]; if (reed === undefined || !L || !this.inside) return; const c = Math.cos(L.yaw), s = Math.sin(L.yaw);
+    for (let k = 0; k < 150; k++) {
+      const a = k / 150 * Math.PI * 2, r = hash(k, 7, C.seed) % 1000 / 1000; if (noise2(Math.cos(a) * 3 + 9, Math.sin(a) * 3 + 9, C.ns + 31) < 0.47) continue;
+      const at = (m) => { const u = Math.cos(a) * L.r * m, v = Math.sin(a) * L.r * L.squash * m; return [L.x + u * c - v * s, L.z + u * s + v * c]; }; let m = 1, [x, z] = at(1); for (let i = 0; i < 4; i++) { m *= (1.0 + r * 0.24) / C.lakeAt(x, z); [x, z] = at(m); }
+      if (!this.inside(x, z)) continue; const y = this.ground.height(x, z), g = 0.75 + r * 0.5; if (y < L.level - 0.35) continue; out.push(reed, x, y - 0.05, z, r * 50, g, g, g, 0, 0, 0.62, 0.72, 0.46, 0, 0, C.radius[reed] * g);
+    }
+  }
+
   // trees and bushes on the open land outside the streets
   woods(cx, cz, out) {
     const C = this.city, g = this.ground, R = this.R.seed(hash(C.seed, cx + 500, cz + 500)), x0 = cx * CHUNK, z0 = cz * CHUNK, n = 14, q = CHUNK / n, T = C.tunnels[0], b = C.ring; let top = -1e9;
     for (let j = 0; j < n; j++) for (let i = 0; i < n; i++) {
       const x = x0 + (i + R.next()) * q, z = z0 + (j + R.next()) * q, roll = R.next(), kind = R.next(), size = R.next(); if (C.inGrid(x, z)) continue; const w = noise2(x / 95, z / 95, 11 + C.ns), far = Math.max(b.x0 - x, x - b.x1, z - b.z1); if (far > 420) continue;
-      if (roll > (w > 0.55 ? 0.8 : w > 0.4 ? 0.38 : 0.13) * Math.min(1.15, this.density) || C.edge(x, z).d < 8) continue; const y = g.height(x, z); if (y < WATER + 1.8) continue;
+      if (roll > (w > 0.55 ? 0.8 : w > 0.4 ? 0.42 : 0.20) * Math.min(1.15, this.density) || C.edge(x, z).d < 8) continue; const y = g.height(x, z); if (y < WATER + 1.8) continue;
       const u = T ? x - C.px[T.i0] : 0, v = Math.abs(z - b.z1); if (T && v < 34 && u < 22 && u > C.px[T.i1] - C.px[T.i0] - 22 && (u > -16 || u < C.px[T.i1] - C.px[T.i0] + 16 || v < 14)) continue;
+      if (kind > 0.80 && w < 0.52 && this.meadow !== undefined) { const m = 0.8 + size * 0.6, v = 0.55 + roll * 0.5; out.push(this.meadow, x, y - 0.03, z, kind * 60, m, m, m, 0, 0, v * 0.95, v, v * 0.6, 0, 0, C.radius[this.meadow] * m); continue; }
       const bush = kind < 0.22 && this.bushes.length, list = bush ? this.bushes : this.wild, p = list[(hash(Math.floor(x / 40), Math.floor(z / 40), 3) + (kind > 0.75 ? 1 : 0)) % list.length], pr = C.protos[p], s = bush ? 0.6 + size * 0.7 : 0.62 + size * 0.5, t = C.leaf(R, x, z);
       out.push(p, x, y - 0.15, z, kind * 6.28, s, s * (0.9 + roll * 0.25), s, 0, 0, t[0], t[1], t[2], 0, 0, C.radius[p] * s); top = Math.max(top, y + pr.h * s * 1.1);
     }
@@ -142,14 +153,22 @@ export class ChunkBuilder {
   }
 }
 
-// tufts and flowers around the camera: 24 m tiles, made on the page
-export function tufts(city, ground, ids, cx, cz, out, size, density, R) {
+// Ground plants around the camera: 24 m tiles, made on the page. kinds: lists of prototypes
+// (turf, bloom, high, fern, and what lies about: leaves, cover, pebbles). Lawns in town are mown;
+// outside, grass grows high, flowers stand in drifts and ferns under the trees.
+export function tufts(city, ground, kinds, cx, cz, out, size, density, R) {
   R.seed(hash(city.seed ^ 77, cx, cz)); const n = 15, k = size / n, x0 = cx * size, z0 = cz * size;
   for (let j = 0; j < n; j++) for (let i = 0; i < n; i++) {
-    const x = x0 + (i + R.next()) * k, z = z0 + (j + R.next()) * k, roll = R.next(), t = R.next(), w = noise2(x / 9, z / 9, 23 + city.ns); if (roll > 0.42 * density * (0.45 + w * 1.1)) continue;
-    let y; if (city.inGrid(x, z)) { const b = city.blockAt(x, z); if (!b || !b.lawn || x < b.x0 + 0.4 || x > b.x1 - 0.4 || z < b.z0 + 0.4 || z > b.z1 - 0.4 || !city.free(b, x, z, 0.4) || b.drives?.some((r) => x > r[0] - 0.4 && x < r[2] + 0.4 && z > r[1] - 0.4 && z < r[3] + 0.4)) continue; if (b.paths && (Math.abs(x - (b.x0 + b.x1) / 2) < 2.5 || Math.abs(z - (b.z0 + b.z1) / 2) < 2.5)) continue; if (b.zone === 'park' && city.lakeAt(x, z) < 2.2) continue; y = city.height(x, z) + KERB; }
-    else { if (city.edge(x, z).d < 3.4) continue; y = ground.height(x, z); if (y < WATER + 1.6) continue; }
-    const s = 0.55 + t * 0.55, v = 0.42 + roll * 0.3; out.push(ids[t < 0.74 ? 0 : t < 0.86 ? 1 : 2] ?? ids[0], x, y - 0.02, z, t * 50, s, s * 0.8, s, 0, 0, v * 0.86, v, v * 0.72, 0, 0, 1.2 * s);
+    const x = x0 + (i + R.next()) * k, z = z0 + (j + R.next()) * k, roll = R.next(), t = R.next(), w = noise2(x / 9, z / 9, 23 + city.ns), town = city.inGrid(x, z); if (roll > (town ? 0.5 : 0.62) * density * (0.45 + w * 1.1)) continue;
+    let y, park = false; if (town) { const b = city.blockAt(x, z); if (!b || !b.lawn || x < b.x0 + 0.6 || x > b.x1 - 0.6 || z < b.z0 + 0.6 || z > b.z1 - 0.6 || !city.free(b, x, z, 0.6) || b.drives?.some((r) => x > r[0] - 0.6 && x < r[2] + 0.6 && z > r[1] - 0.6 && z < r[3] + 0.6)) continue; if (b.paths && (Math.abs(x - (b.x0 + b.x1) / 2) < 2.9 || Math.abs(z - (b.z0 + b.z1) / 2) < 2.9)) continue; park = b.zone === 'park'; if (park && city.lakeAt(x, z) < 2.25) continue; y = city.height(x, z) + KERB; }
+    else { if (city.edge(x, z).d < 3.6) continue; y = ground.height(x, z); if (y < WATER + 1.6) continue; }
+    const h = town ? (X, Z) => city.height(X, Z) + KERB : (X, Z) => ground.height(X, Z), sx = h(x + 1, z) - y, sz = h(x, z + 1) - y, a = t * 50, ca = Math.cos(a), sa = Math.sin(a), q = t * 7.31 % 1, lie = roll * 91.7 % 1, drift = noise2(x / 13, z / 13, 71 + city.ns), wood = noise2(x / 95, z / 95, 11 + city.ns);
+    let kind = 'turf'; if (kinds.fern.length && !town && wood > 0.55 && q < 0.4) kind = 'fern'; else if (drift > (town ? 0.66 : 0.58) && q < (town ? 0.3 : 0.5)) kind = 'bloom'; else if (!town && q > 0.62) kind = 'high';
+    const l = kinds[kind].length ? kinds[kind] : kinds.turf, s = (town ? 0.72 : 0.88) + (t * 3.7 % 1) * 0.35, v = 0.46 + roll * 0.2, dry = 0.72 * (0.92 + 0.16 * noise2(x / 31, z / 31, 5 + city.ns));
+    out.push(l[Math.floor(t * 991) % l.length], x, y - 0.01, z, a, s, s * (town ? 0.85 : 1.1), s, sx * ca - sz * sa, sx * sa + sz * ca, v * dry, v, v * 0.66, 0, 0, 1.3 * s);
+    // fallen leaves under trees, small plants and pebbles in the open
+    const lying = (wood > 0.5 || park) && lie < 0.10 ? 'leaves' : !town && lie > 0.93 ? 'cover' : !town && lie > 0.88 && drift < 0.45 ? 'pebbles' : null, L = lying && kinds[lying]; if (!L?.length) continue;
+    const c = lying === 'leaves' ? [0.95 + lie * 4, 0.62 + lie * 2, 0.34] : lying === 'cover' ? [0.32, 0.40, 0.22] : [0.9, 0.88, 0.84], X = x + ca * 0.9, Z = z + sa * 0.9; if (town && !city.free(city.blockAt(X, Z) || city.blocks[0], X, Z, 0.6)) continue; out.push(L[0], X, h(X, Z) + 0.012, Z, a, s, s, s, sx * ca - sz * sa, sx * sa + sz * ca, c[0], c[1], c[2], 0, 0, 1.3 * s);
   }
   return out;
 }

@@ -56,13 +56,13 @@ varying float vRoom;
 // aLod = (distance of the change, -1 for the finer model that leaves, +1 for the
 // coarser one that comes, 0 = no change going on).
 const FADE = '{ float h = fract( 52.9829189 * fract( dot( gl_FragCoord.xy + uTick * 5.588238, vec2( 0.06711056, 0.00583715 ) ) ) ); if ( vLod.y > 0.5 ? h >= vLod.x : vLod.y < - 0.5 && h < vLod.x ) discard; }';
-function fading(sh, uniforms) {
+export function fading(sh, uniforms) {
   sh.uniforms.uLodZoom = uniforms.uLodZoom; sh.uniforms.uTick = tick;
   sh.vertexShader = `attribute vec2 aLod; varying vec2 vLod; uniform float uLodZoom;\n${after(sh.vertexShader, '#include <begin_vertex>', '#ifdef USE_INSTANCING\n	vLod = vec2( smoothstep( aLod.x * 0.93, aLod.x * 1.07, distance( cameraPosition, instanceMatrix[ 3 ].xyz ) * uLodZoom ), aLod.y );\n#endif')}`;
   sh.fragmentShader = `varying vec2 vLod;${sh.fragmentShader.includes('uniform float uTick') ? '' : ' uniform float uTick;'}\n${after(sh.fragmentShader, '#include <clipping_planes_fragment>', FADE)}`;
 }
 
-function vertex(sh, { leaf, sway, uniforms }) {
+export function vertex(sh, { leaf, sway, uniforms }) {
   if (leaf && sway) { sh.uniforms.uWind = uniforms.uWind; }
   let v = VERT_PARS + (leaf && sway ? `${WIND}\n` : '') + sh.vertexShader;
   v = after(v, '#include <uv_vertex>', `
@@ -89,7 +89,7 @@ ${leaf && sway ? '  { vec3 at = instanceMatrix[ 3 ].xyz, m = windMove( at, posit
 
 // The room behind a window: the line of sight goes on into a box as wide and high as the
 // bay, and what it meets there is drawn. No geometry, and only glass pays for it.
-const ROOM = `
+export const ROOM = `
 uniform sampler2D uRooms; uniform float uFineR;
 vec3 hrRoom( vec2 p, vec2 d, float id ) { // p: place in the bay 0..1, d: how far it moves per metre of depth
   const float DEEP = 3.4; d = mix( min( d, - 1e-4 ), max( d, 1e-4 ), step( 0.0, d ) ); vec2 to = ( step( 0.0, d ) - p ) / d; float t = min( DEEP, min( to.x, to.y ) ); vec2 h = p + d * t; float dim = 1.0 - 0.62 * t / DEEP;

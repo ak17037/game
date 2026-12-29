@@ -27,7 +27,7 @@ const TAU = Math.PI * 2, clamp = (v, a, b) => (v < a ? a : v > b ? b : v), turn 
 export class Traffic {
   // colours: how many paints there are to choose from
   constructor(net, { count, reach, colours = 1 }) {
-    this.net = net; this.city = net.city; this.R = stream(this.city.seed, 'roam/traffic'); this.time = 40; this.reach = reach; this.cars = []; this.close = []; this.obstacles = []; this.events = []; this.frame = 0;
+    this.net = net; this.city = net.city; this.R = stream(this.city.seed, 'roam/traffic'); this.time = 40; this.reach = reach; this.cars = []; this.close = []; this.sliding = []; this.loose = null; this.obstacles = []; this.events = []; this.frame = 0;
     this.focus = { x: 1e9, z: 1e9 }; this.lanes = []; this.sum = 0; this.limit = count; this.scare = []; this.a = {}; this.b = {}; this.c = {}; this.contacts = [];
     const kinds = MODELS.map((m, i) => [i, m.share]);
     for (let i = 0; i < count; i++) { // every fourth car follows the shares strictly, so a small number of cars has all kinds too
@@ -88,7 +88,7 @@ export class Traffic {
   // player: the vehicle, or null
   update(dt, player, seen) {
     this.time += dt; this.frame++; if (this.time > CYCLE * 1000) this.time -= CYCLE * 1000;
-    const P = player, O = this.obstacles; O.length = 0; if (P) O.push(P); for (const c of this.cars) if (c.on && c.state !== 'drive') O.push(c);
+    const P = player, O = this.obstacles; O.length = 0; if (P) O.push(P); for (const c of this.cars) if (c.on && c.state !== 'drive') O.push(c); if (this.loose) for (const b of this.loose.bodies) if (b.car) O.push(b);
     this.close.length = 0;
     for (const c of this.cars) {
       if (!c.on) continue; const d = P ? len(c.x - P.x, c.z - P.z) : 1e9; c.d = d; if (d < 26) this.close.push(c); c.seen = seen(c.x, c.z, 3.4);
@@ -126,7 +126,7 @@ export class Traffic {
     c.stuck = block && c.v < 0.6 && len(block.vx || 0, block.vz || 0) < 0.5 ? c.stuck + dt : Math.max(0, c.stuck - dt * 3);
     if (block && c.stuck > 1.6 && !c.honked && block === P) { c.honked = true; this.horn(c, 0.8); } if (c.stuck <= 0) c.honked = false;
     if (c.passing) {
-      const o = c.passing, f = (o.x - c.x) * Math.sin(c.yaw) + (o.z - c.z) * Math.cos(c.yaw); c.offTo = 3.35; v0 = 5.5; if (c.v > v0) a = Math.min(a, -1.5);
+      const o = c.passing, f = (o.x - c.x) * Math.sin(c.yaw) + (o.z - c.z) * Math.cos(c.yaw); c.offTo = c.seg.side > 4 ? 3.7 : 3.9; v0 = 5.5; if (c.v > v0) a = Math.min(a, -1.5);
       if (f < -(L + 4) || !o.on && o !== P || !g.lane) { c.passing = null; c.offTo = 0; }
     } else if (c.stuck > 3 && g.lane && g.twin && g.kind !== 'highway' && end > stop + 16 && this.clear(c, 46)) { c.passing = block; c.stuck = 0; c.blink = 1; }
     c.a += (a - c.a) * Math.min(1, dt * 9); if (a < -5) c.a = a; const v1 = Math.max(0, c.v + c.a * dt); if (v1 < 0.05 && a < 0.1) c.a = Math.min(c.a, 0);
@@ -160,8 +160,8 @@ export class Traffic {
   }
   // is the other lane free for going round something
   clear(c, far) {
-    const g = c.seg, t = g.twin; for (const o of t.cars) { const s = g.len - o.s; if (s > c.s - 6 && s < c.s + far) return false; } if (g.len - c.s < far * 0.6) for (const o of g.to.inside) if (o.go?.b === t) return false;
-    for (const o of this.obstacles) { const dx = o.x - c.x, dz = o.z - c.z, f = dx * Math.sin(c.yaw) + dz * Math.cos(c.yaw), l = dx * Math.cos(c.yaw) - dz * Math.sin(c.yaw); if (f > -4 && f < 30 && l > 1.9 && l < 5) return false; }
+    const g = c.seg, t = g.twin; if (g.side < 4) for (const o of t.cars) { const s = g.len - o.s; if (s > c.s - 6 && s < c.s + far) return false; } if (g.len - c.s < far * 0.6) for (const o of g.to.inside) if (o.go?.b === t) return false;
+    for (const o of this.obstacles) { const dx = o.x - c.x, dz = o.z - c.z, f = dx * Math.sin(c.yaw) + dz * Math.cos(c.yaw), l = dx * Math.cos(c.yaw) - dz * Math.sin(c.yaw); if (f > -4 && f < 30 && l > 1.9 && l < 5.4) return false; }
     return true;
   }
   // The player comes straight at it: pull over to the right, brake, sound the horn
@@ -185,7 +185,8 @@ export class Traffic {
     if (n.type === 'light') {
       // (who has waited to turn left may still clear the junction just after amber)
       const p = net.light(n, axis, time), last = t.way === 'L' && line < 3 && c.wait > 2; if (p === 2 && !(last && net.phase(n, axis, time) < GREEN + AMBER + 0.6)) return false; if (p === 1 && !(line < c.v * c.v / (2 * 3.4)) && !last) return false;
-      return t.way !== 'L' || p || !this.coming(c, t, 4.2, (o, u) => u.way !== 'L' && o.seg.axis === axis);
+      // (and after a whole round of the lights a shorter gap will do)
+      return t.way !== 'L' || p || !this.coming(c, t, c.wait > 40 ? 2.6 : 4.2, (o, u) => u.way !== 'L' && o.seg.axis === axis);
     }
     if (n.type === 'merge') return t.prior || !this.coming(c, t, 5.5, (o, u) => o.seg.kind === 'highway' && (u.prior || t.a.kind !== 'highway'));
     // a stop sign: halt, then in the order of arrival
@@ -204,7 +205,7 @@ export class Traffic {
       // bumpers that only rest against each other are no crash: the other one may drive off
       if (hit.impact < 0.4 && !(player.controls?.throttle > 0.2)) { if (c.state === 'wreck') c.vx = c.vz = c.r = 0; } else this.strike(c, hit.impact);
     }
-    for (const c of this.cars) if (c.on && c.state === 'hit') this.slide(c, dt, out);
+    const sliding = this.sliding; sliding.length = 0; for (const c of this.cars) if (c.on && c.state === 'hit') { this.slide(c, dt, out); sliding.push(c); } this.loose?.physics(dt, player, sliding, out);
   }
   strike(c, impact) {
     if (c.state === 'drive' && c.passing) c.passing = null; if (c.state !== 'hit') { c.state = 'hit'; c.offTo = 0; } c.rest = 0; c.hurt = Math.max(c.hurt, impact); c.stuck = 0; if (c.d < 30 && !this.close.includes(c)) this.close.push(c);

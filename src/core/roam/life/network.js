@@ -7,10 +7,10 @@ import { hash } from '../../rng.js';
 
 // Everybody keeps to the right. lane: how far from the middle of the road (m); on wide
 // roads the strip along the kerb is for parking, as on narrow ones
-const LANE = { street: 1.65, arterial: 1.9, ramp: 2.0, highway: 6.0 }, SPEED = { street: 10.5, arterial: 13.5, ramp: 15, highway: 24 };
-const TURN = 2.5, MERGE = 15; // where a turn begins: metres before the crossing road's edge; before the ramp's axis on the highway
+const LANE = { street: 2.3, arterial: 5.7, ramp: 5.7, highway: 6.0 }, SPEED = { street: 10.5, arterial: 13.5, ramp: 15, highway: 24 };
+const TURN = 2.5, MERGE = 24; // where a turn begins: metres before the crossing road's edge; before the ramp's axis on the highway
 export const ZEBRA = ROUND + 2.1; // middle of a zebra crossing beyond the edge of the crossing road (chunk.js paints it)
-export const GREEN = 14, AMBER = 2.6, CLEAR = 1.6, HALF = GREEN + AMBER + CLEAR, CYCLE = HALF * 2; // seconds of a traffic light
+export const GREEN = 19, AMBER = 2.6, CLEAR = 1.6, HALF = GREEN + AMBER + CLEAR, CYCLE = HALF * 2; // seconds of a traffic light
 const N = 14; // pieces of a turn
 const STEP = 1; // stations of a pavement (m)
 

@@ -7,8 +7,48 @@ import { Rng } from '../../core/rng.js';
 
 const GREEN = [1, 1, 1];
 
+// shapes and leaves made in Blender, once trees.js has loaded them
+export const treeKit = { shapes: null, sheet: null, plants: null };
+
+// places on the plant sheet (tools/blender/plants/pl_sheet.py): cell, left, top, right, bottom in
+// its 512 pixels, then width and height in metres
+const PLANT = {
+  tall: [L.grass, 0, 0, 512, 229, 1, 0.45], turfA: [L.grass, 0, 231, 512, 370, 0.9, 0.25], turfB: [L.grass, 0, 372, 512, 511, 0.9, 0.25],
+  yellow: [L.flowers, 1, 1, 255, 255, 0.40, 0.40], white: [L.flowers, 257, 1, 511, 255, 0.62, 0.62], pink: [L.flowers, 1, 257, 255, 511, 0.44, 0.44], orange: [L.flowers, 257, 257, 511, 511, 0.40, 0.40],
+  frondA: [L.fern, 1, 1, 255, 511, 0.2, 0.8], frondB: [L.fern, 257, 1, 511, 511, 0.2, 0.8],
+};
+const spot = (k) => { const [id, x0, y0, x1, y1] = PLANT[k], [u0, v1, u1, v0] = leaf(id), w = u1 - u0, h = v1 - v0; return [u0 + w * x0 / 512, v0 + h * y1 / 512, u0 + w * x1 / 512, v0 + h * y0 / 512]; };
+
+// A patch of ground cover: small cut-outs standing criss-cross within a circle, rooted a little
+// deep so that they stay in the ground on a slope. what: [kind, how many, how large]
+function patchOf(g, seed, r, what, lod) {
+  const R = new Rng(seed), up = [0, 1, 0]; g.paint(GREEN, 1);
+  for (const [kind, n, size] of what) {
+    const [, , , , , w0, h0] = PLANT[kind], rect = spot(kind), m = lod ? Math.max(1, Math.round(n * 0.45)) : n, big = lod ? 1.45 : 1;
+    for (let k = 0; k < m; k++) {
+      const a = k * 2.39996 + seed, d = r * Math.sqrt((k + 0.4) / m), t = R.next() * 3.1416, s = size * R.range(0.72, 1.2), w = w0 * s * big / 2, h = h0 * s * (lod ? 1.08 : 1), x = Math.cos(a) * d, z = Math.sin(a) * d, dx = Math.cos(t) * w, dz = Math.sin(t) * w, tilt = R.range(-0.25, 0.25) * h, flower = PLANT[kind][0] === L.flowers, v = flower ? 0.95 : R.range(0.82, 1.1), y = -0.035, sway = h * 0.09;
+      g.paint(GREEN, flower ? 0 : 1); // petals keep their own colour, grass takes that of the place
+      const flip = R.chance(0.5) ? [rect[2], rect[1], rect[0], rect[3]] : rect;
+      g.quad([x - dx, y, z - dz], [x + dx, y, z + dz], [x + dx - dz / w * tilt, y + h, z + dz + dx / w * tilt], [x - dx - dz / w * tilt, y + h, z - dz + dx / w * tilt], flip, [up, up, up, up], [0.74 * v, 0.74 * v, v, v], [0, 0, sway, sway]);
+    }
+  }
+}
+
+// a fern: scanned fronds that rise from one root and arch over
+function fern(g, seed, n, len, parts) {
+  const R = new Rng(seed); g.paint(GREEN, 1);
+  for (let k = 0; k < n; k++) {
+    const a = k * 2.39996 + R.range(-0.2, 0.2), l = len * R.range(0.78, 1.1) * (1 - 0.25 * k / n), ca = Math.cos(a), sa = Math.sin(a), rect = spot(k % 2 ? 'frondA' : 'frondB'), w = l * 0.155; let r = 0.015, y = -0.02, ang = 1.18 - 0.42 * k / n, roll = R.range(-0.25, 0.25);
+    for (let p = 0; p < parts; p++) {
+      const r1 = r + Math.cos(ang) * l / parts, y1 = Math.max(0.02, y + Math.sin(ang) * l / parts), f0 = p / parts, f1 = (p + 1) / parts, v0 = rect[1] + (rect[3] - rect[1]) * f0, v1 = rect[1] + (rect[3] - rect[1]) * f1, N = [ca * 0.35, 0.92, sa * 0.35], t = roll * w;
+      g.quad([ca * r + sa * w, y + t, sa * r - ca * w], [ca * r - sa * w, y - t, sa * r + ca * w], [ca * r1 - sa * w, y1 - t, sa * r1 + ca * w], [ca * r1 + sa * w, y1 + t, sa * r1 - ca * w], [rect[0], v0, rect[2], v1], [N, N, N, N], [0.55 + 0.5 * f0, 0.55 + 0.5 * f0, 0.55 + 0.5 * f1, 0.55 + 0.5 * f1], [0.05 * f0, 0.05 * f0, 0.05 * f1, 0.05 * f1]);
+      r = r1; y = y1; ang -= 1.75 / parts;
+    }
+  }
+}
+
 // One leaf card centred on (x, y, z) facing (nx, ny, nz), shaded by depth.
-function card(g, R, x, y, z, size, dir, c, H, rect, sway = 0.12) {
+function card(g, R, x, y, z, size, dir, c, H, rect, sway = 0.02) {
   const [nx, ny, nz] = dir;
   let ux = nz, uz = -nx; const l = Math.hypot(ux, uz) || 1; ux /= l; uz /= l;
   // second axis = dir x u
@@ -108,7 +148,8 @@ const lods = (fn) => [0, 1].map((lod) => { const g = new Geo(); fn(g, lod); retu
 export function treePrototypes(theme) {
   // spread = room the tree needs; w and h are measured, so the long-range picture fits exactly
   const T = (id, h0, spread, fn, tags) => {
-    const l = lods(fn), box = (l[0].computeBoundingBox(), l[0].boundingBox);
+    // (copies: every scenery packs and frees its own)
+    const kit = treeKit.shapes?.[id], l = kit ? kit.map((g) => g.clone()) : lods(fn), box = (l[0].computeBoundingBox(), l[0].boundingBox);
     const w = 2 * Math.max(box.max.x, -box.min.x, box.max.z, -box.min.z);
     return { id, kind: 'tree', tags, h: box.max.y, w, d: w, spread, lods: l, leafy: true };
   };
@@ -132,6 +173,18 @@ export function treePrototypes(theme) {
   return list;
 }
 
+// The first three are what Free Roam sows (core/roam/chunk.js); circuits use them all (expand.js)
+const groundCover = (P, theme) => [
+  P('tuft', 'grass', 2.1, 0.3, ['grass', 'turf'], (g, lod) => patchOf(g, 3, 0.85, [['turfA', 7, 0.8], ['turfB', 5, 0.85]], lod)),
+  P('flowers', 'grass', 2, 0.45, ['grass', 'bloom'], (g, lod) => patchOf(g, 7, 0.8, [['turfA', 3, 1], ['turfB', 2, 1], ['yellow', 5, 0.8], ['white', 1, 0.5]], lod)),
+  P('fern', 'grass', 2, 0.55, ['grass', 'high'], (g, lod) => patchOf(g, 11, 0.75, [['turfB', 4, 1.05], ['tall', 4, 1]], lod)),
+  P('bloomB', 'grass', 2, 0.45, ['grass', 'bloom'], (g, lod) => patchOf(g, 19, 0.8, [['turfB', 4, 1], [theme === 'forest' ? 'white' : 'orange', 4, 0.8], ['pink', 3, 0.8]], lod)),
+  ...(theme !== 'coast' ? [P('fernA', 'grass', 1.7, 0.75, ['grass', 'fern'], (g, lod) => fern(g, 5, lod ? 6 : 11, 0.95, lod ? 2 : 4)), P('fernB', 'grass', 1.2, 0.55, ['grass', 'fern'], (g, lod) => fern(g, 9, lod ? 5 : 8, 0.68, lod ? 2 : 4))] : []),
+];
+
+// tall grass for banks and meadows; reeds by the water
+export const highGrass = (g, w, h, n, lod) => patchOf(g, 23, w * 0.3, [['tall', lod ? 2 : n, h / 0.45]], 0);
+
 export function plantPrototypes(theme) {
   const cross = (g, w, h, cellId, n, sway, y = 0, shade = [0.55, 1.05]) => {
     g.paint(GREEN, 1); const r = leaf(cellId);
@@ -142,9 +195,10 @@ export function plantPrototypes(theme) {
   const list = [
     P('bushA', 'bush', 2, 1.5, ['bush'], bush(L.leafA, 2, 1.5, 13)), P('bushB', 'bush', 1.4, 1, ['bush', 'shrub'], bush(L.leafB, 1.4, 1, 11)),
     P('hedge', 'fence', 3, 1.35, ['hedge'], (g, lod) => { g.paint(GREEN, 1).shade(0.55, 1); g.box(0, -0.4, 0, 3.02, 1.75, 0.8, leaf(L.hedge), { nu: lod ? 1 : 2, nd: 1 }); g.shade(); if (!lod) cross(g, 0, 0, L.bush, 0, 0); }),
+    ...(treeKit.plants ? groundCover(P, theme) : [
     P('tuft', 'grass', 1.7, 0.62, ['grass'], (g, lod) => cross(g, 1.7, 0.62, L.grass, lod ? 2 : 3, 0.07, -0.04)),
     P('flowers', 'grass', 1.5, 0.6, ['grass'], (g, lod) => cross(g, 1.5, 0.6, L.flowers, lod ? 2 : 3, 0.06, -0.04)),
-    P('fern', 'grass', 1.6, 0.85, ['grass'], (g, lod) => cross(g, 1.6, 0.85, theme === 'forest' ? L.fern : L.grass, lod ? 2 : 3, 0.05, -0.05)),
+    P('fern', 'grass', 1.6, 0.85, ['grass'], (g, lod) => cross(g, 1.6, 0.85, theme === 'forest' ? L.fern : L.grass, lod ? 2 : 3, 0.05, -0.05))]),
     // wire, rail and picket fences share the foliage material: all are cut out
     P('chain', 'fence', 3, 2, ['fence'], (g, lod) => { const r = leaf(L.chain); g.paint(GREEN, 0); for (let k = 0; k < 2; k++) g.quad([-1.5 + k * 1.5, -0.3, 0], [k * 1.5, -0.3, 0], [k * 1.5, 2, 0], [-1.5 + k * 1.5, 2, 0], r); if (!lod) g.tube(-1.5, -0.5, 0, 0.05, 0.05, 2.6, 5, leaf(L.plain)); }, { leafy: false }),
     P('railing', 'fence', 3, 1.05, ['fence'], (g) => { const r = leaf(L.railing); g.paint(GREEN, 0); for (let k = 0; k < 2; k++) g.quad([-1.5 + k * 1.5, -0.12, 0], [k * 1.5, -0.12, 0], [k * 1.5, 1.05, 0], [-1.5 + k * 1.5, 1.05, 0], r); }, { leafy: false }),

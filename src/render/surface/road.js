@@ -248,7 +248,7 @@ function scannedGround(src, { city, beach }) {
 	// turf: sun-bleached and mown patches, real grass is far from a single green
 	float grL = dot( grA.rgb, vec3( 0.25, 0.65, 0.10 ) ), grY = smoothstep( 0.35, 0.75, grM2.g * 0.45 + grM.a * 0.2 + grM.g * 0.6 );
 	vec3 grTurf = mix( vec3( grL ), grA.rgb, 0.92 ) * vec3( 0.300, 0.380, 0.420 ) * mix( vec3( 0.92, 1.0, 0.95 ), vec3( 1.35, 1.08, 0.80 ), grY * ${city ? '0.2' : '0.6'} );
-	vec3 grC = grTurf * grShare.x + ( grShare.y * uDirt * 4.0 + grShare.z * mix( vec3( 0.50, 0.47, 0.42 ), uRock * 2.6, 0.4 ) + grShare.w * vec3( ${city ? '0.34, 0.345, 0.35' : '0.52, 0.515, 0.50'} ) ) * grA.rgb;
+	vec3 grC = grTurf * grShare.x + grShare.y * uDirt * 4.4 * mix( vec3( grL ), grA.rgb, 0.25 ) + ( grShare.z * mix( vec3( 0.50, 0.47, 0.42 ), uRock * 2.6, 0.4 ) + grShare.w * vec3( ${city ? '0.34, 0.345, 0.35' : '0.52, 0.515, 0.50'} ) ) * grA.rgb;
 	grC *= 0.72 + 0.56 * grM.g;
 	${beach === null ? '' : 'grC = mix( grC, vec3( 0.52, 0.42, 0.28 ) * ( 0.35 + 2.1 * grL ) * mix( 0.42, 1.0, smoothstep( 0.2, 0.9, vHrWorld.y - ( ' + beach.toFixed(2) + ' ) ) ), grSea );'}
 	diffuseColor.rgb *= grC * mix( 1.0, grB.a, 0.8 );`);

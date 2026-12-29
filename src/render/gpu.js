@@ -76,3 +76,6 @@ export function resolveQuality(q, gpu = 'auto') {
 }
 // an integrated-class card, by the same measure
 export const slowCard = (gpu = 'auto') => gpu === 'integrated' || (gpu !== 'dedicated' && gpuSpeed() >= LIMITS[1]);
+// The same question for the detail of models. Here a dedicated card's name is believed: one
+// that was still asleep when it was timed must not lose its close-up models for good.
+export const weakChip = (gpu = 'auto') => gpu === 'integrated' || (detectGPU().kind !== 'dedicated' && slowCard(gpu));

@@ -13,6 +13,8 @@ import { Network } from '../../core/roam/life/network.js';
 import { Traffic } from '../../core/roam/life/traffic.js';
 import { Walkers } from '../../core/roam/life/walkers.js';
 import { STRIDE } from '../../core/roam/city.js';
+import { Loose } from '../../core/roam/loose.js';
+import { LooseView } from './loose.js';
 import { TrafficView, PAINTS } from './cars.js';
 import { CrowdView, CHOICES } from './crowd.js';
 import { LiveBatch } from './batch.js';
@@ -35,6 +37,7 @@ export class CityLife {
     this.cars = cars ? new TrafficView(models.cars, q, o) : null; this.crowd = people ? new CrowdView(models.people, q, o) : null; this.casters = [];
     for (const v of [this.cars, this.crowd]) if (v) { this.group.add(v.group); if (v.caster) this.casters.push(v.caster.mesh); }
     for (const m of [this.cars?.mat, this.crowd?.mat, ...(this.crowd?.actors.map((a) => a.mesh.material) || [])]) if (m) { if (night) lampLit(m); if (indoorOn()) indoorLit(m, { noSun }); }
+    this.loose = new Loose(city); this.traffic.loose = this.loose; this.debris = new LooseView(this.loose, scenery, this.shadows); this.group.add(this.debris.group);
     this.lights(); this.ground(); if (night && this.cars) this.beams();
     this.frustum = new THREE.Frustum(); this.pv = new THREE.Matrix4(); this.sphere = new THREE.Sphere(); this.view = { x: 0, z: 0, zoom: 1, far: q.reach * 1.1, farPeople: q.walk * 1.1, around: q.around, sees: (x, z, r, top) => this.sees(x, z, r, top) }; this.seen = (x, z, r) => this.sees(x, z, r, city.height(x, z) + 2.6);
     this.stats = { cars: 0, people: 0, carsDrawn: 0, peopleDrawn: 0, full: 0, ms: 0 };
@@ -52,7 +55,7 @@ export class CityLife {
   update(dt, camera, player) {
     const t0 = performance.now(); this.look(camera); if (dt > 0) this.think(dt, player); this.draw(dt); const s = this.stats; s.ms += (performance.now() - t0 - s.ms) * 0.08; s.cars = this.traffic.driving; s.people = this.walkers.walking; s.carsDrawn = this.cars?.drawn || 0; s.peopleDrawn = this.crowd?.drawn || 0; s.full = this.crowd ? this.crowd.near.length : 0;
   }
-  draw(dt) { this.cars?.update(this.traffic, this.view, dt); this.crowd?.update(this.walkers, this.view); this.showLights(); this.showGround(); if (this.beam) this.showBeams(); }
+  draw(dt) { this.cars?.update(this.traffic, this.view, dt); this.crowd?.update(this.walkers, this.view); this.debris.update(this.view, (x, z) => this.city.slope(x, z)); this.showLights(); this.showGround(); if (this.beam) this.showBeams(); }
 
   // the frame-rate guard: 1 all, less: a share of the cars and people, and shorter ranges
   reduce(k) { this.k = k; this.traffic.count = Math.round(this.want[0] * k); this.walkers.count = Math.round(this.want[1] * k); if (this.cars) this.cars.k = Math.sqrt(k); if (this.crowd) this.crowd.k = Math.sqrt(k); }
@@ -62,13 +65,14 @@ export class CityLife {
   // on each of their four faces is drawn here.
   lights() {
     const city = this.city, p = city.index.get('trafficLight'), list = this.posts = []; if (p === undefined) return; const nodes = this.net.nodes.filter((n) => n.type === 'light');
-    for (const c of city.chunks.values()) for (let a = c.items, k = 0; k < a.length; k += STRIDE) if (a[k] === p) { const x = a[k + 1], z = a[k + 3]; let n = null, best = 400; for (const q of nodes) { const d = (q.x - x) ** 2 + (q.z - z) ** 2; if (d < best) { best = d; n = q; } } if (n) list.push({ x, y: a[k + 2], z, c: Math.cos(a[k + 4]), s: Math.sin(a[k + 4]), n, axis: Math.abs(Math.sin(a[k + 4])) > 0.5 ? 0 : 1 }); }
+    for (const c of city.chunks.values()) for (let a = c.items, k = 0; k < a.length; k += STRIDE) if (a[k] === p) { const x = a[k + 1], z = a[k + 3]; let n = null, best = 400; for (const q of nodes) { const d = (q.x - x) ** 2 + (q.z - z) ** 2; if (d < best) { best = d; n = q; } } if (n) list.push({ x, y: a[k + 2], z, c: Math.cos(a[k + 4]), s: Math.sin(a[k + 4]), n, axis: Math.abs(Math.sin(a[k + 4])) > 0.5 ? 0 : 1, chunk: c, k: k / STRIDE, solid: -1, off: false }); }
+    for (const [i, t] of city.things || []) for (const q of t.chunk.items[t.k * STRIDE] === p ? list : []) if (q.chunk === t.chunk && q.k === t.k) q.solid = i; // a post that has been felled is dark
     const P = [], N = [], I = []; for (const [z, y] of [[3, 4.45], [0.24, 2.4]]) for (const s of [1, -1]) { const o = P.length / 3, h = 0.125; for (const [u, v] of [[1, -1], [-1, -1], [-1, 1], [1, 1]]) { P.push(s * 0.182, y + 0.12 + v * h, z + s * u * h); N.push(s, 0, 0); } I.push(o, o + 1, o + 2, o, o + 2, o + 3); }
     const g = new THREE.BufferGeometry(); g.setAttribute('position', new THREE.Float32BufferAttribute(P, 3)); g.setAttribute('normal', new THREE.Float32BufferAttribute(N, 3)); g.setIndex(I); this.lamp = new LiveBatch(g, new THREE.MeshBasicMaterial({ name: 'signal-lamps' }), 160, { instanceMatrix: 16, instanceColor: 3 }, 'signal-lamps'); this.group.add(this.lamp.mesh);
   }
   showLights() {
     const B = this.lamp; if (!B) return; B.begin(); const V = this.view, k = this.night ? 1.5 : 1.9;
-    for (const q of this.posts) { const dx = q.x - V.x, dz = q.z - V.z; if (dx * dx + dz * dz > 48400 || !this.sees(q.x, q.z, 3.4, q.y + 5.6)) continue; const l = this.net.light(q.n, q.axis, this.traffic.time), o = B.next(); if (o < 0) break; const a = B.data; a.fill(0, o, o + 16); a[o] = q.c; a[o + 2] = -q.s; a[o + 5] = 1; a[o + 8] = q.s; a[o + 10] = q.c; a[o + 12] = q.x; a[o + 13] = q.y + [0.08, 0.4, 0.72][l]; a[o + 14] = q.z; a[o + 15] = 1; const c = [[0.01, 0.85, 0.30], [1, 0.42, 0.02], [1, 0.04, 0.02]][l]; a[o + 16] = c[0] * k; a[o + 17] = c[1] * k; a[o + 18] = c[2] * k; }
+    for (const q of this.posts) { if (q.off || (q.off = this.city.solids.a[q.solid * 8 + 6] < -90)) continue; const dx = q.x - V.x, dz = q.z - V.z; if (dx * dx + dz * dz > 48400 || !this.sees(q.x, q.z, 3.4, q.y + 5.6)) continue; const l = this.net.light(q.n, q.axis, this.traffic.time), o = B.next(); if (o < 0) break; const a = B.data; a.fill(0, o, o + 16); a[o] = q.c; a[o + 2] = -q.s; a[o + 5] = 1; a[o + 8] = q.s; a[o + 10] = q.c; a[o + 12] = q.x; a[o + 13] = q.y + [0.08, 0.4, 0.72][l]; a[o + 14] = q.z; a[o + 15] = 1; const c = [[0.01, 0.85, 0.30], [1, 0.42, 0.02], [1, 0.04, 0.02]][l]; a[o + 16] = c[0] * k; a[o + 17] = c[1] * k; a[o + 18] = c[2] * k; }
     B.end();
   }
 
@@ -95,5 +99,5 @@ export class CityLife {
 
   // Everything drawn once behind the loading screen (see RoamScenery.warm). Returns the way back.
   warm() { this.cars?.warm(); this.crowd?.warm(); this.lamp?.warm(); this.patch.warm(); this.beam?.warm(); return () => { this.cars?.hide(); this.crowd?.hide(); this.draw(0); }; }
-  dispose() { this.cars?.dispose(); this.crowd?.dispose(); this.lamp?.dispose(); this.patch.dispose(); this.beam?.dispose(); this.group.removeFromParent(); }
+  dispose() { this.debris.dispose(); this.cars?.dispose(); this.crowd?.dispose(); this.lamp?.dispose(); this.patch.dispose(); this.beam?.dispose(); this.group.removeFromParent(); }
 }

@@ -12,6 +12,7 @@ import { buildLampMap } from '../surface/lampMap.js';
 import { CHUNK, STRIDE, chunkKey } from '../../core/roam/city.js';
 import { ChunkBuilder, tufts } from '../../core/roam/chunk.js';
 import { Rng } from '../../core/rng.js';
+import { loadPeople } from '../life/people.js';
 import { catalogue, sizes } from './catalogue.js';
 import { ChunkStream } from './stream.js';
 
@@ -19,16 +20,17 @@ export class RoamScenery extends Scenery {
   static async create(opts) { const s = new RoamScenery(opts); await s.build(opts.pause); return s; }
   // without the kit (opened from disk, or not loaded) the city is built from the rest
   catalogue() { const all = catalogue(this.o.kitGeo); return this.o.kitGeo ? all : all.filter((p) => !p.kit); }
+  get liveSignals() { return true; } // the traffic lights change (render/life/)
   pictured(p) { return p.kind === 'building'; }
   solids() { return []; }
 
   async place(pause) {
     const { night, renderer, track: city, ground, seed, materials } = this.o, B = this.budget, protos = this.protos, dims = sizes(protos); this.size = CHUNK;
-    city.furnish(dims, ground, B); this.layout = city; await pause('scenery: layout');
+    const people = loadPeople(); city.furnish(dims, ground, B); this.layout = city; await people; await pause('scenery: layout');
     this.roads = new THREE.Group(); this.land = new THREE.Group(); this.land.name = 'roam-ground'; this.group.add(this.land);
     if (night) { const b = city.bounds, lights = city.lights(); this.lampMap = buildLampMap(renderer, lights, { cx: b.cx, cz: b.cz, size: b.size + 260 }, B.quality === 'low' ? 1024 : 2048); this.lampCount = lights.length; }
     const towers = protos.map((p, i) => [p, i]).filter(([p]) => p.kind === 'building' && p.tags.some((t) => ['tower', 'office', 'apartment'].includes(t))).map(([, i]) => i);
-    this.distant = buildDistant({ track: city, theme: 'city', ground, seed, cards: { count: B.cards.skyline, towers } }); this.group.add(this.distant.group);
+    this.distant = buildDistant({ track: city, theme: 'city', ground, seed, cards: { count: B.cards.skyline, towers }, night, wet: this.o.wet, quality: B.quality, rich: this.rich, wind: this.mat.uniforms.uWind }); this.group.add(this.distant.group);
     // every building as a picture, for the part of the city that is not loaded
     this.town = []; for (const c of city.chunks.values()) {
       const src = new InstanceBuffer(16), a = c.items; let top = -1e9; for (let k = 0; k < a.length; k += STRIDE) { const p = a[k]; if (this.cardOf[p] < 0) continue; src.push(p, a[k + 1], a[k + 2], a[k + 3], a[k + 4], a[k + 5], a[k + 6], a[k + 7], 0, 0, a[k + 10], a[k + 11], a[k + 12], 0, 0, 1); top = Math.max(top, a[k + 2] + protos[p].h * a[k + 6]); }
@@ -37,8 +39,8 @@ export class RoamScenery extends Scenery {
     this.horizon = new Horizon(); this.occluders = [];
     const b = city.bounds, inside = (x, z) => x > b.minX - 440 && x < b.maxX + 440 && z > b.minZ - 380 && z < b.maxZ + 440;
     this.tiles = new ChunkStream({ radius: B.distance, materials, group: this.land, seed, sizes: dims, ground, density: B.density, tunnel: city.tunnels.length > 0, inside, onRoad: this.o.onRoad, local: () => new ChunkBuilder(city, ground, B.density) });
-    const R = new Rng(1), ids = protos.map((p, i) => [p, i]).filter(([p]) => p.kind === 'grass' && p.tags.includes('grass')).map(([, i]) => i);
-    this.lawn = new TileLayer({ size: GRASS_CHUNK, radius: B.grass, fill: (x, z, out) => (ids.length ? tufts(city, ground, ids, x, z, out, GRASS_CHUNK, B.density, R) : out), groundY: (x, z) => city.height(x, z), inside }); this.lawnReach = B.grass;
+    const R = new Rng(1), some = (tag, kind = 'grass') => protos.map((p, i) => [p, i]).filter(([p]) => p.kind === kind && p.tags.includes(tag)).map(([, i]) => i), turf = some('turf'), ids = { turf: turf.length ? turf : some('grass'), bloom: some('bloom'), high: some('high'), fern: some('fern'), leaves: some('leaflitter', 'litter'), cover: some('cover', 'litter'), pebbles: some('pebble', 'litter') };
+    this.lawn = new TileLayer({ size: GRASS_CHUNK, radius: B.grass, fill: (x, z, out) => (ids.turf.length ? tufts(city, ground, ids, x, z, out, GRASS_CHUNK, B.density, R) : out), groundY: (x, z) => city.height(x, z), inside }); this.lawnReach = B.grass;
   }
 
   async prime(camera, focus, pause = () => Promise.resolve()) {

@@ -3,6 +3,7 @@
 import * as THREE from 'three';
 import { Geo } from './builder.js';
 import { C, cell, L, leaf } from './atlasMap.js';
+import { treeKit, highGrass } from './vegetation.js';
 import { Rng } from '../../core/rng.js';
 
 const lods = (fn, n = 2) => Array.from({ length: n }, (_, k) => k).map((lod) => { const g = new Geo(); fn(g, lod); return g.build(); });
@@ -49,10 +50,10 @@ export function naturePrototypes(theme) {
   const flat = (cellId, n, spread, size, y0) => (g, lod) => { const R = new Rng(41 + n), r = leaf(cellId); g.paint(GREEN, 1); for (let k = 0; k < (lod ? Math.ceil(n / 2) : n); k++) { const a = R.next() * 6.283, d = Math.sqrt(R.next()) * spread, x = Math.cos(a) * d, z = Math.sin(a) * d, s = size * R.range(0.7, 1.2) * (lod ? 1.3 : 1) / 2, t = R.next() * 6.283, c = Math.cos(t) * s, q = Math.sin(t) * s, up = [0, 1, 0], y = y0 + k * 0.004, w = R.range(0, 0.03); g.quad([x - c + q, y, z - q - c], [x - c - q, y + w, z - q + c], [x + c - q, y + w * 0.5, z + q + c], [x + c + q, y, z + q - c], r, [up, up, up, up], [0.9, 1, 1, 0.9], [0, 0, 0, 0]); } };
   const upright = (cellId, w, h, n, sway) => (g, lod) => { const r = leaf(cellId), N = [0, 1, 0]; g.paint(GREEN, 1); for (let k = 0; k < (lod ? 2 : n); k++) { const a = (k / n) * Math.PI + 0.3, x = Math.cos(a) * w / 2, z = Math.sin(a) * w / 2, o = (k % 2 ? 0.12 : -0.08); g.quad([-x + o, -0.05, -z], [x + o, -0.05, z], [x + o, h, z], [-x + o, h, -z], r, [N, N, N, N], [0.5, 0.5, 1.05, 1.05], [0, 0, sway, sway]); } };
   list.push(
-    P('leafLitter', 'litter', 1.9, 0.05, ['leaflitter'], flat(L.leafA, 5, 0.6, 0.95, 0.012), { leafy: true }),
+    P('leafLitter', 'litter', 1.9, 0.05, ['leaflitter'], flat(L.leafA, 9, 0.75, 0.52, 0.012), { leafy: true }),
     P('groundCover', 'litter', 1.7, 0.09, ['cover'], flat(L.leafB, 6, 0.55, 0.62, 0.03), { leafy: true }),
-    P('reeds', 'bush', 1.4, 1.7, ['reed'], upright(L.grass, 1.4, 1.7, 5, 0.16), { leafy: true }),
-    P('tallGrass', 'bush', 1.8, 1.05, ['meadow'], upright(L.grass, 1.8, 1.05, 4, 0.12), { leafy: true }),
+    P('reeds', 'bush', 1.4, 1.7, ['reed'], treeKit.plants ? (g, lod) => highGrass(g, 1.4, 1.35, 6, lod) : upright(L.grass, 1.4, 1.7, 5, 0.16), { leafy: true }),
+    P('tallGrass', 'bush', 1.8, 1.05, ['meadow'], treeKit.plants ? (g, lod) => highGrass(g, 2.2, 0.75, 7, lod) : upright(L.grass, 1.8, 1.05, 4, 0.12), { leafy: true }),
   );
   return list;
 }

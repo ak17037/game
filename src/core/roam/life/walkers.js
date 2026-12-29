@@ -51,7 +51,7 @@ export class Walkers {
       if (!p.on) continue; p.d = P ? len(p.x - P.x, p.z - P.z) : 1e9; p.seen = seen(p.x, p.z, 1.2);
       for (const c of scare) { const d = len(p.x - c.x, p.z - c.z); if (d < 9 && p.state !== 'flee') this.flee(p, p.x - c.x, p.z - c.z, 1.4 + p.pace); else if (d < 28 && p.state === 'walk' && p.way.kind !== 'cross') { p.state = 'stare'; p.t = 3 + p.pace * 3; p.gx = c.x; p.gz = c.z; } }
       p.late += dt; if (!p.seen && p.d > 22 && (this.frame + p.id) % 6) continue; const t = Math.min(p.late, 0.25); p.late = 0;
-      if (P && p.d < 48 && fast > 2.2) this.fear(p, P, fast); this.move(p, t); if (P && p.d < 7) this.aside(p, P); for (const c of this.traffic.close) if (c.state !== 'drive' && Math.abs(c.x - p.x) < 5 && Math.abs(c.z - p.z) < 5) this.aside(p, c);
+      if (P && p.d < 48 && fast > 2.2) this.fear(p, P, fast); this.move(p, t); if (P && p.d < 7) this.aside(p, P); for (const c of this.traffic.close) if (c.state !== 'drive' && Math.abs(c.x - p.x) < 5 && Math.abs(c.z - p.z) < 5) this.aside(p, c); if (this.traffic.loose && P && p.d < 30) for (const b of this.traffic.loose.bodies) if (b.car && !b.asleep && Math.abs(b.x - p.x) < 5 && Math.abs(b.z - p.z) < 5) this.aside(p, b);
       const rate = p.clip ? p.v / (PACE[p.clip] * p.tall) : 1; p.phase = (p.phase + t * rate / LENGTH[p.clip]) % 1; if (p.mix < 1) { p.wasPhase = (p.wasPhase + t * 0.7 / LENGTH[p.was]) % 1; p.mix = Math.min(1, p.mix + t / 0.22); }
       if (P && p.d < 13 && fast > 1) { const a = turn(Math.atan2(P.x - p.x, P.z - p.z) - p.yaw); p.look += (clamp(a, -1.1, 1.1) * (Math.abs(a) < 2.2 ? 1 : 0) - p.look) * Math.min(1, t * 6); } else p.look *= Math.exp(-t * 4);
     }
@@ -105,6 +105,8 @@ export class Walkers {
     // nobody who has been let through the junction still has to come over it, and nobody
     // is too close to stop
     for (const c of n.inside) { const t = c.go || c.left; if (t && (t.a.e.net === w.W || t.b.e.net === w.W)) return false; }
+    // at a stop sign people and cars take turns: one that has waited its share goes first
+    if (n.type === 'stop') for (const l of n.in) for (const c of l.cars) if (!c.go && c.wait > 7 && c.state === 'drive') return false;
     const mx = (w.a.x + w.b.x) / 2, mz = (w.a.z + w.b.z) / 2; for (const c of T.cars) { if (!c.on) continue; const dx = mx - c.x, dz = mz - c.z, d = len(dx, dz); if (d > 45) continue; const f = dx * Math.sin(c.yaw) + dz * Math.cos(c.yaw), q = Math.abs(dx * Math.cos(c.yaw) - dz * Math.sin(c.yaw)); if (d < 5.5) return false; if (f > 0 && q < 6 && c.v > 1 && (c.go || n.type !== 'light') && f < c.v * 3.2 + 3) return false; }
     const P = T.player; if (P && len(P.vx, P.vz) > 2.5) { const v = len(P.vx, P.vz), dx = mx - P.x, dz = mz - P.z, f = (dx * P.vx + dz * P.vz) / v; if (f > -3 && f < v * 4 && Math.abs(dx * P.vz - dz * P.vx) / v < 7) return false; } return true;
   }

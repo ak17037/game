@@ -26,7 +26,7 @@ const ZONES = {
   park:       { lots: [], tree: 1, parked: 0.35, yard: 'park', props: ['bench', 'bin'] },
 };
 // the kit's towers come from the smallest photographs: fewer of them
-const COARSE = new Set(['kitTowerA', 'kitTowerB', 'kitTowerC', 'kitFlats']);
+const COARSE = new Set(['towerD', 'aptC']); // seen less often than the others of their kind
 const WHITE = [1, 1, 1], FLAT = { sx: 1, sy: 1, sz: 1 };
 // size of what a car runs into, where it is not the whole shape
 const POST = { lamp: 0.3, tree: 0.55, sign: 0.22, pole: 0.35 }, SOFT = new Set(['kitCrate', 'grass', 'litter']);
@@ -56,7 +56,9 @@ export class City extends Roads {
   land(x, z) {
     let h = this.height(x, z) - 0.14; const b = this.ring, sm = (a, c, v) => { const t = Math.max(0, Math.min(1, (v - a) / (c - a))); return t * t * (3 - 2 * t); };
     h -= sm(b.z0 - 22, b.z0 - 90, z) * 15;
-    const far = Math.max(b.x0 - x, x - b.x1, z - b.z1, 0); if (far > 0) h += sm(26, 260, far) * (6 + 16 * noise2(x / 210 + 9, z / 210 + 9, this.ns + 4)) * sm(b.z0 - 60, b.z0 + 120, z);
+    // open country between the last street and the highway: rolling fields, level beside the roads
+    const { xs, zs, cols, rows } = this, out = Math.max(xs[0] - x, x - xs[cols], zs[0] - z, z - zs[rows]); if (out > 26) { let near = 1e9; for (const r of this.ramps) { const u = (x - r[0]) * r[2] + (z - r[1]) * r[3]; if (u > -20 && u < 400) near = Math.min(near, Math.abs((x - r[0]) * r[3] - (z - r[1]) * r[2])); } const in_ = Math.min(x - b.x0, b.x1 - x, z - b.z0, b.z1 - z), level = sm(26, 90, out) * sm(24, 95, near) * sm(26, 100, in_); h += level * (-1.5 + 15 * noise2(x / 130 + 3, z / 130 + 3, this.ns + 6) ** 2); }
+    const far = Math.max(b.x0 - x, x - b.x1, z - b.z1, 0); if (far > 0) h += (sm(26, 260, far) * (6 + 16 * noise2(x / 210 + 9, z / 210 + 9, this.ns + 4)) + sm(160, 640, far) * 105 * noise2(x / 330 + 5, z / 330 + 5, this.ns + 5) ** 1.5) * sm(b.z0 - 60, b.z0 + 120, z);
     const d = this.lakeAt(x, z); if (d < 1.7) { const bank = this.lake.level + 0.62, bed = this.lake.level - 2.7 * (1 - sm(0, 1, d * 0.95)) - 0.35; h = d < 1 ? Math.min(h, bed + (bank - bed) * sm(0.72, 1, d)) : bank + (h - bank) * sm(1, 1.7, d); }
     return h;
   }
@@ -73,8 +75,8 @@ export class City extends Roads {
   // y: height above the pavement or land under it
   add(id, x, z, yaw, { y = null, dy = 0, sx = 1, sy = 1, sz = 1, color = WHITE, cell = null, solid = true, slope = null } = FLAT) {
     const p = typeof id === 'number' ? id : this.index.get(id); if (p === undefined) return -1; const pr = this.protos[p]; if (this.kerbside && this.gates.some(([a, b]) => Math.abs(a - x) < 8 && Math.abs(b - z) < 14)) return -1; // nothing at the kerb blocks a gate
-    this.chunkAt(x, z).items.push(p, x, (y ?? this.height(x, z) + KERB) + dy, z, yaw, sx, sy, sz, slope ? slope[0] : 0, slope ? slope[1] : 0, color[0], color[1], color[2], cell ? cell[0] : 0, cell ? cell[1] : 0);
-    if (solid && !SOFT.has(pr.id) && !SOFT.has(pr.kind) && dy < 1.5) { const post = POST[pr.kind] && pr.id !== 'busStop' ? POST[pr.kind] : 0; this.solids.add(x, z, yaw, post || pr.w * sx, post || pr.d * sz, pr.h * sy, 'concrete'); }
+    const chunk = this.chunkAt(x, z); chunk.items.push(p, x, (y ?? this.height(x, z) + KERB) + dy, z, yaw, sx, sy, sz, slope ? slope[0] : 0, slope ? slope[1] : 0, color[0], color[1], color[2], cell ? cell[0] : 0, cell ? cell[1] : 0);
+    if (solid && !SOFT.has(pr.id) && !SOFT.has(pr.kind) && dy < 1.5) { const post = POST[pr.kind] && pr.id !== 'busStop' ? POST[pr.kind] : 0, i = this.solids.add(x, z, yaw, post || pr.w * sx, post || pr.d * sz, pr.h * sy, 'concrete'); (this.things ??= new Map()).set(i, { chunk, k: chunk.items.length / STRIDE - 1 }); }
     if (pr.kind === 'lamp') this.lamps.push(x, z, yaw, p); return p;
   }
   pick(lots, R) { const l = this.byTag.get(R.weighted(lots)); if (!l) return -1; let p = R.pick(l); if (COARSE.has(this.protos[p].id) && R.chance(0.6)) p = R.pick(l); return p; }
@@ -241,5 +243,5 @@ export class City extends Roads {
     const q = this.project(x, z, -1, {}), e = this.roads[this.owner[q.i]]; const p = this.pointAt(q.s, 0), fwd = Math.cos(yaw - p.heading) >= 0, lat = (fwd ? -1 : 1) * Math.min(3, e.half * 0.4); const o = this.pointAt(q.s, lat); return { x: o.x, y: o.y, z: o.z, yaw: p.heading + (fwd ? 0 : Math.PI) };
   }
 }
-const BEND_R = 130;
+const BEND_R = 210;
 export { Rng };

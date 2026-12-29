@@ -46,7 +46,7 @@ export class Expander {
     this.wild = this.pool({ coast: ['wild', 'park'], forest: ['wild'], city: ['park', 'garden'] }[layout.theme] || ['park']);
     this.palms = this.pool(['palm']);
     this.bushes = this.pool(['bush'], 'bush');
-    this.tufts = this.pool(['grass'], 'grass');
+    this.tufts = this.pool(['grass'], 'grass'); this.cover = this.pool(['turf'], 'grass').length ? { turf: this.pool(['turf'], 'grass'), bloom: this.pool(['bloom'], 'grass'), high: this.pool(['high'], 'grass'), fern: this.pool(['fern'], 'grass') } : null;
     const one = (id) => layout.index.get(id); this.meadow = one('tallGrass'); this.litter = { leaf: one('leafLitter'), cover: one('groundCover'), pebble: one('pebbles'), twig: one('twigs') };
     this.boulders = this.pool(['boulder'], 'rock'); this.rocks = this.pool(['rock'], 'rock'); this.logs = this.pool(['log'], 'rock');
     this.mix = [];
@@ -196,7 +196,7 @@ export class Expander {
   grass(cx, cz, out, dens) {
     const L = this.L, land = L.land, g = L.ground, r = R.seed(hash(L.seed ^ 77, cx, cz)), x0 = cx * GRASS_CHUNK, z0 = cz * GRASS_CHUNK, n = 15, k = GRASS_CHUNK / n;
     if (land.distance(x0 + 12, z0 + 12) > 130) return out;
-    const share = (L.theme === 'city' ? 0.16 : 0.5) * dens;
+    const P = this.cover, share = (L.theme === 'city' ? (P ? 0.24 : 0.16) : P ? (dens < 1 ? 0.56 : 0.72) : 0.5) * dens;
     for (let j = 0; j < n; j++) for (let i = 0; i < n; i++) {
       const x = x0 + (i + r.next()) * k, z = z0 + (j + r.next()) * k, roll = r.next(), t = r.next();
       const w = noise2(x / 9, z / 9, 23 + NS);
@@ -204,6 +204,12 @@ export class Expander {
       const use = land.at(x, z); let low = 1;
       if (use !== FREE) { if (use !== CIRCUIT || !this.verge(x, z)) continue; low = 0.62; }
       const y = g.height(x, z); if (y < L.waterY + 1.6) continue;
+      if (P) { // scanned plants: flowers in drifts, ferns under the trees, the verges mown
+        const verge = low < 1, drift = noise2(x / 13, z / 13, 71 + NS), shade = noise2(x / 115, z / 115, 11 + NS), wild = verge ? 0.18 : 1, q = t * 7.31 % 1; let k = 'turf';
+        if (P.fern.length && !verge && shade > 0.46 && q < 0.42) k = 'fern'; else if (drift > 0.6 && q < 0.55 * wild + 0.1) k = 'bloom'; else if (!verge && q > 0.80) k = 'high';
+        const list = P[k], s = (verge ? 0.70 : 0.85) + (t * 3.7 % 1) * 0.35, h = s * (verge ? 0.95 : 1.1), v = 0.46 + roll * 0.18, dry = 0.92 + 0.16 * noise2(x / 31, z / 31, 5 + NS), a = t * 50, ca = Math.cos(a), sa = Math.sin(a), sx = g.height(x + 1, z) - y, sz = g.height(x, z + 1) - y;
+        out.push(list[Math.floor(t * 991) % list.length], x, y, z, a, s, h, s, sx * ca - sz * sa, sx * sa + sz * ca, v * 0.72 * dry, v, v * 0.66, 0, 0, 1.3 * s); continue;
+      }
       const s = (0.65 + t * 0.65) * low, p = this.tufts[t < 0.74 ? 0 : t < 0.86 ? 1 : 2];
       const v = 0.42 + roll * 0.3;
       out.push(p, x, y, z, t * 50, s, s * 0.85, s, 0, 0, v * 0.86, v, v * 0.72, 0, 0, 1.2 * s);
@@ -215,7 +221,7 @@ export class Expander {
       const y = g.height(x, z); if (y < L.waterY + 1) continue;
       const wood = noise2(x / 115, z / 115, 11 + NS), bare = noise2(x / 14, z / 14, 61 + NS), sx = (g.height(x + 1, z) - y), sz = (g.height(x, z + 1) - y), D = Math.min(1.2, dens);
       let id = -1, c = WHITE, s = 0.7 + t * 0.7;
-      if (roll < (wood > 0.42 ? 0.40 : 0.10) * D) { id = this.litter.leaf; const v = 0.30 + u * 0.34; c = autumn || u > 0.35 ? [v * 1.75, v * 0.86, v * 0.42] : [v * 1.25, v * 0.95, v * 0.5]; }
+      if (roll < (wood > 0.42 ? 0.40 : 0.10) * D) { id = this.litter.leaf; const v = 0.55 + u * 0.5; c = autumn || u > 0.35 ? [v * 1.5, v * 0.92, v * 0.45] : [v * 1.15, v * 0.98, v * 0.5]; }
       else if (roll < 0.56 * D && bare > 0.55) { id = this.litter.pebble; const v = 0.75 + u * 0.5; c = [v, v * 0.98, v * 0.94]; }
       else if (roll < 0.70 * D && wood > 0.5) id = this.litter.twig;
       else if (roll < 0.92 * D && bare < 0.40) { id = this.litter.cover; const v = 0.26 + u * 0.2; c = [v * 0.85, v, v * 0.6]; }

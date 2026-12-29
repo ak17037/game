@@ -16,8 +16,14 @@ import { sceneryBudget, KINDS, CHUNK, GRASS_CHUNK, EXPAND_BUDGET_MS } from './co
 import { buildCityAtlas, buildStreetTexture } from './cityAtlas.js';
 import { buildFoliageAtlas, bakeImpostors } from './foliageAtlas.js';
 import { buildingPrototypes, farShapes } from './buildings.js';
-import { treePrototypes, plantPrototypes, impostorGeometry, groveGeometry, shadowTreeGeometry } from './vegetation.js';
+import { treeKit, treePrototypes, plantPrototypes, impostorGeometry, groveGeometry, shadowTreeGeometry } from './vegetation.js';
 import { streetPrototypes } from './street.js';
+import { loadTrees } from './trees.js';
+import { loadSkyline } from './skyline.js';
+import { loadCars, parkCars, parkedMaterial } from '../trafficSkin.js';
+import { loadTrimKit, applyTrimKit, trimMaterials } from './trimKit.js';
+import { weakChip } from '../gpu.js';
+import { load as saved } from '../../core/store.js';
 import { sceneryMaterials } from './materials.js';
 import { Layout } from './layout.js';
 import { Expander } from './expand.js';
@@ -55,12 +61,16 @@ export class Scenery {
   async build(pause) {
     const { theme, night, wet, renderer, track, ground } = this.o, B = this.budget;
     this.city = buildCityAtlas(B.atlas, night, scans.level > 0 && (this.o.relief ?? 1) > 0); await pause('scenery: building textures');
-    this.foliage = buildFoliageAtlas(); await pause('scenery: foliage textures');
+    // small budgets take half the leaf sheet, and leave the full trees sooner
+    await loadTrees(); const rich = this.rich = ['high', 'ultra'].includes(B.quality) && !weakChip(saved().settings.gpu); this.treeReach = rich || !treeKit.shapes ? [1, 1] : [0.2, 0.28];
+    this.foliage = buildFoliageAtlas(rich ? 512 : 256); await pause('scenery: foliage textures');
     const mat = this.mat = sceneryMaterials({ renderer, city: this.city, foliage: this.foliage, night, wet, sway: B.sway, steps: this.o.relief ?? 1, wind: this.o.wind ?? 0.5, kit: this.o.kitMap });
-    const protos = this.protos = this.catalogue(theme), trees = protos.filter((p) => p.kind === 'tree');
+    const [kit] = await Promise.all([loadTrimKit(renderer), loadCars(), loadSkyline()]), protos = this.protos = this.catalogue(theme), trees = protos.filter((p) => p.kind === 'tree');
     bakeImpostors(renderer, this.foliage, trees.map((t) => ({ geometry: t.lods[0], width: t.w, height: t.h }))); await pause('scenery: tree pictures');
     this.bakedShare = applyBake(protos, this.o.ao, theme); // before packing: it changes the vertex colours
-    for (const p of protos) for (const g of p.lods) pack(g);
+    if (kit) { this.trimmed = applyTrimKit(protos, theme, kit, { live: this.liveSignals }); Object.assign(mat, trimMaterials(kit, { night, wet, rich: rich && (this.o.relief ?? 1) > 0, uniforms: mat.uniforms })); }
+    if (parkCars(protos, theme, rich)) mat.parked = parkedMaterial({ night, wet });
+    for (const p of protos) for (const g of p.lods) { pack(g); if (g.userData.smooth) g.setAttribute('normal', g.userData.smooth); } // (bytes show as bands on polished paint)
     await pause('scenery: prototypes');
 
     // ---- batches: two detail levels each, plus shapes shared at long range
@@ -72,16 +82,16 @@ export class Scenery {
     this.impostors = batch(impostorGeometry(), mat.leafy, 'far-tree', { cells: true, cap: 512, receive: false, lod: true });
     this.groves = batch(groveGeometry(), mat.leafy, 'far-grove', { cells: true, cap: 256, receive: false });
     this.slots = protos.map((p) => {
-      const foliageMat = p.leafy !== undefined, m = foliageMat ? mat.leafy : p.kit ? mat.kit : mat.solid, cells = !p.kit && ['sign', 'billboard', 'building'].includes(p.kind);
+      const foliageMat = p.leafy !== undefined, m = foliageMat ? mat.leafy : p.trim ? mat.trim : p.parked ? mat.parked : p.kit ? mat.kit : mat.solid, cells = !p.kit && ['sign', 'billboard', 'building'].includes(p.kind);
       const mk = (g, l) => batch(g, m, `${p.id}-${l}`, { cells, cap: 16, lod: foliageMat, receive: p.kind !== 'grass' && p.kind !== 'litter' || B.quality !== 'medium' });
       return { p, near: mk(p.lods[0], 0), mid: mk(p.lods[1], 1), far: p.far && !p.kit && farB[p.far.shape] ? farB[p.far.shape] : null, m, cells, low: p.lods[2] ? batch(p.lods[2], m, `${p.id}-2`, { cap: 16 }) : null, fade: {} };
     });
     this.groveId = protos.length;
     // dissolving twins of solid batches, made when something first needs one
-    this.fadeOf = (s, key, geo, cells) => s.fade[key] ??= batch(geo, s.p.kit ? mat.kitFade : mat.solidFade, `${s.p.id}-${key}-fade`, { cells, cap: 8, lod: true });
+    this.fadeOf = (s, key, geo, cells) => s.fade[key] ??= batch(geo, s.p.trim && key !== 'far' ? mat.trimFade : s.p.kit ? mat.kitFade : mat.solidFade, `${s.p.id}-${key}-fade`, { cells, cap: 8, lod: true });
     // pictures for the distance
     const pictured = protos.map((p, i) => [p, i]).filter(([p]) => this.pictured(p));
-    this.cards = new Impostors(renderer, pictured.map(([p]) => ({ geometry: p.lods[0], w: p.w, d: p.d, h: p.h, kit: p.kit ? this.o.kitMap : null })), { map: this.city.map, glow: this.city.glow, night });
+    this.cards = new Impostors(renderer, pictured.map(([p]) => ({ geometry: p.lods[0], w: p.w, d: p.d, h: p.h, kit: p.trim ? kit.map : p.kit ? this.o.kitMap : null, trim: !!p.trim })), { map: this.city.map, glow: this.city.glow, night });
     this.cardOf = new Int16Array(protos.length).fill(-1); pictured.forEach(([, i], n) => { this.cardOf[i] = n; });
     this.cardBatch = new Batch(this.cards.geometry, this.cards.material, { cells: true, name: 'pictures', cap: 1024 }); this.cardBatch.mesh.receiveShadow = false; this.group.add(this.cardBatch.mesh); this.batches.push(this.cardBatch);
     await pause('scenery: pictures');
@@ -116,7 +126,7 @@ export class Scenery {
       this.lampMap = buildLampMap(renderer, lights, { cx: b.cx, cz: b.cz, size: b.size + 900 }, B.quality === 'low' ? 512 : 1024); this.lampCount = lights.length;
     }
     const towers = protos.map((p, i) => [p, i]).filter(([p]) => (p.tags || []).some((t) => ['tower', 'office', 'apartment'].includes(t))).map(([, i]) => i);
-    this.distant = buildDistant({ track, theme, ground, seed: this.o.seed, cards: { count: B.cards.skyline, towers } }); this.group.add(this.distant.group);
+    this.distant = buildDistant({ track, theme, ground, seed: this.o.seed, cards: { count: B.cards.skyline, towers }, night, wet, quality: B.quality, rich: this.rich, wind: this.mat.uniforms.uWind }); this.group.add(this.distant.group);
 
     // ---- the whole town as pictures, by chunk, for everything beyond the loaded area
     this.town = []; { const X = new Expander(this.layout, B, this.groveId);
@@ -161,7 +171,8 @@ export class Scenery {
     const B = this.budget, q = this.reduction, n = this.protos.length, T = this.table = { near: new Float64Array(n), mid: new Float64Array(n), far: new Float64Array(n), card: new Float64Array(n), solid: new Float32Array(n), big: new Uint8Array(n), thin: new Uint8Array(n), cast: new Uint8Array(n), kind: [] };
     this.protos.forEach((p, i) => {
       const k = KINDS[p.kind] || KINDS.prop, big = p.kind === 'building' || p.kind === 'tree' ? Math.max(p.w, p.h * 0.8) * 0.9 : 0;
-      T.near[i] = (B.lod0 * q * k.lod + big) ** 2; T.mid[i] = (B.lod1 * q * k.lod + big) ** 2;
+      const [r0, r1] = p.kind === 'tree' ? this.treeReach : p.kind === 'grass' && treeKit.plants ? (this.rich ? [0.22, 1] : [0.12, 1]) : p.parked ? (this.rich ? [0.36, 0.6] : [0.45, 0.6]) : p.trim && !this.rich ? [0.6, 0.85] : [1, 1];
+      T.near[i] = (B.lod0 * q * k.lod * r0 + big) ** 2; T.mid[i] = (B.lod1 * q * k.lod * r1 + big) ** 2;
       let far = p.kind === 'grass' ? B.grass : p.kind === 'litter' ? B.grass * 0.7 : Math.max(Math.min(k.min, B.distance), B.distance * k.far) * (k.far >= 0.9 ? 1 : q);
       if (p.h > 45) far *= 1.6; // towers stay on the skyline
       T.far[i] = far * far; T.kind[i] = p.kind; T.solid[i] = solidHeight(p); T.big[i] = ['building', 'tree', 'car', 'billboard'].includes(p.kind) ? 1 : 0; T.thin[i] = p.kind === 'grass' || p.kind === 'litter' ? 1 : 0;
@@ -330,7 +341,7 @@ export class Scenery {
     this.lampMap?.dispose();
     for (const p of this.protos) p.lods.forEach((g) => g.dispose()); for (const k in this.far) this.far[k].dispose();
     this.group.traverse((o) => { if (o.isMesh && !o.isInstancedMesh) { o.geometry.dispose(); o.material.dispose(); } });
-    this.mat.dispose(); this.cards.dispose(); this.city.map.dispose(); this.city.glow?.dispose(); this.foliage.dispose(); this.street.dispose();
+    this.mat.trim?.dispose(); this.mat.trimFade?.dispose(); this.mat.parked?.dispose(); this.mat.dispose(); this.cards.dispose(); this.city.map.dispose(); this.city.glow?.dispose(); this.foliage.dispose(); this.street.dispose();
     this.group.removeFromParent();
   }
 }

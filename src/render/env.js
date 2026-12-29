@@ -60,7 +60,7 @@ export class Environment {
     let q = QUALITY[this.qualityName]; const wide = window.innerWidth * window.innerHeight * Math.min(window.devicePixelRatio || 1, q.pr) ** 2 > 1.2e6;
     // Medium on an integrated chip and a full-HD screen: depth in the asphalt's cracks and extra
     // texture samples cost 1.6 ms of a frame's 16.7 and hardly show at the size it is drawn at
-    if (this.qualityName === 'medium' && wide && slowCard(cfg.gpu)) q = { ...q, road: 0, aniso: 2, draw: 350e3 };
+    if (this.qualityName === 'medium' && wide && slowCard(cfg.gpu)) q = { ...q, road: 0, aniso: 2, draw: 620e3 };
     this.q = q;
     // Sharpness (Settings): finer mip levels and stronger sharpening, 0.5 = as designed
     const crisp = this.crisp = Math.min(1, Math.max(0, cfg.sharpness ?? 0.5));
@@ -175,7 +175,7 @@ export class Environment {
     const mix = { noon: { ibl: 0.17, hemi: 0.62, sun: 2.3 }, morning: { ibl: 0.6, hemi: 1.15, sun: 1.7 }, golden: { ibl: 0.65, hemi: 1.35, sun: 2.0 } }[time.id] || { ibl: 0.35, hemi: 0.35, sun: 1 };
     const lightDir = this.lightDir = (sunDir.y > 0.05 ? sunDir.clone() : new THREE.Vector3(-0.4, 0.8, 0.45)).normalize();
     this.shadows = new SunCascades(renderer, renderer.shadowMap.enabled ? SHADOW_LEVELS[q.shadow] : null, {
-      color: this.night ? 0x9fb4ff : deck ? deck.sunColor : sunColor, direction: lightDir,
+      color: this.night ? 0x9fb4ff : deck ? deck.sunColor : sunColor, direction: lightDir, quick: this.integrated,
       intensity: this.night ? 0.35 : deck ? deck.sun : (time.id === 'noon' ? 3.2 : 3.0) * (1 - cloud * 0.6) * mix.sun,
     });
     const sun = this.sun = this.shadows.light;

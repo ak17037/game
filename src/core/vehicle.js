@@ -640,7 +640,7 @@ export class Vehicle {
     for (let i = 0; i < 4; i++) surf += SURFACES[SURF_NAMES[w[i].surface]].mu;
     surf = Math.min(1, surf / 4);
     const aero = 1 + 0.5 * AIR_DENSITY * (p.clF + p.clR + p.floor * 0.6) * speed * speed / (this.mass * G);
-    return ARCADE_GRIP * p.compound.mu * p.gripScale * G * aero * surf * (1 - this.opts.wet * 0.25);
+    return (this.opts.street ? 0.74 : 1) * ARCADE_GRIP * p.compound.mu * p.gripScale * G * aero * surf * (1 - this.opts.wet * 0.25);
   }
 
   arcade(dt, mass) {
@@ -648,7 +648,7 @@ export class Vehicle {
     const sinY = Math.sin(this.yaw), cosY = Math.cos(this.yaw);
     const u = this.vx * sinY + this.vz * cosY, v = this.vx * cosY - this.vz * sinY;
     const sp = Math.hypot(u, v);
-    if (sp < 1.5) { this.arcadeDrift = 0; return; }
+    if (sp < 1.5) { this.arcadeDrift = 0; this.lean = this.r; return; }
     const latCap = this.arcadeGrip(sp);
     // the driver's own input (the assisted c.steer is a fraction of full lock,
     // which at speed is only a small part of it)
@@ -701,9 +701,12 @@ export class Vehicle {
       const w = clamp(this.arcadeExit / 0.45, 0, 1);
       rT = rT * (1 - w) + clamp(e * 6, -rCap * 1.5, rCap * 1.5) * w;
     }
-    this.r += (rT - this.r) * Math.min(1, dt * 10);
+    // street (Free Roam): the car has weight. It leans into a turn over a moment instead of
+    // at once, and its tail drifts out a little before the tyres take hold
+    const street = this.opts.street;
+    if (street) { const gap = this.r - (this.lean ?? this.r), w = this.r - gap * (Math.abs(gap) > 0.5 ? Math.exp(-dt * 60) : 1), k = Math.abs(rT) > Math.abs(w) ? 5.2 - Math.min(1.6, sp * 0.04) : 7; this.lean = w + (rT - w) * Math.min(1, dt * k); this.r += (this.lean - this.r) * Math.min(1, dt * 22); } else this.r += (rT - this.r) * Math.min(1, dt * 10);
     // sideways velocity decays quickly; the speed it carried is mostly kept
-    const vNew = v * Math.exp(-dt * (Math.abs(u) > 3 ? 7 : 3));
+    const vNew = v * Math.exp(-dt * (Math.abs(u) > 3 ? (street ? 4.6 : 7) : 3));
     const uNew = Math.sign(u || 1) * Math.sqrt(u * u + 0.9 * (v * v - vNew * vNew));
     this.vx = uNew * sinY + vNew * cosY;
     this.vz = uNew * cosY - vNew * sinY;

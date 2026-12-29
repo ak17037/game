@@ -22,6 +22,8 @@ import { trimMaterial, trimBands } from './structures/trimMaterial.js';
 import { WaterSystem } from './water/water.js';
 import { patch } from './surface/patch.js';
 import { softCut } from './sharp.js';
+import { buildSpectators, crowdSheets } from './spectators.js';
+import { TrackKit, trackKit } from './trackKit.js';
 
 const sm = (a, b, x) => { const t = Math.max(0, Math.min(1, (x - a) / (b - a))); return t * t * (3 - 2 * t); };
 
@@ -111,6 +113,7 @@ export async function buildWorld(scene, track, opts) {
   const root = new THREE.Group();
   scene.add(root);
   const out = { root, marshals: [], lamps: [], startLights: null, update: null };
+  const venue = trackKit(renderer), fans = crowdSheets(); // loads while the ground is made
   const b = track.bounds;
 
   // ------------------------------------------------------------ terrain
@@ -208,16 +211,21 @@ export async function buildWorld(scene, track, opts) {
   }
 
   await pause('road');
+  const parts = await venue, KIT = parts && new TrackKit(parts, { track, night, wet, quality }), flat = { p: [], n: [], u: [], i: [] }, signs = { p: [], n: [], u: [], i: [] };
+  if (KIT) root.add(KIT.group, KIT.tyreMarks(seed));
   // kerbs
-  const kerbTex = T.kerb();
-  const kerbMat = stoneMaterial(new THREE.MeshStandardMaterial({ map: kerbTex, roughness: wet ? 0.3 : 0.55, polygonOffset: true, polygonOffsetFactor: -2 }), renderer, { streaks: false, strength: 0.8 });
+  const kerbTex = KIT ? null : T.kerb();
+  const kerbMat = KIT ? KIT.kerb : stoneMaterial(new THREE.MeshStandardMaterial({ map: kerbTex, roughness: wet ? 0.3 : 0.55, polygonOffset: true, polygonOffsetFactor: -2 }), renderer, { streaks: false, strength: 0.8 });
   for (const side of [1, -1]) {
     const arr = side > 0 ? track.kerbL : track.kerbR;
     for (const [i0, len] of runs(N, (i) => arr[i])) {
-      for (const g of sections(track, i0, len, (a, n, off) => flatStrip(track, a, n, 4, (i, f, r) => {
-        const edge = Math.min(1, Math.min(r + off, len - r - off) / 2);
-        return { lat: side * (hw + f * 1.3), dy: 0.004 + Math.sin(f * Math.PI * 0.9) * 0.05 * edge, u: f };
-      }, { vScale: 4 }))) { const m = new THREE.Mesh(g, kerbMat); m.receiveShadow = true; root.add(m); }
+      // (the shape is the one the tyres feel, Track.surfaceHeight; the last column is the back edge)
+      const cols = KIT ? 7 : 4, shape = (n) => (i, f, r, off) => {
+        const q = KIT ? Math.min(1, f * n / (n - 1)) : f, back = KIT && f > 0.999, edge = Math.min(1, Math.min(r + off, len - r - off) / 2);
+        return { lat: side * (hw + q * 1.3 + (back ? 0.03 : 0)), dy: (back ? -0.03 : 0.004) + (back ? 0 : Math.sin(q * Math.PI * 0.9) * 0.05 * edge), u: q };
+      };
+      for (const g of sections(track, i0, len, (a, n, off) => { const make = (c) => flatStrip(track, a, n, c, (i, f, r) => shape(c)(i, f, r, off), { vScale: 4 }), g = make(cols); if (KIT) g.userData.far = make(3); return g; })) { const m = new THREE.Mesh(g, kerbMat); m.userData.far = g.userData.far; m.receiveShadow = true; root.add(m); }
+      if (KIT && !track.tunnel[i0]) KIT.drain(flat, i0 * ds, (i0 + len) * ds, hw + 1.33, side);
     }
   }
   // painted apron (asphalt) beyond the line where there is no kerb, plus street run-off
@@ -232,6 +240,8 @@ export async function buildWorld(scene, track, opts) {
       return { lat: side * (inner + f * (outer - inner)), dy: -0.004, u: side * (inner + f * (outer - inner)) / 4 };
     }))) { const m = new THREE.Mesh(g, apronMat); m.receiveShadow = true; m.renderOrder = 6; root.add(m); }
   }
+  // where there is no kerb the water runs off through single gullies
+  if (KIT) for (const side of [1, -1]) for (let s = 12; s < track.length - 12; s += 26) { const i = track.wrap(Math.round(s / ds)), kerb = side > 0 ? track.kerbL : track.kerbR; if (!kerb[i] && !kerb[track.wrap(i + 1)] && !track.tunnel[i] && !(side < 0 && track.pitWall[i])) KIT.drain(flat, s, s + 1, hw + 0.95, side); }
   await pause('kerbs');
   // gravel traps
   const grav = T.gravel();
@@ -294,28 +304,41 @@ export async function buildWorld(scene, track, opts) {
     return { lat: q[0], dy: q[1], u: f };
   });
   const pw = new THREE.Mesh(pitWall, wallMat); pw.castShadow = true; pw.receiveShadow = true; root.add(pw);
+  if (KIT) {
+    // a drain at the foot of the wall, the lines of the fast lane, the boxes and their numbers
+    KIT.drain(flat, pit.wallFrom + 2, pit.wallTo - 2, -pit.wallLat + 0.52, -1);
+    const yellow = paintMaterial(new THREE.MeshStandardMaterial({ color: 0xe8b21c, roughness: 0.65, polygonOffset: true, polygonOffsetFactor: -3 }), renderer, { wear: 0.42 });
+    const line = (mat, s0, s1, l0, l1) => { const i0 = track.wrap(Math.round(track.wrapS(s0) / ds)), n = Math.round((s1 - s0) / ds); for (const g of sections(track, i0, n, (a, c) => flatStrip(track, a, c, 1, (i, f) => ({ lat: l0 + (l1 - l0) * f, dy: 0.004 })))) { const m = new THREE.Mesh(g, mat); m.receiveShadow = true; root.add(m); } };
+    line(lineMat, pit.wallFrom, pit.wallTo, pit.offset + 1.85, pit.offset + 1.70); line(lineMat, pit.wallFrom, pit.wallTo, pit.offset - 1.85, pit.offset - 2.0);
+    const bars = { p: [], i: [] }, bar = (s0, s1, l0, l1) => { const n = bars.p.length / 3; for (const [d, l] of [[s0, l0], [s0, l1], [s1, l1], [s1, l0]]) { const a = track.pointAt(track.wrapS(d), l); bars.p.push(a.x, a.y + 0.005, a.z); } bars.i.push(n, n + 1, n + 2, n, n + 2, n + 3); };
+    for (let k = 0; k < 12; k++) { const s = pit.boxStart + k * pit.boxGap, a = pit.offset - 2.0, b = pit.offset - 5.6; for (const e of [-3.2, 3.2]) bar(s + e - 0.07, s + e + 0.07, a, b); bar(s - 3.2, s + 3.2, b, b - 0.14); KIT.number(signs, s, pit.offset - 3.8, k, 1.7); }
+    const g = new THREE.BufferGeometry(); g.setAttribute('position', new THREE.Float32BufferAttribute(bars.p, 3)); g.setAttribute('uv', new THREE.Float32BufferAttribute(new Float32Array(bars.p.length / 3 * 2), 2)); g.setIndex(bars.i); g.computeVertexNormals(); if (g.attributes.normal.getY(0) < 0) { for (let k = 0; k < bars.i.length; k += 3) [bars.i[k], bars.i[k + 1]] = [bars.i[k + 1], bars.i[k]]; g.setIndex(bars.i); g.computeVertexNormals(); } const m = new THREE.Mesh(g, yellow); m.receiveShadow = true; root.add(m);
+    const perches = []; for (let s = pit.boxStart; s < pit.wallTo - 8; s += 27) perches.push(s); KIT.perches(perches, pit.wallLat - 1.42);
+    for (const m of [KIT.mesh(flat, KIT.flat), KIT.mesh(signs, KIT.paint)]) if (m) root.add(m);
+  }
   // pit boxes
   const boxMat = new THREE.MeshStandardMaterial({ color: 0xffd23f, roughness: 0.7, polygonOffset: true, polygonOffsetFactor: -3 });
-  for (let k = 0; k < 12; k++) {
+  if (!KIT) for (let k = 0; k < 12; k++) {
     const s = pit.boxStart + k * pit.boxGap;
     const g = flatStrip(track, track.wrap(Math.round(track.wrapS(s - 2.5) / ds)), 3, 1, (i, f) => ({ lat: pit.offset - 1.4 + f * 0.15, dy: 0.004 }));
     root.add(new THREE.Mesh(g, boxMat));
   }
   await pause('pit lane');
   // garages
-  buildPitBuilding(root, track, night, renderer);
+  const garages = KIT ? pitUnits(track) : null;
+  if (KIT) root.add(KIT.pit(garages)); else buildPitBuilding(root, track, night, renderer);
   await pause('pit building');
 
   // ------------------------------------------------------------ barriers
-  buildBarriers(root, track, theme, hi, renderer, kit, wet);
+  buildBarriers(root, track, theme, hi, renderer, kit, wet, garages);
   await pause('barriers');
   // start gantry with lights
-  out.startLights = buildGantry(root, track);
+  out.startLights = buildGantry(root, track, KIT);
   // grandstands opposite the pits
-  buildGrandstands(root, track);
+  buildGrandstands(root, track, KIT, KIT && await fans, { night, wet, seed, quality });
   await pause('grandstands');
   // marshal posts
-  out.marshals = buildMarshals(root, track);
+  out.marshals = buildMarshals(root, track, KIT);
   // braking boards
   buildBoards(root, track);
   await pause('boards');
@@ -389,7 +412,7 @@ const ads = () => adMaterial ??= new THREE.MeshStandardMaterial({ map: T.adBoard
 const numberMats = new Map(); // braking boards share one material per number
 const numberMat = (d) => { if (!numberMats.has(d)) numberMats.set(d, new THREE.MeshStandardMaterial({ map: T.boardNumber(d), roughness: 0.6 })); return numberMats.get(d); };
 
-function buildBarriers(root, track, theme, hi, renderer, kit, wet) {
+function buildBarriers(root, track, theme, hi, renderer, kit, wet, garages) {
   const N = track.N, hw = track.halfW;
   const conc = T.concrete();
   // galvanised steel: dull and weathered, it should not mirror the low sun
@@ -399,7 +422,10 @@ function buildBarriers(root, track, theme, hi, renderer, kit, wet) {
   const fenceTex = T.fenceTexture();
   fenceTex.repeat.set(1, 1);
   const fenceMat = new THREE.MeshStandardMaterial({ map: fenceTex, alphaTest: 0.4, transparent: false, side: THREE.DoubleSide, metalness: 0.6, roughness: 0.5, depthWrite: false }); patch(fenceMat, 'fence', (sh) => { sh.fragmentShader = softCut(sh, sh.fragmentShader, 0.4); });
+  // no rail in front of open garages (their fronts stand where it would)
+  const doors = new Uint8Array(N); if (garages) for (const u of garages) for (let s = u.s - PIT.unit / 2 - 1; s <= u.s + PIT.unit / 2 + 1; s += 1) doors[track.wrap(Math.round(track.wrapS(s) / track.ds))] = 1;
   for (const side of [1, -1]) {
+    const open = (i) => track.tunnel[i] || side < 0 && doors[i], free = garages ? runs(N, (i) => !open(i)) : outdoors(track);
     const bar = side > 0 ? track.barL : track.barR;
     const runArr = side > 0 ? track.runL : track.runR;
     // the face of every wall sits exactly on the line the physics collides with;
@@ -408,7 +434,7 @@ function buildBarriers(root, track, theme, hi, renderer, kit, wet) {
     const latAt = (i) => face(i) + side * (theme !== 'city' && runArr[i] === SURF.GRAVEL ? 0.72 : 0.06);
     if (theme === 'city') {
       // concrete wall with a cap + catch fence
-      for (const [a, n] of outdoors(track)) for (const [i0, len] of sections(track, a, n, (p, q) => [p, q])) {
+      for (const [a, n] of free) for (const [i0, len] of sections(track, a, n, (p, q) => [p, q])) {
         if (concrete) root.add(shadowed(new THREE.Mesh(trimBands(track, i0, len, side, face, [[0, -0.2, 0, 0.36, 'concrete'], [0, 0.36, 0, 1.1, 'concrete'], [0, 1.1, 0.45, 1.1, 'curb'], [0.45, 1.1, 0.45, 0.36, 'concrete'], [0.45, 0.36, 0.45, -0.2, 'concrete']]), concrete)));
         else root.add(shadowed(new THREE.Mesh(strip(track, i0, len, 3, (i, f) => { const L = face(i), pts = [[L, -0.2], [L, 1.1], [L + side * 0.45, 1.1], [L + side * 0.45, -0.2]], q = pts[Math.round(f * 3)]; return { lat: q[0], dy: q[1], u: f }; }, { vScale: 6 }), wallMat)));
         // drawn after everything solid and without depth: what is seen through the wire
@@ -417,9 +443,14 @@ function buildBarriers(root, track, theme, hi, renderer, kit, wet) {
       }
     } else {
       // armco: two steel rails + posts
-      for (const hgt of [0.45, 0.75]) {
+      // (the W shape of a crash barrier: out, in and out again; from afar a flat band)
+      const W = [[0.085, -0.155], [0.0, -0.115], [0.0, -0.05], [0.085, 0], [0.0, 0.05], [0.0, 0.115], [0.085, 0.155]];
+      for (const hgt of [0.45, 0.765]) {
         armco.side = THREE.DoubleSide;
-        for (const [a, n] of outdoors(track)) for (const g of sections(track, a, n, (i0, len) => strip(track, i0, len, 1, (i, f) => ({ lat: latAt(i), dy: hgt - 0.15 + f * 0.3, u: f }), { vScale: 4 }))) root.add(shadowed(new THREE.Mesh(g, armco)));
+        for (const [a, n] of free) for (const g of sections(track, a, n, (i0, len) => {
+          const plain = strip(track, i0, len, 1, (i, f) => ({ lat: latAt(i), dy: hgt - 0.15 + f * 0.3, u: f }), { vScale: 4 }); if (!garages) return plain;
+          const w = strip(track, i0, len, 6, (i, f) => { const q = W[Math.round(f * 6)]; return { lat: latAt(i) + side * q[0], dy: hgt + q[1], u: f }; }, { vScale: 4 }); w.userData.far = plain; return w;
+        })) { const m = new THREE.Mesh(g, armco); m.userData.far = g.userData.far; root.add(shadowed(m)); }
       }
       // (a material of their own: one shared with the rails would switch shaders back and forth)
       const postMat = stoneMaterial(new THREE.MeshStandardMaterial({ color: 0xb4b9bf, metalness: 0.5, roughness: 0.6, side: armco.side }), renderer, { cracks: false, strength: 0.6 });
@@ -427,7 +458,7 @@ function buildBarriers(root, track, theme, hi, renderer, kit, wet) {
       const M = new THREE.Matrix4();
       let n = 0;
       for (let i = 0; i < N; i += 2) {
-        if (track.tunnel[i]) continue;
+        if (open(i)) continue;
         const L = latAt(i) + side * 0.15;
         M.makeTranslation(track.px[i] + track.nx[i] * L, track.py[i] + 0.4, track.pz[i] + track.nz[i] * L);
         posts.setMatrixAt(n++, M);
@@ -469,17 +500,18 @@ function buildBarriers(root, track, theme, hi, renderer, kit, wet) {
   }
 }
 
-function buildGantry(root, track) {
+function buildGantry(root, track, KIT) {
   const hw = track.halfW;
   const g = new THREE.Group();
   const steel = new THREE.MeshStandardMaterial({ color: 0x2a2f36, metalness: 0.7, roughness: 0.4 });
   const span = track.width + 6;
-  for (const x of [span / 2, -span / 2]) {
+  if (KIT) KIT.gantry(span);
+  else for (const x of [span / 2, -span / 2]) {
     const p = new THREE.Mesh(new THREE.BoxGeometry(0.6, 8, 0.6), steel); p.position.set(x, 4, 0); p.castShadow = true; g.add(p);
   }
-  const beam = new THREE.Mesh(new THREE.BoxGeometry(span, 1.4, 0.8), steel); beam.position.set(0, 7.6, 0); beam.castShadow = true; g.add(beam);
+  if (!KIT) { const beam = new THREE.Mesh(new THREE.BoxGeometry(span, 1.4, 0.8), steel); beam.position.set(0, 7.6, 0); beam.castShadow = true; g.add(beam); }
   const ad = new THREE.Mesh(T.adPlane(span - 1, 1.1, 4), ads());
-  ad.position.set(0, 7.6, -0.42); ad.rotation.y = Math.PI; g.add(ad);
+  ad.position.set(0, 7.6, KIT ? -0.58 : -0.42); ad.rotation.y = Math.PI; g.add(ad);
   const lights = [];
   const housing = new THREE.MeshStandardMaterial({ color: 0x0b0c0e, roughness: 0.6 });
   for (let k = 0; k < 5; k++) {
@@ -516,11 +548,25 @@ function fansTexture() {
   fansTex = new THREE.CanvasTexture(c); fansTex.colorSpace = THREE.SRGBColorSpace; fansTex.wrapS = THREE.RepeatWrapping; fansTex.anisotropy = 8; return fansTex;
 }
 
-function buildGrandstands(root, track) {
+function buildGrandstands(root, track, KIT, crowd, look) {
+  if (KIT && crowd) { const units = standUnits(track); KIT.stands(units); buildSpectators(root, track, units, crowd, look); return; }
   const seat = new THREE.MeshStandardMaterial({ color: 0x39434f, roughness: 0.85 });
   const fans = new THREE.MeshStandardMaterial({ map: fansTexture(), alphaTest: 0.5, side: THREE.DoubleSide, roughness: 0.95 });
   const struct = new THREE.MeshStandardMaterial({ color: 0x9aa3ad, metalness: 0.4, roughness: 0.6 });
   const roofMat = new THREE.MeshStandardMaterial({ color: 0xd3d5d8, roughness: 0.5, metalness: 0.2 });
+  if (KIT) {
+    const units = standUnits(track); KIT.stands(units);
+    // the crowd: two blocks per row, the aisle between them stays free
+    for (const { s, lat, len, k } of units) {
+      const g = new THREE.Group(), w = (len / 2 - 0.62 - 0.45 * len / 17.5);
+      for (let r = 0; r < 10; r++) for (const e of [-1, 1]) {
+        const row = new THREE.PlaneGeometry(w, 1.15), uv = row.attributes.uv; for (let q = 0; q < uv.count; q++) uv.setX(q, uv.getX(q) * w / 23 + r * 0.37 + k * 0.29 + (e > 0 ? 0.51 : 0));
+        const people = new THREE.Mesh(row, fans); people.position.set(r * 1.2 + 0.72, 0.7 + r * 0.7 + 0.66, e * (0.62 + w / 2)); people.rotation.y = -Math.PI / 2; people.receiveShadow = true; g.add(people);
+      }
+      place(g, track, s, lat, 0, 0); root.add(g);
+    }
+    return;
+  }
   for (const { s, lat, len, k } of standUnits(track)) {
     const g = new THREE.Group();
     const rows = 10;
@@ -542,8 +588,8 @@ function buildGrandstands(root, track) {
   }
 }
 
-function buildMarshals(root, track) {
-  const posts = [];
+function buildMarshals(root, track, KIT) {
+  const posts = [], huts = [];
   const hut = new THREE.MeshStandardMaterial({ color: 0xd2d2ce, roughness: 0.8 });
   const L = track.length;
   for (let s = 140; s < L - 60; s += 260) {
@@ -552,14 +598,16 @@ function buildMarshals(root, track) {
     if (track.tunnel[i]) continue;
     const bar = side > 0 ? track.barL[i] : track.barR[i];
     const g = new THREE.Group();
-    const h = new THREE.Mesh(new THREE.BoxGeometry(1.6, 2.2, 1.6), hut); h.position.y = 1.1; h.castShadow = true; g.add(h);
+    if (KIT) huts.push({ s, lat: side * (bar + 2.2), side });
+    else { const h = new THREE.Mesh(new THREE.BoxGeometry(1.6, 2.2, 1.6), hut); h.position.y = 1.1; h.castShadow = true; g.add(h); }
     const mat = new THREE.MeshStandardMaterial({ color: 0x111111, emissive: 0x00ff66, emissiveIntensity: 0.0, roughness: 0.4 });
     const panel = new THREE.Mesh(new THREE.PlaneGeometry(1.1, 0.7), mat);
-    panel.position.set(-side * 0.81, 1.6, 0); panel.rotation.y = -side * Math.PI / 2; g.add(panel);
+    panel.position.set(-side * (KIT ? 1.37 : 0.81), KIT ? 2.12 : 1.6, 0); panel.rotation.y = -side * Math.PI / 2; g.add(panel);
     place(g, track, s, side * (bar + 2.2), 0, 0);
     root.add(g);
     posts.push({ s, mat });
   }
+  if (KIT) KIT.marshals(huts);
   return posts;
 }
 

@@ -570,6 +570,10 @@ export function obb(A, B) {
   const corners = (bx) => [[1, 1], [1, -1], [-1, 1], [-1, -1]].map(([i, j]) => [bx.x + bx.f[0] * bx.hl * i + bx.l[0] * bx.hw * j, bx.z + bx.f[1] * bx.hl * i + bx.l[1] * bx.hw * j]);
   let cp = null, best = Infinity;
   for (const p of corners(b)) { const pr = (p[0] - a.x) * nrm[0] + (p[1] - a.z) * nrm[1]; if (pr < best) { best = pr; cp = p; } }
+  // two flat sides meet along a line, not at a corner: the push goes through the middle of
+  // what touches, so a square hit from behind does not spin anybody
+  const inside = (p, bx) => Math.abs((p[0] - bx.x) * bx.f[0] + (p[1] - bx.z) * bx.f[1]) < bx.hl + 0.06 && Math.abs((p[0] - bx.x) * bx.l[0] + (p[1] - bx.z) * bx.l[1]) < bx.hw + 0.06;
+  let sx = 0, sz = 0, sn = 0; for (const p of corners(b)) if (inside(p, a)) { sx += p[0]; sz += p[1]; sn++; } for (const p of corners(a)) if (inside(p, b)) { sx += p[0]; sz += p[1]; sn++; } if (sn > 1) cp = [sx / sn, sz / sn];
   const frontA = ((cp[0] - a.x) * a.f[0] + (cp[1] - a.z) * a.f[1]) > a.hl * 0.45;
   const frontB = ((cp[0] - b.x) * b.f[0] + (cp[1] - b.z) * b.f[1]) > b.hl * 0.45;
   return { n: nrm, pen: minPen, cx: cp[0], cz: cp[1], frontA, frontB, impact: 0 };

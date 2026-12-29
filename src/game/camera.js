@@ -63,13 +63,15 @@ export class CameraRig {
     const shake = (k) => Math.sin(this.shakeT * (1.3 + k) + k * 7) * shakeAmt;
     if (this.mode === 'chase' || this.mode === 'far') {
       const far = this.mode === 'far';
-      const dist = far ? 9.5 : 6.2, h = far ? 3.0 : 2.0;
+      // Free Roam: further back and higher, slower to swing round, so the street is in view
+      // and small corrections do not shake the picture
+      const free = !!this.track.roam, dist = far ? (free ? 11 : 9.5) : free ? 7.2 : 6.2, h = far ? (free ? 3.7 : 3.0) : free ? 2.45 : 2.0;
       // camera swings with the car's travel direction, lagging the yaw
       const travel = speed > 3 ? Math.atan2(v.vx, v.vz) : pose.yaw;
       const target = dampAngle(pose.yaw, travel, 1, 1) * 0.35 + pose.yaw * 0.65;
       const fresh = !this.init; if (fresh) { this.yaw = pose.yaw; this.init = true; }
-      this.yaw = dampAngle(this.yaw, target + back, 7.5, dt);
-      const d = dist + Math.min(1.2, speed * 0.012);
+      this.yaw = dampAngle(this.yaw, target + back, back ? 12 : free ? 3.6 + Math.min(1.6, speed * 0.05) : 7.5, dt);
+      const d = dist + Math.min(free ? 2 : 1.2, speed * (free ? 0.035 : 0.012));
       const want = this.want.set(pose.x - Math.sin(this.yaw) * d, pose.y + h + pose.susp.heave, pose.z - Math.cos(this.yaw) * d), was = this.was;
       if (fresh || was.distanceToSquared(want) > 400) { was.copy(want); this.pos.copy(want); }
       this.pos.x = chase(this.pos.x, was.x, want.x, 18, dt); this.pos.z = chase(this.pos.z, was.z, want.z, 18, dt); this.pos.y = chase(this.pos.y, was.y, want.y, 6, dt);
@@ -83,7 +85,9 @@ export class CameraRig {
       t.clearSight?.(pose.x, pose.y, pose.z, this.pos); // in a city: in front of the wall behind the car
       // under a tunnel ceiling the camera stays below it, lamps and fans included
       const top = t.tunnel ? q.y + t.ceiling(q.i, q.lat) - 1.15 : Infinity; if (this.pos.y > top) this.pos.y = top;
-      this.look.set(pose.x + Math.sin(this.yaw) * 4, pose.y + 0.9, pose.z + Math.cos(this.yaw) * 4);
+      // the view leads into the bend
+      this.lead = damp(this.lead || 0, free && !back ? Math.max(-0.2, Math.min(0.2, v.r * 0.16)) : 0, 2.6, dt); const at = this.yaw + this.lead;
+      this.look.set(pose.x + Math.sin(at) * 4, pose.y + (free ? 1.05 : 0.9), pose.z + Math.cos(at) * 4);
       cam.position.copy(this.pos);
       cam.position.y += shake(1); cam.position.x += shake(2) * 0.5;
       cam.lookAt(this.look);

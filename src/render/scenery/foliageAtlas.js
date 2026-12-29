@@ -2,13 +2,17 @@
 // picture of every full-detail tree for use at long range (LOD2).
 import * as THREE from 'three';
 import { L } from './atlasMap.js';
+import { treeKit } from './vegetation.js';
 import { Rng } from '../../core/rng.js';
 
-const S = 256, W = 2048, H = 1024;
+const S = 256; // a cell while it is drawn
+const SCANNED = [L.leafA, L.leafB, L.needle, L.frond, L.bush, L.bark, L.birch, L.hedge, 24, 25, 26, 27, 28, 29, 30, 31]; // cells of the sheet from Blender
 
-export function buildFoliageAtlas() {
+// size: pixels of a cell in the finished texture
+export function buildFoliageAtlas(size = S) {
+  const W = size * 8, H = size * 4;
   const cv = document.createElement('canvas'); cv.width = W; cv.height = H;
-  const c = cv.getContext('2d', { willReadFrequently: true }), R = new Rng(2026);
+  const c = cv.getContext('2d', { willReadFrequently: true }), R = new Rng(2026); c.scale(size / S, size / S);
   const at = (i, fn) => { c.save(); c.translate((i % 8) * S, Math.floor(i / 8) * S); c.beginPath(); c.rect(2, 2, S - 4, S - 4); c.clip(); fn(); c.restore(); };
   const leafShape = (x, y, l, w, a, col) => { c.save(); c.translate(x, y); c.rotate(a); c.fillStyle = col; c.beginPath(); c.moveTo(-l / 2, 0); c.quadraticCurveTo(0, -w, l / 2, 0); c.quadraticCurveTo(0, w, -l / 2, 0); c.fill(); c.restore(); };
   // leaves darken towards the inside of the clump, which reads as depth
@@ -52,17 +56,23 @@ export function buildFoliageAtlas() {
   at(L.railing, () => { c.fillStyle = '#34383b'; c.fillRect(0, 14, S, 14); c.fillRect(0, 222, S, 12); for (let q = 8; q < S; q += 24) c.fillRect(q, 0, 9, S); });
   at(L.picket, () => { c.fillStyle = '#c9c6bd'; c.fillRect(0, 74, S, 24); c.fillRect(0, 176, S, 24); for (let q = 4; q < S; q += 36) { c.fillStyle = '#f0eee7'; c.beginPath(); c.moveTo(q, S); c.lineTo(q, 34); c.lineTo(q + 12, 14); c.lineTo(q + 24, 34); c.lineTo(q + 24, S); c.fill(); } });
 
+  // scanned leaves and bark take the place of the drawn ones
+  if (treeKit.sheet) { const im = treeKit.sheet, q = im.naturalWidth / 8; c.imageSmoothingQuality = 'high'; for (const i of SCANNED) { const x = i % 8, y = Math.floor(i / 8); c.clearRect(x * S, y * S, S, S); c.drawImage(im, x * q, y * q, q, q, x * S, y * S, S, S); } }
+
+  if (treeKit.plants) { const im = treeKit.plants, q = im.naturalHeight; c.imageSmoothingQuality = 'high'; [L.grass, L.flowers, L.fern].forEach((i, k) => { const x = i % 8, y = Math.floor(i / 8); c.clearRect(x * S, y * S, S, S); c.drawImage(im, k * q, 0, q, q, x * S, y * S, S, S); }); }
+
   const data = c.getImageData(0, 0, W, H).data;
   // transparent pixels take their cell's average colour, or the mip chain
   // would pull black outlines around every leaf
-  for (let i = 0; i < 16; i++) bleed(data, (i % 8) * S, Math.floor(i / 8) * S);
+  for (let i = 0; i < 32; i++) if (i < 16 || i > 23) bleed(data, (i % 8) * size, Math.floor(i / 8) * size, size);
   const t = new THREE.DataTexture(new Uint8Array(data.buffer.slice(0)), W, H, THREE.RGBAFormat);
   t.colorSpace = THREE.SRGBColorSpace; t.generateMipmaps = true; t.minFilter = THREE.LinearMipmapLinearFilter; t.magFilter = THREE.LinearFilter; t.anisotropy = 4;
   t.needsUpdate = true;
   return t;
 }
 
-function bleed(d, x0, y0) {
+function bleed(d, x0, y0, S) {
+  const W = S * 8;
   let r = 0, g = 0, b = 0, n = 0;
   for (let y = 0; y < S; y++) for (let x = 0; x < S; x++) { const k = ((y0 + y) * W + x0 + x) * 4; if (d[k + 3] > 200) { r += d[k]; g += d[k + 1]; b += d[k + 2]; n++; } }
   if (!n) return;
@@ -73,7 +83,7 @@ function bleed(d, x0, y0) {
 // Draw each tree's full-detail model side on into the lower half of the atlas.
 // list: [{ geometry, width, height }] in impostor order.
 export function bakeImpostors(renderer, texture, list) {
-  const px = 512, rt = new THREE.WebGLRenderTarget(px, px, { depthBuffer: true });
+  const W = texture.image.width, S = W / 8, px = S * 2, rt = new THREE.WebGLRenderTarget(px, px, { depthBuffer: true });
   const mat = new THREE.MeshBasicMaterial({ map: texture, alphaTest: 0.35, vertexColors: true, side: THREE.DoubleSide, toneMapped: false, fog: false });
   const scene = new THREE.Scene(), mesh = new THREE.Mesh(new THREE.BufferGeometry(), mat);
   scene.add(mesh);
@@ -97,7 +107,7 @@ export function bakeImpostors(renderer, texture, list) {
       const edge = x < 2 || y < 2 || x > S - 3; // keep neighbours out of the mip chain
       if (a && !edge) { out[o] = lut[Math.round(r / a)]; out[o + 1] = lut[Math.round(g / a)]; out[o + 2] = lut[Math.round(b / a)]; out[o + 3] = Math.min(255, a * 70); } else out[o] = out[o + 1] = out[o + 2] = out[o + 3] = 0;
     }
-    bleed(out, x0, y0);
+    bleed(out, x0, y0, S);
   });
   renderer.setRenderTarget(prevT); renderer.setClearColor(prevC, prevA); renderer.shadowMap.autoUpdate = prevS;
   rt.dispose(); mat.dispose();

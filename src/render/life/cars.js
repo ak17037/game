@@ -6,6 +6,7 @@ import { pack } from '../pack.js';
 import { patch, after, swap } from '../surface/patch.js';
 import { MODELS } from '../../core/roam/life/traffic.js';
 import { LiveBatch, plainGeometry } from './batch.js';
+import { carKit, partOf, CABIN, surface } from '../trafficSkin.js';
 
 const len = (x, z) => Math.sqrt(x * x + z * z); // many times quicker than Math.hypot
 
@@ -30,18 +31,34 @@ vec3 trWheel( vec3 p ) { float s = sin( aCar.x ), c = cos( aCar.x ); p.yz = vec2
   });
 }
 
+// the cars of cars_v2.glb: the same, with a cabin behind the glass
+function newMaterial(wet, night) {
+  const m = new THREE.MeshStandardMaterial({ vertexColors: true, envMapIntensity: 0.95 }); m.name = 'traffic';
+  return patch(m, `traffic2-${night ? 1 : 0}`, (sh) => {
+    let v = `attribute vec4 aHub; attribute vec2 aCar; attribute vec4 aLamp; varying float tfPart, tfOwn, vGlow; varying vec3 tfP, tfD, tfCode; varying float tfTurn;
+vec3 trWheel( vec3 p ) { float s = sin( aCar.x ), c = cos( aCar.x ); p.yz = vec2( p.y * c - p.z * s, p.y * s + p.z * c ); s = sin( aCar.y * aHub.w ); c = cos( aCar.y * aHub.w ); p.xz = vec2( p.x * c + p.z * s, - p.x * s + p.z * c ); return p; }\n${sh.vertexShader}`;
+    v = swap(v, '#include <color_vertex>', `tfPart = floor( uv.x * 16.0 ); vColor = vec4( tfPart == 1.0 ? color * instanceColor : color, 1.0 );
+	vGlow = tfPart == 3.0 ? aLamp.w * 9.0 : tfPart == 4.0 ? aLamp.w * 0.8 + aLamp.x * 3.2 : tfPart == 5.0 ? aLamp.y * 3.0 : tfPart == 6.0 ? aLamp.z * 3.0 : 0.0;`);
+    v = after(v, '#include <beginnormal_vertex>', 'if ( aHub.y > 0.0 ) objectNormal = trWheel( objectNormal );');
+    sh.vertexShader = after(v, '#include <begin_vertex>', `if ( aHub.y > 0.0 ) transformed = trWheel( transformed - aHub.xyz ) + aHub.xyz;
+	tfTurn = clamp( aCar.y * 2.2, - 1.0, 1.0 ); tfP = position; tfCode = aHub.xzw; tfOwn = fract( instanceColor.r * 7.31 + instanceColor.b * 13.7 ); { vec3 c = cameraPosition - instanceMatrix[ 3 ].xyz; tfD = tfP - vec3( dot( c, instanceMatrix[ 0 ].xyz ), dot( c, instanceMatrix[ 1 ].xyz ), dot( c, instanceMatrix[ 2 ].xyz ) ); }`);
+    sh.fragmentShader = after(surface(`varying float tfPart, tfOwn, vGlow; varying vec3 tfP, tfD, tfCode; varying float tfTurn;\n${CABIN}\n${sh.fragmentShader}`, { wet, night, crew: 'vec2( 1.0, tfTurn )' }), '#include <emissivemap_fragment>', '	totalEmissiveRadiance += ( diffuseColor.rgb + vec3( 0.02 ) ) * vGlow;');
+  });
+}
+
 export class TrafficView {
   // gltf: assets/life/cars.glb; q: the quality level's `life`
   constructor(gltf, q, { night, wet, shadows }) {
-    this.q = q; this.night = night; this.group = new THREE.Group(); this.mat = material(wet); this.shadows = shadows?.castShadow ? shadows : null; const parts = {}; gltf.scene.traverse((o) => { if (o.isMesh) parts[o.name] = o; });
+    this.q = q; this.night = night; this.group = new THREE.Group(); const kit = carKit.meshes; this.mat = kit ? newMaterial(wet, night) : material(wet); this.twins = !!kit; this.shadows = shadows?.castShadow ? shadows : null; const parts = {}; if (kit) Object.assign(parts, kit); else gltf.scene.traverse((o) => { if (o.isMesh) parts[o.name] = o; });
     const cap = Math.ceil(q.cars * 1.6);
-    this.batches = MODELS.map((M) => [0, 1, 2].map((l) => {
-      const g = plainGeometry(parts[`${M.id}_${l}`]), n = g.attributes.position.count, U = g.attributes.uv, H = new Float32Array(n * 4);
-      for (let i = 0; i < n; i++) { const k = Math.floor((1 - U.getY(i)) * 8); /* glTF counts v from the top */ if (k) H.set([(k & 1 ? 1 : -1) * (M.width / 2 - 0.145), M.wheel, (k < 3 ? 1 : -1) * M.base / 2, k < 3 ? 1 : 0], i * 4); }
-      const smooth = g.attributes.normal; pack(g); if (!l) g.setAttribute('normal', smooth); /* bytes show as bands on a polished flank */ g.setAttribute('aHub', new THREE.BufferAttribute(H, 4)); const b = new LiveBatch(g, this.mat, l === 0 ? Math.min(cap, 24) : cap, LAYOUT, `traffic-${M.id}-${l}`); b.mesh.receiveShadow = true; b.mesh.renderOrder = -2; this.group.add(b.mesh); return b;
-    }));
+    // two designs for each size, one after the other
+    this.batches = (kit ? ['_a', '_b'] : ['']).flatMap((design) => MODELS.map((M) => [0, 1, 2].map((l) => {
+      const g = plainGeometry(parts[`${M.id}${design}_${l}`]), n = g.attributes.position.count, U = g.attributes.uv, H = new Float32Array(n * 4);
+      for (let i = 0; i < n; i++) { const k = Math.floor((1 - U.getY(i)) * 8); /* glTF counts v from the top */ if (k) H.set([(k & 1 ? 1 : -1) * (M.width / 2 - 0.145), M.wheel, (k < 3 ? 1 : -1) * M.base / 2, k < 3 ? 1 : 0], i * 4); else if (kit && partOf(U, i) === 2) { const c = g.attributes.color; H.set([c.getX(i), 0, c.getY(i), c.getZ(i)], i * 4); } } // glass: where the seats are
+      const smooth = g.attributes.normal; pack(g); if (!l) g.setAttribute('normal', smooth); /* bytes show as bands on a polished flank */ g.setAttribute('aHub', new THREE.BufferAttribute(H, 4)); const b = new LiveBatch(g, this.mat, l === 0 ? Math.min(cap, 24) : cap, LAYOUT, `traffic-${M.id}${design}-${l}`); b.mesh.receiveShadow = true; b.mesh.renderOrder = -2; this.group.add(b.mesh); return b;
+    })));
     // one simple shape throws the shadows of all of them, stretched to each car's size
-    if (this.shadows) { const g = plainGeometry(parts.crossover_2); g.deleteAttribute('uv'); g.deleteAttribute('color'); pack(g); g.computeBoundingBox(); const s = g.boundingBox.getSize(new THREE.Vector3()); this.shape = [1 / s.x, 1 / g.boundingBox.max.y, 1 / s.z]; this.caster = new LiveBatch(g, new THREE.MeshBasicMaterial({ colorWrite: false, depthWrite: false, shadowSide: THREE.DoubleSide /* it has no floor */ }), cap, { instanceMatrix: 16 }, 'traffic-shadow'); this.caster.mesh.castShadow = true; this.caster.mesh.customDepthMaterial = new THREE.MeshDepthMaterial({ colorWrite: false }); }
+    if (this.shadows) { const g = plainGeometry(kit ? parts.crossover_a_2 : parts.crossover_2); g.deleteAttribute('uv'); g.deleteAttribute('color'); pack(g); g.computeBoundingBox(); const s = g.boundingBox.getSize(new THREE.Vector3()); this.shape = [1 / s.x, 1 / g.boundingBox.max.y, 1 / s.z]; this.caster = new LiveBatch(g, new THREE.MeshBasicMaterial({ colorWrite: false, depthWrite: false, shadowSide: THREE.DoubleSide /* it has no floor */ }), cap, { instanceMatrix: 16 }, 'traffic-shadow'); this.caster.mesh.castShadow = true; this.caster.mesh.customDepthMaterial = new THREE.MeshDepthMaterial({ colorWrite: false }); }
     this.lod = [q.carLod[0], q.carLod[1]]; this.k = 1; this.count = 0; this.level = new Int8Array(cap); this.now = Array.from({ length: cap }, () => new Float32Array(16)); this.was = Array.from({ length: cap }, () => new Float32Array(16)); this.t = 0; this.slope = [0, 0];
     // boxes for the temporal pass (post/temporal.js): the nearest moving cars bring their own motion
     this.movers = Array.from({ length: q.movers }, () => ({ root: { visible: false, matrixWorld: new THREE.Matrix4() }, last: new THREE.Matrix4(), half: new THREE.Vector3(1, 0.8, 2.4), mid: new THREE.Vector3(0, 0.8, 0) })); this.near = [];
@@ -63,7 +80,7 @@ export class TrafficView {
       const inside = view.sees(c.x, c.z, 3.2, c.y + 2.4); if (d > far || (!inside && d > view.around)) { this.level[c.id] = 3; continue; }
       // a step of detail is only taken back 12 % closer in; behind the camera, for the mirrors, less will do
       const e = d * view.zoom, was = this.level[c.id]; let l = e < this.lod[0] * this.k * (was > 0 ? 0.88 : 1) ? 0 : e < this.lod[1] * this.k * (was > 1 ? 0.88 : 1) ? 1 : 2; if (!inside && l === 0) l = 1; this.level[c.id] = l;
-      let b = this.batches[c.kind][l], o = b.next(); if (o < 0) { b = this.batches[c.kind][1]; o = b.next(); if (o < 0) continue; }
+      const own = this.batches[c.kind + (this.twins && (c.id >> 2) & 1 ? MODELS.length : 0)]; let b = own[l], o = b.next(); if (o < 0) { b = own[1]; o = b.next(); if (o < 0) continue; }
       const a = b.data, p = PAINTS[c.paint % PAINTS.length], left = c.hazard || c.blink > 0 ? wink : 0, right = c.hazard || c.blink < 0 ? wink : 0; a.set(M, o); a[o + 16] = p[0]; a[o + 17] = p[1]; a[o + 18] = p[2]; a[o + 19] = c.spin; a[o + 20] = c.steer; a[o + 21] = c.brake; a[o + 22] = left; a[o + 23] = right; a[o + 24] = lamps; this.count++;
       if (inside && d < 75) { c.far = d; this.near.push(c); }
     }

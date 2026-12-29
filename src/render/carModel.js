@@ -4,6 +4,7 @@ import * as THREE from 'three';
 import { modelLoader, assetBase } from './loader.js';
 import { mergeByMaterial } from './merge.js';
 import { livery, carbon, radial, numberPlate } from './textures.js';
+import { loadGT, gtReady, buildGT } from './gtCar.js';
 import { SUPERCAR_ID, loadSupercar, supercarReady, buildSupercar } from './supercar.js';
 
 // detail levels: parts hidden on distant cars, and the panels that still cast shadows
@@ -432,7 +433,8 @@ export function loadCarModels(ids) {
   const base = assetBase(), loader = modelLoader();
   const jobs = [...new Set(ids)].filter((id) => !cache.has(id)).map((id) => {
     // the hypercar has its own detailed model; the simple one below is its fallback
-    const special = id === SUPERCAR_ID ? loadSupercar(loader, base) : Promise.resolve(false);
+    // (and should that fail to load, the one before it)
+    const special = id === SUPERCAR_ID ? loadGT().then((ok) => ok || loadSupercar(loader, base)) : Promise.resolve(false);
     const p = special.then((ok) => (ok ? null : loader.loadAsync(`${base}cars/${id}.glb`))).then((g) => {
       if (!g) { cache.set(id, { body: true }); return true; }
       const parts = {};
@@ -451,6 +453,7 @@ export const hasCarModel = (id) => { const p = cache.get(id); return !!(p && !p.
 
 export function buildCar(car, colors, number, opts = {}) {
   const parts = cache.get(car.id);
+  if (car.id === SUPERCAR_ID && gtReady()) return buildGT(car, colors, number, opts);
   if (car.id === SUPERCAR_ID && supercarReady()) return buildSupercar(car, colors, number, opts);
   if (parts && !parts.then && parts.body) return buildFromModel(car, parts, colors, number, opts);
   return buildProcedural(car, colors, number, opts);

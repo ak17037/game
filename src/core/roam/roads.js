@@ -12,14 +12,14 @@ const TAU = Math.PI * 2, COLS = 11, ROWS = 10, STEP = 2;
 const even = (v) => Math.round(v / 2) * 2;
 export const KERB = 0.10, ROUND = 3; // height of the pavement, radius of a street corner (m)
 // half: carriageway, walk: pavement beside it
-export const KIND = { highway: { half: 8.4, walk: 0 }, arterial: { half: 7.6, walk: 4.2 }, street: { half: 5.4, walk: 3.2 } };
-const RING = 150, BEND = 130; // distance of the highway from the grid, radius of its corners
+export const KIND = { highway: { half: 8.4, walk: 0 }, arterial: { half: 11.4, walk: 5.2 }, street: { half: 7.2, walk: 3.8 } };
+const RING = 380, BEND = 210; // distance of the highway from the grid, radius of its corners
 
 export class Roads {
   constructor(seed) {
     this.seed = seed; this.solids = new Solids(); this.halfW = KIND.highway.half; this.width = this.halfW * 2; this.ds = STEP; this.street = true; this.roam = true;
     const R = stream(seed, 'roam/streets');
-    const lines = (n) => { const v = [0], wide = []; for (let k = 0; k < n; k++) v.push(v[k] + even(R.range(106, 148))); const m = even(v[n] / 2); for (let k = 0; k <= n; k++) wide.push(k === 0 || k === n || k % 3 === 1 + (n & 1)); return [v.map((x) => x - m), wide]; };
+    const lines = (n) => { const v = [0], wide = []; for (let k = 0; k < n; k++) v.push(v[k] + even(R.range(138, 196))); const m = even(v[n] / 2); for (let k = 0; k <= n; k++) wide.push(k === 0 || k === n || k % 3 === 1 + (n & 1)); return [v.map((x) => x - m), wide]; };
     [this.xs, this.wideX] = lines(COLS); [this.zs, this.wideZ] = lines(ROWS);
     // the ground: long, gentle swells, never steeper than 3 %
     this.waves = [[2.6, 1500], [1.5, 820], [0.8, 430]].map(([a, l]) => { const d = R.next() * TAU, k = TAU / l; return [a, Math.cos(d) * k, Math.sin(d) * k, R.next() * TAU]; });

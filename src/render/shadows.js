@@ -33,9 +33,15 @@ const CAR = 0.75; // size of the cars' maps, as a share of the world's first two
 const SLACK = [0.24, 0.15, 0.12]; // how far a map's centre may lag behind, in half extents
 
 let patched = false;
-function patchChunks() {
+// quick: one filtered look-up per point instead of five. Its place in the filter changes
+// with every pixel and frame, and the temporal pass averages them into the same soft edge.
+function patchChunks(quick) {
   if (patched) return; patched = true;
   let c = THREE.ShaderChunk.shadowmap_pars_fragment;
+  if (quick) {
+    const a = c.indexOf('shadow = (\n'), b = c.indexOf(') * 0.2;', a); if (a < 0 || b < 0) throw new Error('three.js shadow filter has changed');
+    c = `${c.slice(0, a)}shadow = texture( shadowMap, vec3( shadowCoord.xy + vogelDiskSample( int( fract( phi * 7.31 ) * 5.0 ), 5, phi ) * radius, shadowCoord.z ) );${c.slice(b + 8)}`;
+  }
   c = c.replace('#define SUN_LIGHT_CASCADES 2', `#define SUN_LIGHT_CASCADES ${CASCADES}`);
   const from = c.indexOf('vec4 shadowWorldPosition = vec4( vSunShadowWorldPosition.xyz'), to = c.indexOf('return shadow;', from);
   if (from < 0 || to < 0) throw new Error('three.js shadow chunk has changed');
@@ -116,8 +122,8 @@ class CascadeView {
 }
 
 export class SunCascades {
-  constructor(renderer, level, { color, intensity, direction }) {
-    patchChunks();
+  constructor(renderer, level, { color, intensity, direction, quick = false }) {
+    patchChunks(quick);
     this.renderer = renderer; this.level = level;
     const light = this.light = new SunLight(color, intensity);
     this.dir = direction.clone().normalize();

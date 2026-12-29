@@ -659,7 +659,7 @@ function onImpact(e, speed, x, z) {
   const y = e.vehicle.y + 0.4;
   const n = Math.min(40, Math.round(speed * 2));
   for (let k = 0; k < n; k++) sparks.emit(x, y, z, (Math.random() - 0.5) * 10 + e.vehicle.vx * 0.4, Math.random() * 6, (Math.random() - 0.5) * 10 + e.vehicle.vz * 0.4, 0.22, 0.25 + Math.random() * 0.4, 1, 1, 0.55, 0.2, 0);
-  for (let k = 0; k < 6; k++) smoke.emit(x, y, z, (Math.random() - 0.5) * 2, 1, (Math.random() - 0.5) * 2, 1.2, 1.4, 0.35, 0.55, 0.55, 0.55, 2.5);
+  for (let k = 0; k < 6; k++) smoke.emit(x, y, z, (Math.random() - 0.5) * 2, 1, (Math.random() - 0.5) * 2, 1.0, 1.2, roam ? 0.14 : 0.35, 0.5, 0.49, 0.47, 2.2);
   // bits of bodywork, or rubber from a tyre wall
   const paint = new THREE.Color(e.color); for (let k = 0; k < Math.min(14, speed * 0.7); k++) { const own = Math.random() < 0.5, c = own ? [paint.r * 0.8, paint.g * 0.8, paint.b * 0.8] : [0.05, 0.055, 0.06]; debris.emit(x, y, z, (Math.random() - 0.5) * 7 + e.vehicle.vx * 0.3, 1.5 + Math.random() * 4.5, (Math.random() - 0.5) * 7 + e.vehicle.vz * 0.3, 0.02 + Math.random() * 0.055, 1.6 + Math.random() * 1.6, 1, ...c, 0, (Math.random() - 0.5) * 24); }
   if (e.isPlayer || camDist(x, z) < 60) audio.oneShot('impact', speed);
@@ -670,6 +670,10 @@ function onImpact(e, speed, x, z) {
 function updateLife(dt) {
   life.update(dt, rig.camera, race.player.vehicle); const E = life.traffic.events, m = rig.camera.matrixWorld.elements;
   for (const e of E) { const d = camDist(e.x, e.z); if (e.type === 'horn' && d < 90) { audio.hornPitch = e.pitch; audio.oneShot('horn', e.k / (1 + (d / 14) ** 2) ** 0.7, ((e.x - rig.camera.position.x) * m[0] + (e.z - rig.camera.position.z) * m[2]) / Math.max(d, 1)); } } E.length = 0;
+  for (const e of life.loose.events) if (camDist(e.x, e.z) < 80) { // something was knocked over: a clank, dust, chips
+    audio.oneShot('impact', Math.min(9, e.speed * Math.min(1, e.heavy / 120) * 0.6 + 1)); const y = race.player.vehicle.y + 0.35; if (e.post) for (let k = 0; k < 8; k++) sparks.emit(e.x, y, e.z, (Math.random() - 0.5) * 6, Math.random() * 4, (Math.random() - 0.5) * 6, 0.14, 0.3, 1, 1, 0.6, 0.2, 0);
+    for (let k = 0; k < 3; k++) smoke.emit(e.x, y, e.z, (Math.random() - 0.5) * 2, 0.8, (Math.random() - 0.5) * 2, 0.7, 0.9, 0.22, 0.5, 0.48, 0.45, 1.6); if (e.heavy > 40) flash = Math.max(flash, Math.min(0.2, e.speed * 0.008)); }
+  life.loose.events.length = 0;
 }
 
 function camDist(x, z) { const c = rig.camera.position; return Math.hypot(c.x - x, c.z - z); }

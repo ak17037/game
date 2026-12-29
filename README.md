@@ -102,7 +102,7 @@ Press `I` in a race for the numbers, `F3` for the cost of a frame (CPU, GPU, dra
 ### Free Roam
 
 `roam.html` is the race page (`src/pages/race.js`) without a race. The world seed lays out a city
-1.7 km across: a street grid with arterials, a highway loop with one tunnel, a park with a lake and
+2.5 km across: a street grid with arterials, a highway loop with one tunnel, a park with a lake and
 the sea on one side.
 
 | Part | Where |
@@ -127,6 +127,7 @@ three.js in it, so it can be checked without a browser; the drawing is separate.
 | People: stroll, wait at crossings, jump clear of the player's car | `src/core/roam/life/walkers.js` |
 | Cars on screen: one draw call per model and level of detail; wheels and lamps in the shader | `src/render/life/cars.js` |
 | People on screen: skeletons for the nearest, a texture of bone matrices for all others | `src/render/life/crowd.js` |
+| What gives way when hit: parked cars, lamps, signs, benches, young trees, each with its own mass and breaking speed | `src/core/roam/loose.js`, drawn by `src/render/life/loose.js` |
 | Budget, signal lamps, contact shadows, headlamp beams | `src/render/life/index.js` |
 
 How many there are follows from the quality level (`life` in `QUALITY`, `src/render/env.js`) and the
@@ -145,7 +146,7 @@ disk, the page has no traffic or people, as it has no Blender kit.
 Scenery density and Scenery distance in Settings apply to the city too. Opened from disk, the page
 builds chunks itself and does without the Blender kit and the tunnel.
 
-Part of the buildings come from the scene "drone City" by John C. (CC BY 3.0, see the Credits page).
+The bins, kiosks and signs come from the scene "drone City" by John C. (CC BY 3.0, see the Credits page).
 The source file is not in the repository: put it at `assets-src/drone-city.blend` to make the kit again.
 
 ```
@@ -165,6 +166,22 @@ node tools/cars/export_specs.mjs                                      # after ch
 blender -b --factory-startup -P tools/cars/build_cars.py -- --only apex
 blender -b --factory-startup -P tools/cars/build_cars.py -- --cockpits-only
 ```
+
+### Art made in Blender
+
+What stands on the road and beside it, in races and in Free Roam. Each script writes its file under
+`assets/`; sizes, pictures and known flaws are in `docs/assets/`. Without a file the game falls back
+to the simpler thing it had before.
+
+| Thing | Scripts | Notes |
+| --- | --- | --- |
+| Player's and rivals' car | `tools/blender/car_gt_v2/` | [car_gt_v2.md](docs/assets/car_gt_v2.md) |
+| Track, pits, stands | `tools/blender/track_kit/` | [track_kit.md](docs/assets/track_kit.md) |
+| Trees, spectators | `tools/blender/trees/`, `tools/blender/crowd/` | [trees_crowd.md](docs/assets/trees_crowd.md) |
+| Houses, shops, towers, street furniture | `tools/blender/city_kit/` | [city_kit.md](docs/assets/city_kit.md) |
+| Street cars, driving and parked | `tools/blender/traffic/` | [street_cars.md](docs/assets/street_cars.md) |
+| Pedestrians and drivers | `tools/blender/people/` | [people.md](docs/assets/people.md) |
+| Grass, flowers, ferns, horizon | `tools/blender/plants/`, `tools/blender/skyline/` | [plants_skyline.md](docs/assets/plants_skyline.md) |
 
 ### World assets
 

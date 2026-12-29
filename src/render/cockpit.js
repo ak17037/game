@@ -9,10 +9,16 @@ import { cockpitSkins, infoScreen } from './cockpitSkins.js';
 import { mirrorMaterial } from './reflections.js';
 import { modelLoader, assetBase } from './loader.js';
 import { patch, after } from './surface/patch.js';
+import { GT_ID, loadGT } from './gtCar.js';
 
 const cache = new Map(); // car id -> promise of the loaded scene, null without a model
 export function loadCockpit(id) {
   if (location.protocol === 'file:') return Promise.resolve(null);
+  // the GT car has its cabin in its own file, see gtCar.js; this one is for its stand-in
+  if (id === GT_ID && !cache.has(id)) cache.set(id, loadGT().then((ok) => { if (ok) return null; cache.delete(id); return loadCabin(id); }));
+  return loadCabin(id);
+}
+function loadCabin(id) {
   if (!cache.has(id)) cache.set(id, modelLoader().loadAsync(`${assetBase()}cars/${id}_cockpit.glb`).then((g) => g.scene).catch((err) => { console.warn('cockpit not loaded:', err?.message || err); return null; }));
   return cache.get(id);
 }
@@ -151,7 +157,7 @@ const AT = { gear: 0, speed: 1, rpm: 4, lap: 9, time: 12, pos: 18 };
 // The driver's display. Sending a redrawn canvas to the graphics card costs integrated
 // graphics 15 ms every time, so nothing is sent while driving: the characters and the
 // background are drawn on canvases once, and the shader picks what to show.
-class Display {
+export class Display {
   constructor(car, { units, accent, night }) {
     this.fresh = 0; this.last = '';
     this.mph = units === 'mph'; this.ev = car.engine.type === 'ev'; this.next = 0;
