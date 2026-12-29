@@ -3,6 +3,7 @@
 // is a tiny mirror with its own tilt, so it lights up only where the sun, a lamp or
 // the sky happens to line up with it, while the clearcoat above stays smooth.
 import * as THREE from 'three';
+import { aged } from './surface/ageing.js';
 
 export const PAINT_DEFAULTS = {
   baseColor: '#6a2bd6',
@@ -99,7 +100,7 @@ function pearlFor(base) {
 const CLEAN = 0.42;
 export function createCarPaint(params = {}, { map = null, aoMap = null, aoMapIntensity = 0.9, wear = null } = {}) {
   const P = { ...PAINT_DEFAULTS, ...params };
-  const mat = new THREE.MeshPhysicalMaterial({ map: map || wear?.map || null, aoMap, aoMapIntensity, envMapIntensity: 0.8, ...(wear ? { roughnessMap: wear.roughnessMap, clearcoatRoughnessMap: wear.roughnessMap } : null) });
+  const mat = new THREE.MeshPhysicalMaterial({ map: map || wear?.map || null, aoMap, aoMapIntensity, envMapIntensity: 0.68, ...(wear ? { roughnessMap: wear.roughnessMap, clearcoatRoughnessMap: wear.roughnessMap } : null) });
   mat.name = 'M_CarPaint';
   const u = { uFlakeDensity: { value: 0 }, uFlakeSize: { value: 0 }, uFlakeStrength: { value: 0 }, uPearl: { value: 0 }, uPearlColor: { value: new THREE.Color() } };
   mat.onBeforeCompile = (sh) => {
@@ -126,5 +127,5 @@ export function createCarPaint(params = {}, { map = null, aoMap = null, aoMapInt
     u.uPearlColor.value.copy(P.pearlColor ? srgb(P.pearlColor) : pearlFor(base)); mat.userData.pearl = u.uPearlColor.value;
     return mat;
   };
-  return mat.userData.setPaint({});
+  mat.userData.setPaint({}); return aged(mat);
 }

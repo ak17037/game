@@ -9,6 +9,7 @@ import { assetBase, modelLoader } from './loader.js';
 import { patch, after, worldPos } from './surface/patch.js';
 import { LAMP_PARS, lampUniforms } from './surface/lampMap.js';
 import { vertex } from './scenery/materials.js';
+import { AGE } from './surface/ageing.js';
 
 export const carKit = { meshes: null }; let loading = null;
 export function loadCars() {
@@ -20,7 +21,7 @@ export const partOf = (uv, i) => Math.floor(uv.getX(i) * 16);
 
 // p: place on the pane, d: line of sight, both with x to the left and z ahead; code: front
 // seats along the car (z + 3) / 6, lower window edge / 2, roof / 3 (1: closed load bay behind)
-export const CABIN = `
+export const CABIN = `${AGE}
 // somebody on a seat: head with hair, trunk, and (hands on the wheel) two arms. s: which side of the car
 float tfBall( vec3 p, vec3 d, vec3 c, vec3 r ) { vec3 o = ( p - c ) / r, e = d / r; float a = dot( e, e ), b = dot( o, e ), k = b * b - a * ( dot( o, o ) - 1.0 ); return k < 0.0 ? 1e3 : ( - b - sqrt( k ) ) / a; }
 void tfSit( vec3 p, vec3 d, float s, float zs, float belt, float own, float turn, bool drives, inout float t, inout vec3 c, inout float sky ) {
@@ -49,9 +50,9 @@ vec3 tfCabin( vec3 p, vec3 d, vec3 code, float own, vec2 crew, out float sky ) {
 }`;
 // what the parts are like; needs tfPart, tfP, tfD, tfCode, tfOwn; crew: see tfCabin. day: how bright the far window is
 export function surface(f, { wet, night, crew = 'vec2( 0.0 )' }) {
-  f = after(f, '#include <color_fragment>', `	float tfSky = 0.0; if ( tfPart > 1.5 && tfPart < 2.5 ) diffuseColor.rgb = tfCabin( tfP, normalize( tfD ), tfCode, tfOwn, ${crew}, tfSky ) * 0.8; else if ( tfPart > 0.5 && tfPart < 1.5 ) diffuseColor.rgb = mix( diffuseColor.rgb, vec3( 0.16, 0.14, 0.11 ), ( 1.0 - smoothstep( 0.22, 0.75, tfP.y ) ) * ( 0.10 + 0.30 * tfOwn * tfOwn ) ); // dust from the road`);
-  f = after(f, '#include <roughnessmap_fragment>', `	roughnessFactor = tfPart < 0.5 ? ${wet ? '0.5' : '0.75'} : tfPart < 1.5 ? 0.24 : tfPart < 2.5 ? 0.05 : tfPart < 6.5 ? 0.14 : tfPart < 7.5 ? 0.32 : tfPart < 8.5 ? 0.92 : 0.16;`);
-  f = after(f, '#include <metalnessmap_fragment>', '	metalnessFactor = tfPart > 6.5 && tfPart < 7.5 ? 0.8 : tfPart > 0.5 && tfPart < 1.5 ? 0.15 : 0.0;');
+  f = after(f, '#include <color_fragment>', `	float tfSky = 0.0, tfAge = 0.0, tfRough = 0.3, tfCoat = 1.0; if ( tfPart > 1.5 && tfPart < 2.5 ) diffuseColor.rgb = tfCabin( tfP, normalize( tfD ), tfCode, tfOwn, ${crew}, tfSky ) * 0.8; else if ( tfPart > 0.5 && tfPart < 1.5 ) { tfAge = 0.15 + 0.85 * smoothstep( 0.25, 1.0, fract( tfOwn * 7.7 + 0.13 ) ); vec3 n = normalize( cross( dFdx( tfP ), dFdy( tfP ) ) ); n *= sign( dot( n, - tfD ) ); float m = 0.0; tfRough = 0.28; tfCoat = agePaint( tfP + vec3( 0.0, 0.0, tfOwn * 40.0 ), n, 0.0, tfAge, diffuseColor.rgb, tfRough, m ); } // no two alike: some nearly new, some tired`);
+  f = after(f, '#include <roughnessmap_fragment>', `	roughnessFactor = tfPart < 0.5 ? ${wet ? '0.5' : '0.75'} : tfPart < 1.5 ? tfRough : tfPart < 2.5 ? 0.05 : tfPart < 6.5 ? 0.14 : tfPart < 7.5 ? 0.32 : tfPart < 8.5 ? 0.92 : 0.16;`);
+  f = after(f, '#include <metalnessmap_fragment>', '	metalnessFactor = tfPart > 6.5 && tfPart < 7.5 ? 0.8 : tfPart > 0.5 && tfPart < 1.5 ? 0.15 * tfCoat : 0.0;');
   return after(f, '#include <emissivemap_fragment>', `	totalEmissiveRadiance += tfSky * vec3( 0.52, 0.60, 0.66 ) * ${night ? '0.012' : wet ? '0.22' : '0.38'};`);
 }
 

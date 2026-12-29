@@ -1,7 +1,7 @@
 {
   "name": "horizon-run-desktop",
   "productName": "Horizon Run",
-  "version": "2.1.0",
+  "version": "2.2.0",
   "description": "Horizon Run as a Windows program, drawn by the fast graphics card",
   "private": true,
   "main": "main.cjs",

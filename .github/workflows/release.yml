@@ -1,0 +1,35 @@
+# Builds the Windows program from a version tag and puts the installer on the Releases page.
+# The text of the release is the message of the tag.
+name: Windows release
+on:
+  push:
+    tags: ['v*']
+permissions:
+  contents: write
+jobs:
+  installer:
+    runs-on: windows-latest
+    timeout-minutes: 40
+    defaults: { run: { shell: bash } }
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with: { node-version: 24 }
+      - name: The tag must name the version in both package files
+        run: |
+          v="${GITHUB_REF_NAME#v}"
+          [ "$v" = "$(node -p "require('./package.json').version")" ] && [ "$v" = "$(node -p "require('./desktop/package.json').version")" ]
+      - run: npm ci
+      - run: npm ci
+        working-directory: desktop
+      - run: npm run installer
+        working-directory: desktop
+        env: { CSC_IDENTITY_AUTO_DISCOVERY: 'false' }
+      - name: Publish
+        env: { GH_TOKEN: '${{ github.token }}' }
+        run: |
+          v="${GITHUB_REF_NAME#v}"; f="desktop/out/installer/Horizon-Run-Setup-$v.exe"
+          git fetch --force --depth=1 origin "refs/tags/$GITHUB_REF_NAME:refs/tags/$GITHUB_REF_NAME"
+          git tag -l --format='%(contents:body)' "$GITHUB_REF_NAME" > notes.md
+          printf '\nSHA-256: `%s`\n' "$(sha256sum "$f" | cut -d' ' -f1)" >> notes.md
+          gh release create "$GITHUB_REF_NAME" "$f" --verify-tag --title "Horizon Run $v for Windows" --notes-file notes.md

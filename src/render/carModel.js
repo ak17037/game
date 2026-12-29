@@ -1,5 +1,6 @@
 // Procedural race car: a lofted body built from cross-section keyframes with
 // real wheel-arch cut-outs, plus wheels, brakes, aero parts and lights.
+import { aged } from './surface/ageing.js';
 import * as THREE from 'three';
 import { modelLoader, assetBase } from './loader.js';
 import { mergeByMaterial } from './merge.js';
@@ -243,7 +244,7 @@ function buildProcedural(car, colors, number, opts = {}) {
 
   const tex = livery(colors.body, colors.accent, number, car.style);
   const mats = {
-    paint: new THREE.MeshPhysicalMaterial({ map: tex, metalness: 0.45, roughness: 0.3, clearcoat: 1, clearcoatRoughness: 0.05, envMapIntensity: 1.25 }),
+    paint: aged(new THREE.MeshPhysicalMaterial({ map: tex, metalness: 0.45, roughness: 0.3, clearcoat: 1, clearcoatRoughness: 0.05, envMapIntensity: 1 })),
     glass: new THREE.MeshPhysicalMaterial({ color: 0x0a0e12, metalness: 0.2, roughness: 0.03, clearcoat: 1, envMapIntensity: 1.8 }),
     dark: new THREE.MeshStandardMaterial({ color: 0x0e1012, roughness: 0.75, metalness: 0.15 }),
     carbon: new THREE.MeshPhysicalMaterial({ map: carbon(), roughness: 0.35, metalness: 0.35, clearcoat: 0.9, clearcoatRoughness: 0.1 }),
@@ -499,7 +500,7 @@ function buildFromModel(car, parts, colors, number, opts) {
   const accentHex = new THREE.Color(colors.accent).getHex();
   const suitColor = new THREE.Color(colors.body).multiplyScalar(0.8);
   const mats = {
-    paint: new THREE.MeshPhysicalMaterial({ map: tex, metalness: 0.4, roughness: 0.28, clearcoat: 1, clearcoatRoughness: 0.04, envMapIntensity: 1.35 }),
+    paint: aged(new THREE.MeshPhysicalMaterial({ map: tex, metalness: 0.4, roughness: 0.28, clearcoat: 1, clearcoatRoughness: 0.04, envMapIntensity: 1 })),
     glass: new THREE.MeshPhysicalMaterial({ color: 0x0b1118, metalness: 0.1, roughness: 0.02, clearcoat: 1, envMapIntensity: 2.0, transparent: true, opacity: 0.55, depthWrite: false }),
     dark: new THREE.MeshStandardMaterial({ color: 0x0c0d0f, roughness: 0.8, metalness: 0.1 }),
     black: new THREE.MeshStandardMaterial({ color: 0x17191c, roughness: 0.5, metalness: 0.2 }),

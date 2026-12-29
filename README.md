@@ -24,6 +24,10 @@ The program always draws on the fast graphics card; a browser on a laptop with t
 the slow one. It starts in full screen (F11 or Alt+Enter switches, Alt+F4 quits, `--windowed`
 starts in a window) and keeps its own saved game.
 
+To release a version: set it in `package.json` and `desktop/package.json`, commit, then push an
+annotated tag such as `v2.2.0`. GitHub builds the installer and puts it on the Releases page with
+the tag's message (`.github/workflows/release.yml`).
+
 ## Pages
 
 | Page | What it is |
