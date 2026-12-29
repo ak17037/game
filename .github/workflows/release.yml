@@ -12,7 +12,8 @@ jobs:
     timeout-minutes: 40
     defaults: { run: { shell: bash } }
     steps:
-      - uses: actions/checkout@v4
+      # (not actions/checkout: it cannot fetch a repository with SHA-256 object names)
+      - run: git -c core.autocrlf=false clone --depth 1 --branch "$GITHUB_REF_NAME" "https://github.com/$GITHUB_REPOSITORY" .
       - uses: actions/setup-node@v4
         with: { node-version: 24 }
       - name: The tag must name the version in both package files
@@ -26,10 +27,9 @@ jobs:
         working-directory: desktop
         env: { CSC_IDENTITY_AUTO_DISCOVERY: 'false' }
       - name: Publish
-        env: { GH_TOKEN: '${{ github.token }}' }
+        env: { GH_TOKEN: '${{ github.token }}', GH_REPO: '${{ github.repository }}' }
         run: |
           v="${GITHUB_REF_NAME#v}"; f="desktop/out/installer/Horizon-Run-Setup-$v.exe"
-          git fetch --force --depth=1 origin "refs/tags/$GITHUB_REF_NAME:refs/tags/$GITHUB_REF_NAME"
           git tag -l --format='%(contents:body)' "$GITHUB_REF_NAME" > notes.md
           printf '\nSHA-256: `%s`\n' "$(sha256sum "$f" | cut -d' ' -f1)" >> notes.md
           gh release create "$GITHUB_REF_NAME" "$f" --verify-tag --title "Horizon Run $v for Windows" --notes-file notes.md
