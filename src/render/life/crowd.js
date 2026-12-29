@@ -87,12 +87,18 @@ export class CrowdView {
     // the nearest get a skeleton; one that has it keeps it until someone is clearly closer
     near.sort((a, b) => a.away - (a.actor ? 1.5 : 0) - b.away + (b.actor ? 1.5 : 0)); near.length = Math.min(near.length, this.actors.length); for (const a of this.actors) if (a.who && !near.includes(a.who)) { a.who.actor = null; a.who = null; a.root.visible = false; } for (const p of near) if (!p.actor) { const a = this.actors.find((x) => !x.who); if (a) { a.who = p; p.actor = a; a.mesh.geometry = this.shapes[this.kind(p)]; } }
     for (const p of walkers.people) {
-      if (!p.on || p.away === undefined || len(p.x - view.x, p.z - view.z) > far) continue; const s = Math.sin(p.yaw), c = Math.cos(p.yaw), k = p.tall, ra = this.row(p.now, p.nowAt), rb = this.row(p.then, p.thenAt); M[0] = c * k; M[1] = 0; M[2] = -s * k; M[3] = 0; M[4] = 0; M[5] = k; M[6] = 0; M[7] = 0; M[8] = s * k; M[9] = 0; M[10] = c * k; M[11] = 0; M[12] = p.x; M[13] = p.y; M[14] = p.z; M[15] = 1;
+      if (!p.on || p.away === undefined || len(p.x - view.x, p.z - view.z) > far) continue; const s = Math.sin(p.yaw), c = Math.cos(p.yaw), k = p.tall, ra = this.row(p.now, p.nowAt), rb = this.row(p.then, p.thenAt); M[0] = c * k; M[1] = 0; M[2] = -s * k; M[3] = 0; M[4] = 0; M[5] = k; M[6] = 0; M[7] = 0; M[8] = s * k; M[9] = 0; M[10] = c * k; M[11] = 0; M[12] = p.x; M[13] = p.y; M[14] = p.z; M[15] = 1; if (p.body) this.lean(p, M);
       if (p.casting) { const o = this.caster.next(); if (o >= 0) { const a = this.caster.data; a.set(M, o); a[o + 16] = Math.floor(ra); a[o + 17] = Math.floor(rb); a[o + 18] = p.share; } }
       if (!p.show) continue; this.count++; if (p.actor) { this.act(p, M); continue; }
       const e = p.away * view.zoom, was = this.level[p.id]; let l = e < l0 * (was > 0 ? 0.88 : 1) ? 0 : e < l1 * (was > 1 ? 0.88 : 1) ? 1 : 2; this.level[p.id] = l; const kind = this.kind(p); let b = this.batches[kind][l], o = b.next(); if (o < 0) { b = this.batches[kind][1]; o = b.next(); if (o < 0) continue; } const a = b.data; a.set(M, o); a[o + 16] = p.dress[0] + this.phone(p); a[o + 17] = p.dress[1]; a[o + 18] = p.dress[2]; a[o + 19] = p.dress[3]; a[o + 20] = l > 1 ? Math.floor(ra) : ra; a[o + 21] = l > 1 ? Math.floor(rb) : rb; a[o + 22] = p.share;
     }
     for (const m of this.batches) for (const b of m) b.end(); this.caster?.end();
+  }
+  // somebody a car has hit: turned about their middle, over the way they were thrown
+  lean(p, M) {
+    const b = p.body, c = Math.cos(b.tip), s = Math.sin(b.tip), ax = Math.cos(b.dir), az = -Math.sin(b.dir), k = 1 - c; // the axis lies level, across the throw
+    for (let i = 0; i < 12; i += 4) { const x = M[i], y = M[i + 1], z = M[i + 2], d = (ax * x + az * z) * k; M[i] = x * c - az * y * s + ax * d; M[i + 1] = y * c + (az * x - ax * z) * s; M[i + 2] = z * c + ax * y * s + az * d; }
+    M[12] = b.x - M[4] / p.tall * b.h; M[13] = b.y - M[5] / p.tall * b.h; M[14] = b.z - M[6] / p.tall * b.h;
   }
   kind(p) { return this.fresh ? p.id % 12 : p.kind; }
   phone(p) { return this.fresh && PHONES.has(p.share > 0.5 ? p.now : p.then) ? 0.5 : 0; }

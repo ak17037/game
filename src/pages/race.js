@@ -1,6 +1,7 @@
 // Race page: builds the circuit, cars and environment, runs the fixed-step
 // simulation, and draws everything with interpolation between physics steps.
 import * as THREE from 'three';
+import { copilot } from '../core/copilot.js';
 import { load, save, currentSetup, formatTime, recordKey } from '../core/store.js';
 import { trackById, carById, POINTS, COMPOUNDS, WEATHER, TIMES, MODES } from '../core/data.js';
 import { Track, SURF } from '../core/track.js';
@@ -107,7 +108,7 @@ let skids, smoke, sparks, spray, rain, ghost = null, lineMesh = null;
 let paused = false, finished = false, started = false, finishScheduled = false;
 let flash = 0;
 let fxScene = null, steam = null, motes = null, haze = null, motion = null, flames = null, photo = null, drops = null, debris = null, carPics = null, fleet = null, fleetAt = [], life = null, pacer = null, dev = null;
-const assistState = {};
+const assistState = {}, pilotState = {};
 
 async function init() {
   document.getElementById('evTitle').textContent = roam ? `Free Roam · ${cityName(worldSeed)}` : `${trackDef.name} · ${MODES[mode].name}`;
@@ -490,7 +491,7 @@ function bindInput() {
   });
   input.on('reset', () => {
     const e = race.player;
-    if (race.phase === 'green' && !e.pitState && !e.finished && e.vehicle.speed < 8) race.recoverCar(e);
+    if (race.phase === 'green' && !e.pitState && !e.finished && (roam || e.vehicle.speed < 8)) race.recoverCar(e);
   });
   input.on('drs', () => { const v = pv(); if (v.drsAvailable) v.drsOpen = !v.drsOpen; });
   input.on('mute', () => { const m = audio.toggleMute(); race.message(m ? 'Audio muted' : 'Audio on', 'info'); });
@@ -849,13 +850,18 @@ function frame(now) {
       race.message(`Holding 60 fps: ${env.dyn.shed.join(', ')} reduced. A lower preset in Settings runs smoother on this graphics card.`, 'info');
     }
   }
-  const t0 = performance.now(); tick(clamp(dt, 0, 0.05), now);
+  const t0 = performance.now(); try { tick(clamp(dt, 0, 0.05), now); } catch (err) { stumble(err); }
   const cpu = performance.now() - t0; cpuMs += (cpu - cpuMs) * 0.08; dev.frame(dt * 1000, cpu, now);
 }
 
+// One frame that fails must not stop the game: say it once in the console, put right what is
+// not a number any more and go on with the next.
+let stumbles = 0;
+function stumble(err) { if (stumbles++ < 5) console.error(err); race.mend(); race.events.length = 0; race.acc = 0; }
+
 function simulate(dt) {
   const pv = race.player.vehicle;
-  input.update(dt, pv.speed);
+  input.update(dt, pv.speed, !!pv.opts.arcade);
   // controller rumble: kerbs, grass and gravel, and locking or spinning tyres
   if (input.analog && input.pad) {
     let kerb = 0, rough = 0, slip = 0;
@@ -867,11 +873,11 @@ function simulate(dt) {
   }
   const raw = input.raw;
   race.update(dt, (v, sdt, r) => {
-    driverAssist(v, raw, sdt, settings, assistState);
+    driverAssist(v, copilot(v, raw, track, sdt, pilotState), sdt, settings, assistState);
     // on the grid the car is held on the clutch unless the driver lets it creep forward
     if ((r.phase === 'grid' || r.phase === 'lights') && raw.throttle < 0.05) v.controls.brake = Math.max(v.controls.brake, 1);
   });
-  race.frame(dt);
+  race.mend(); race.frame(dt);
   raceEvents();
   wallT += dt;
   if (race.done && !finishScheduled) { finishScheduled = true; setTimeout(finishRace, race.timeTrial ? 2500 : 1500); }

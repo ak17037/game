@@ -88,7 +88,7 @@ export class Traffic {
   // player: the vehicle, or null
   update(dt, player, seen) {
     this.time += dt; this.frame++; if (this.time > CYCLE * 1000) this.time -= CYCLE * 1000;
-    const P = player, O = this.obstacles; O.length = 0; if (P) O.push(P); for (const c of this.cars) if (c.on && c.state !== 'drive') O.push(c); if (this.loose) for (const b of this.loose.bodies) if (b.car) O.push(b);
+    const P = player, O = this.obstacles; O.length = 0; if (P) O.push(P); for (const c of this.cars) if (c.on && c.state !== 'drive') O.push(c); if (this.loose) for (const b of this.loose.bodies) if (b.car) O.push(b); for (const p of this.lying || []) O.push(p);
     this.close.length = 0;
     for (const c of this.cars) {
       if (!c.on) continue; const d = P ? len(c.x - P.x, c.z - P.z) : 1e9; c.d = d; if (d < 26) this.close.push(c); c.seen = seen(c.x, c.z, 3.4);
@@ -226,7 +226,7 @@ export class Traffic {
   }
   // after the slide: get going again, or stay and blink
   shaken(c, dt) {
-    c.y = this.city.height(c.x, c.z); c.brake = 1; c.hazard = c.hurt > 1.5; c.pitch *= 0.95; c.roll *= 0.95; c.steer *= 0.96; const still = c.vx === 0 && c.vz === 0; if (!still) { c.rest = 0; return; } c.rest += dt;
+    c.y = this.city.drive(c.x, c.z); c.brake = 1; c.hazard = c.hurt > 1.5; c.pitch *= 0.95; c.roll *= 0.95; c.steer *= 0.96; const still = c.vx === 0 && c.vz === 0; if (!still) { c.rest = 0; return; } c.rest += dt;
     if (c.state === 'hit' && c.rest > 0.3) { c.state = 'wreck'; this.vacate(c); }
     if (c.rest > (c.hurt < 2 ? 0.8 : 2.6) && c.hurt < 9 && c.rest < 30) this.rejoin(c); if (c.rest > 25 || (c.rest > 6 && !c.seen)) c.gone = 1;
   }

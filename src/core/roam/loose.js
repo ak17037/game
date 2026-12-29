@@ -38,7 +38,7 @@ export class Loose {
     const it = chunk.items, o = k * STRIDE, p = it[o], pr = this.city.protos[p], sx = it[o + 5], sy = it[o + 6], sz = it[o + 7], yaw = it[o + 4]; this.city.solids.off(i); this.onWake?.(chunk, k);
     const b = { proto: p, car: false, mass: K.mass * sx * sy * sz, x: it[o + 1], y: it[o + 2], z: it[o + 3], scale: [sx, sy, sz], color: [it[o + 10], it[o + 11], it[o + 12]], cell: [it[o + 13], it[o + 14]], yaw0: yaw, asleep: false, still: 0, seen: true, age: 0, id: this.first++ };
     if (K.car) { // its nose is local +x; vehicles point along +z
-      b.car = { dims: { length: pr.w, width: pr.d } }; b.yaw = yaw + Math.PI / 2; b.vx = b.vz = b.r = 0; b.p = { yawRadius: pr.w * 0.29 }; b.state = 'wreck'; b.on = true; b.M = { length: pr.w, width: pr.d, height: pr.h }; b.y = this.city.height(b.x, b.z);
+      b.car = { dims: { length: pr.w, width: pr.d } }; b.yaw = yaw + Math.PI / 2; b.vx = b.vz = b.r = 0; b.p = { yawRadius: pr.w * 0.29 }; b.state = 'wreck'; b.on = true; b.M = { length: pr.w, width: pr.d, height: pr.h }; b.y = this.city.drive(b.x, b.z);
     } else {
       // a box round its middle: posts are as thin as they stand, not as wide as their arm
       const post = pr.kind === 'lamp' || pr.kind === 'sign' && pr.id !== 'busStop' || pr.kind === 'pole' || pr.kind === 'tree', h = pr.h * sy, w = post ? 0.16 : pr.w * sx / 2, d = post ? 0.16 : pr.d * sz / 2; b.half = [w, h / 2, d]; b.post = post; b.y += h / 2;
@@ -76,9 +76,10 @@ export class Loose {
   }
 
   // a parked car, in gear with the handbrake on: it slides and scrubs to a stop
+  // (while it only turns on the spot its speed is 0: never divide by that)
   roll(b, dt, out) {
-    const s = Math.sin(b.yaw), q = Math.cos(b.yaw); let f = b.vx * s + b.vz * q, l = b.vx * q - b.vz * s; const v = len(f, l); if (v < 0.1 && Math.abs(b.r) < 0.06) { b.vx = b.vz = b.r = 0; b.still += dt; if (b.still > 0.5) b.asleep = true; return; } b.still = 0;
-    const lose = (x, a) => (Math.abs(x) <= a * dt ? 0 : x - Math.sign(x) * a * dt); f = lose(f, 4.6 * Math.max(0.35, Math.abs(f) / v)); l = lose(l, 7.2 * Math.max(0.35, Math.abs(l) / v)); b.r = lose(b.r, 3.2); b.vx = f * s + l * q; b.vz = f * q - l * s; b.x += b.vx * dt; b.z += b.vz * dt; b.yaw = (b.yaw + b.r * dt) % TAU; b.y = this.city.height(b.x, b.z);
+    const s = Math.sin(b.yaw), q = Math.cos(b.yaw); let f = b.vx * s + b.vz * q, l = b.vx * q - b.vz * s; const v = len(f, l), way = Math.max(v, 0.1); if (v < 0.1 && Math.abs(b.r) < 0.06) { b.vx = b.vz = b.r = 0; b.still += dt; if (b.still > 0.5) b.asleep = true; return; } b.still = 0;
+    const lose = (x, a) => (Math.abs(x) <= a * dt ? 0 : x - Math.sign(x) * a * dt); f = lose(f, 4.6 * Math.max(0.35, Math.abs(f) / way)); l = lose(l, 7.2 * Math.max(0.35, Math.abs(l) / way)); b.r = lose(b.r, 3.2); b.vx = f * s + l * q; b.vz = f * q - l * s; b.x += b.vx * dt; b.z += b.vz * dt; b.yaw = (b.yaw + b.r * dt) % TAU; b.y = this.city.drive(b.x, b.z);
     if (v > 0.4) {
       const K = this.K; K.length = 0; this.city.solids.contacts(b, K); let fast = 0; for (const k of K) { b.x += k.nx * k.depth * 0.6; b.z += k.nz * k.depth * 0.6; const rx = k.x - b.x, rz = k.z - b.z, vn = (b.vx + b.r * rz) * k.nx + (b.vz - b.r * rx) * k.nz; if (vn < 0) { const rn = rz * k.nx - rx * k.nz, I = b.mass * b.p.yawRadius ** 2, j = -1.15 * vn / (1 / b.mass + rn * rn / I) / K.length; b.vx += k.nx * j / b.mass; b.vz += k.nz * j / b.mass; b.r += rn * j / I; fast = Math.max(fast, -vn); } } if (fast > 2) out.push({ type: 'contact', speed: fast, x: K[0].x, z: K[0].z, player: false });
       for (const o of this.bodies) if (o !== b && o.car && (o.x - b.x) ** 2 + (o.z - b.z) ** 2 < 40) { const h = obb(b, o); if (h) { resolve(b, o, h); o.asleep = false; o.still = 0; } }
@@ -88,7 +89,7 @@ export class Loose {
   // a box in the air and on the ground: corners below the ground push back and rub
   tumble(b, dt) {
     const v = b.v, w = b.w, q = b.q, H = b.half; b.age += dt; v[1] -= G * dt; b.x += v[0] * dt; b.y += v[1] * dt; b.z += v[2] * dt; { const [x, y, z, s] = q, h = dt / 2; q[0] += h * (w[0] * s + w[1] * z - w[2] * y); q[1] += h * (w[1] * s + w[2] * x - w[0] * z); q[2] += h * (w[2] * s + w[0] * y - w[1] * x); q[3] += h * (-w[0] * x - w[1] * y - w[2] * z); const l = 1 / Math.hypot(q[0], q[1], q[2], q[3]); for (let i = 0; i < 4; i++) q[i] *= l; }
-    const [x, y, z, s] = q, R = [1 - 2 * (y * y + z * z), 2 * (x * y - z * s), 2 * (x * z + y * s), 2 * (x * y + z * s), 1 - 2 * (x * x + z * z), 2 * (y * z - x * s), 2 * (x * z - y * s), 2 * (y * z + x * s), 1 - 2 * (x * x + y * y)], ground = this.city.height(b.x, b.z) + this.up(b.x, b.z); let deep = 0, touch = 0;
+    const [x, y, z, s] = q, R = [1 - 2 * (y * y + z * z), 2 * (x * y - z * s), 2 * (x * z + y * s), 2 * (x * y + z * s), 1 - 2 * (x * x + z * z), 2 * (y * z - x * s), 2 * (x * z - y * s), 2 * (y * z + x * s), 1 - 2 * (x * x + y * y)], ground = this.city.drive(b.x, b.z) + this.up(b.x, b.z); let deep = 0, touch = 0;
     const I = (a) => { const lx = R[0] * a[0] + R[3] * a[1] + R[6] * a[2], ly = R[1] * a[0] + R[4] * a[1] + R[7] * a[2], lz = R[2] * a[0] + R[5] * a[1] + R[8] * a[2], X = lx * b.inv[0], Y = ly * b.inv[1], Z = lz * b.inv[2]; return [R[0] * X + R[1] * Y + R[2] * Z, R[3] * X + R[4] * Y + R[5] * Z, R[6] * X + R[7] * Y + R[8] * Z]; };
     const hit = (r, n) => { // one impulse at r along n, with friction
       const u = [v[0] + w[1] * r[2] - w[2] * r[1], v[1] + w[2] * r[0] - w[0] * r[2], v[2] + w[0] * r[1] - w[1] * r[0]], un = u[0] * n[0] + u[1] * n[1] + u[2] * n[2]; if (un >= 0) return; const push = (d, j) => { v[0] += d[0] * j / b.mass; v[1] += d[1] * j / b.mass; v[2] += d[2] * j / b.mass; const t = I([r[1] * d[2] - r[2] * d[1], r[2] * d[0] - r[0] * d[2], r[0] * d[1] - r[1] * d[0]]); w[0] += t[0] * j; w[1] += t[1] * j; w[2] += t[2] * j; }, k = (d) => { const c = [r[1] * d[2] - r[2] * d[1], r[2] * d[0] - r[0] * d[2], r[0] * d[1] - r[1] * d[0]], t = I(c); return 1 / b.mass + c[0] * t[0] + c[1] * t[1] + c[2] * t[2]; };

@@ -135,7 +135,7 @@ export class Roads {
     if (best.loop) { i = r.i; t = ((x - this.px[i]) * this.tx[i] + (z - this.pz[i]) * this.tz[i]) / STEP; if (t < 0) { i = i ? i - 1 : this.loopN - 1; t += 1; } t = Math.max(0, Math.min(1, t)); }
     else { const a = Math.max(0, Math.min(best.len, (x - best.ax) * best.tx + (z - best.az) * best.tz)) / STEP, k = Math.min(best.n - 1, Math.floor(a)); i = best.i0 + k; t = a - k; }
     const j = i + 1, cx = this.px[i] + (this.px[j] - this.px[i]) * t, cz = this.pz[i] + (this.pz[j] - this.pz[i]) * t;
-    out.i = i; out.t = t; out.s = (i + t) * STEP; out.y = this.height(x, z); out.grade = this.grade[i];
+    out.i = i; out.t = t; out.s = (i + t) * STEP; out.y = this.drive ? this.drive(x, z) : this.height(x, z); out.grade = this.grade[i];
     out.lat = (x - cx) * (this.nx[i] + (this.nx[j] - this.nx[i]) * t) + (z - cz) * (this.nz[i] + (this.nz[j] - this.nz[i]) * t); return out;
   }
   globalNearest(x, z) { const q = this.project(x, z, -1, {}); return { i: q.i, d: Math.abs(q.lat) }; }

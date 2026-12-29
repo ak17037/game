@@ -16,7 +16,7 @@ export const PHONES = new Set([M.idle_phone, M.idle_film, M.walk_phone]);
 // how someone does what the simulation asks for (clip 0 idle, 1 walk, 2 run). The same person
 // always answers alike; ana carries a bag in the left hand and keeps to one-handed movements
 export function moveFor(p, clip) {
-  const h = (p.id * 7 + 3) % 42, bag = p.id % 12 === 0;
+  if (p.body) return p.body.down ? M.idle : M.run_panic; const h = (p.id * 7 + 3) % 42, bag = p.id % 12 === 0;
   if (clip === 2) return p.state === 'flee' && h % 3 && !bag ? M.run_panic : M.run;
   if (clip === 1) { const w = WALK[h % 7]; return bag && w === M.walk_pocket ? M.walk : w; }
   if (p.state === 'stare' && h % 2 && !bag) return M.idle_film; const i = IDLE[h % 6]; return bag && i !== M.idle_phone ? M.idle : i;

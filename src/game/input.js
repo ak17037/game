@@ -66,7 +66,8 @@ export class Input {
     act.playEffect('dual-rumble', { duration: ms, strongMagnitude: clamp(strong, 0, 1), weakMagnitude: clamp(weak, 0, 1) }).catch(() => {});
   }
 
-  update(dt, speed) {
+  // easy: Simple physics, where the car cannot fishtail and a key may act at once
+  update(dt, speed, easy = false) {
     const s = this.settings;
     const pads = navigator.getGamepads ? navigator.getGamepads() : [];
     const pad = pads && Array.from(pads).find((p) => p && p.connected);
@@ -109,8 +110,8 @@ export class Input {
       const vk = clamp((speed - 8) / 40, 0, 1);
       const sens = s.sensitivity || 1;
       const k = this.kbSteer || 0;
-      const knee = 1 - 0.68 * vk; // where the quick stage ends
-      const quick = 7 * sens, slow = (7 - 6.1 * vk) * sens;
+      const knee = 1 - (easy ? 0.36 : 0.68) * vk; // where the quick stage ends
+      const quick = 7 * sens, slow = (7 - (easy ? 4 : 6.1) * vk) * sens;
       const centre = 10 - 3 * vk;
       if (target === 0) this.kbSteer = approach(k, 0, centre, centre, dt);
       else if (k !== 0 && Math.sign(target) !== Math.sign(k)) this.kbSteer = approach(k, 0, centre + quick, centre + quick, dt);

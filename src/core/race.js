@@ -112,6 +112,17 @@ export class Race {
 
   get alpha() { return this.acc / PHYS_DT; }
 
+  // Whatever goes wrong in a crash, the game goes on: a car whose place is no longer a number
+  // goes back to where it last stood well.
+  mend() {
+    for (const e of this.entries) {
+      const v = e.vehicle, ok = Number.isFinite(v.x + v.y + v.z + v.yaw + v.vx + v.vz + v.r), k = e.safe ??= {};
+      if (ok) { k.x = v.x; k.y = v.y; k.z = v.z; k.yaw = v.yaw; continue; }
+      if (!Number.isFinite(k.x)) continue; v.place(k.x, k.z, k.yaw, k.y); v.steerAngle = 0; v.axF = v.ayL = 0; v.speed = v.u = v.v = 0; for (const w of v.wheels) { w.slip = w.slipV = 0; if (!Number.isFinite(w.rot)) w.rot = 0; if (!Number.isFinite(w.temp)) w.temp = 85; }
+    }
+    this.life?.mend?.();
+  }
+
   fixedStep(dt, playerDrive) {
     // keep the previous pose so the renderer can interpolate between steps
     for (const e of this.entries) {
@@ -563,7 +574,7 @@ export function obb(A, B) {
     const rb = b.hl * Math.abs(b.f[0] * ax[0] + b.f[1] * ax[1]) + b.hw * Math.abs(b.l[0] * ax[0] + b.l[1] * ax[1]);
     const dist = d[0] * ax[0] + d[1] * ax[1];
     const pen = ra + rb - Math.abs(dist);
-    if (pen <= 0) return null;
+    if (!(pen > 0)) return null; // (also when a place is not a number)
     if (pen < minPen) { minPen = pen; nrm = dist < 0 ? [-ax[0], -ax[1]] : [ax[0], ax[1]]; }
   }
   // contact point: deepest corner of B into A (or vice versa)

@@ -63,6 +63,18 @@ export class City extends Roads {
     return h;
   }
 
+  // What a wheel stands on: the streets, and beyond them the land as it is drawn, which has
+  // hills of its own. Under the hill of the tunnel it is the road.
+  drive(x, z) {
+    const h = this.height(x, z), g = this.ground; if (!g) return h;
+    if (this.inGrid(x, z)) { const d = this.lakeAt(x, z); if (d > 2.2) return h; const t = Math.max(0, Math.min(1, (d - 1.7) / 0.5)), l = Math.min(h, g.height(x, z)); return l + (h - l) * t * t * (3 - 2 * t); }
+    const near = this.ringAt(x, z), i = near.i; if (i >= 0 && this.tunnel[i] && near.d < 14) return h;
+    const e = this.edge(x, z).d; if (e < 1.5) return h; const l = g.height(x, z), t = Math.min(1, (e - 1.5) / 6), k = t * t * (3 - 2 * t); return Math.max(h + (l - h) * k, Math.min(l, h + 0.02));
+  }
+  slope(x, z) { if (!this.ground || this.inGrid(x, z) && this.lakeAt(x, z) > 2.2) return super.slope(x, z); const e = 1.3, l = this.lie ??= [0, 0]; l[0] = (this.drive(x + e, z) - this.drive(x - e, z)) / (2 * e); l[1] = (this.drive(x, z + e) - this.drive(x, z - e)) / (2 * e); return l; }
+  // in the lake or the sea so deep that the car would drown, or past the end of the land
+  drowned(x, z) { const y = this.drive(x, z), b = this.bounds, m = b.size / 2 + 640; return y < WATER - 0.7 || (this.lakeAt(x, z) < 1.15 && y < this.lake.level - 0.75) || Math.abs(x - b.cx) > m || Math.abs(z - b.cz) > m; }
+
   // ------------------------------------------------------------ the plan
   // protos: [{ id, kind, tags, w, d, h, front, spread }], ground: GroundGrid of the drawn land
   furnish(protos, ground, budget) {

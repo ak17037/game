@@ -608,7 +608,7 @@ export class Vehicle {
     if (o.arcade) this.arcade(dt, mass);
     this.x += this.vx * dt; this.z += this.vz * dt;
     this.yaw += this.r * dt;
-    this.y = lerp(this.y, q.y, clamp(dt * 20, 0, 1));
+    this.y = Math.max(lerp(this.y, q.y, clamp(dt * 20, 0, 1)), q.y - 0.06); // never into a rising slope
 
     // felt accelerations (body frame) feed next step's load transfer
     const ax = axw * fx + azw * fz, ay = axw * lx + azw * lz;
@@ -640,7 +640,8 @@ export class Vehicle {
     for (let i = 0; i < 4; i++) surf += SURFACES[SURF_NAMES[w[i].surface]].mu;
     surf = Math.min(1, surf / 4);
     const aero = 1 + 0.5 * AIR_DENSITY * (p.clF + p.clR + p.floor * 0.6) * speed * speed / (this.mass * G);
-    return (this.opts.street ? 0.74 : 1) * ARCADE_GRIP * p.compound.mu * p.gripScale * G * aero * surf * (1 - this.opts.wet * 0.25);
+    // slow corners get more: that is where a street has to be turned into
+    return (this.opts.street ? 1.12 : 1.06) * (1 + 0.45 * clamp(1 - (speed - 12) / 22, 0, 1)) * ARCADE_GRIP * p.compound.mu * p.gripScale * G * aero * surf * (1 - this.opts.wet * 0.25);
   }
 
   arcade(dt, mass) {
@@ -648,6 +649,10 @@ export class Vehicle {
     const sinY = Math.sin(this.yaw), cosY = Math.cos(this.yaw);
     const u = this.vx * sinY + this.vz * cosY, v = this.vx * cosY - this.vz * sinY;
     const sp = Math.hypot(u, v);
+    // nobody stays stuck: in sand, on grass or against a wall the car always creeps the way it is told to
+    if (sp < 5 && c.throttle > 0.3 && this.gear !== 0) { const push = 3.4 * (1 - sp / 5) * c.throttle * (this.gear < 0 ? -1 : 1) * dt; this.vx += sinY * push; this.vz += cosY * push; }
+    // turned front wheels drag; small left-right corrections at low speed must not eat the engine
+    if (u > 1.5 && u < 28 && c.throttle > 0.3 && this.gear > 0) { const pull = 6 * (1 - u / 28) * Math.min(1, Math.abs(c.steerInput ?? c.steer) * 1.4) * c.throttle * dt; this.vx += sinY * pull; this.vz += cosY * pull; }
     if (sp < 1.5) { this.arcadeDrift = 0; this.lean = this.r; return; }
     const latCap = this.arcadeGrip(sp);
     // the driver's own input (the assisted c.steer is a fraction of full lock,
@@ -704,10 +709,11 @@ export class Vehicle {
     // street (Free Roam): the car has weight. It leans into a turn over a moment instead of
     // at once, and its tail drifts out a little before the tyres take hold
     const street = this.opts.street;
-    if (street) { const gap = this.r - (this.lean ?? this.r), w = this.r - gap * (Math.abs(gap) > 0.5 ? Math.exp(-dt * 60) : 1), k = Math.abs(rT) > Math.abs(w) ? 5.2 - Math.min(1.6, sp * 0.04) : 7; this.lean = w + (rT - w) * Math.min(1, dt * k); this.r += (this.lean - this.r) * Math.min(1, dt * 22); } else this.r += (rT - this.r) * Math.min(1, dt * 10);
+    if (street) { const gap = this.r - (this.lean ?? this.r), w = this.r - gap * (Math.abs(gap) > 0.5 ? Math.exp(-dt * 60) : 1), k = Math.abs(rT) > Math.abs(w) ? 10.5 - Math.min(2.5, sp * 0.05) : 10; this.lean = w + (rT - w) * Math.min(1, dt * k); this.r += (this.lean - this.r) * Math.min(1, dt * 22); } else this.r += (rT - this.r) * Math.min(1, dt * 10);
+    // (eased: more braking than the tyres have, when the unseen co-driver asks for it)
     // sideways velocity decays quickly; the speed it carried is mostly kept
     const vNew = v * Math.exp(-dt * (Math.abs(u) > 3 ? (street ? 4.6 : 7) : 3));
-    const uNew = Math.sign(u || 1) * Math.sqrt(u * u + 0.9 * (v * v - vNew * vNew));
+    const eased = c.slow > 0 && u > 5 ? Math.max(0, 1 - c.slow * dt / sp) : 1, uNew = eased * Math.sign(u || 1) * Math.sqrt(u * u + 0.9 * (v * v - vNew * vNew));
     this.vx = uNew * sinY + vNew * cosY;
     this.vz = uNew * cosY - vNew * sinY;
   }

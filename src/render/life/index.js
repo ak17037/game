@@ -47,6 +47,9 @@ export class CityLife {
   sees(x, z, r, top) { const S = this.sphere; S.center.set(x, top - 1.3, z); S.radius = r + 1; if (!this.frustum.intersectsSphere(S)) return false; const H = this.scenery?.horizon; return !(H && H.hides(x, z, r + 1.5, top)); }
   look(camera) { camera.updateMatrixWorld(); this.pv.multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse.copy(camera.matrixWorld).invert()); this.frustum.setFromProjectionMatrix(this.pv); const V = this.view; V.x = camera.position.x; V.z = camera.position.z; V.zoom = Math.tan(camera.fov * Math.PI / 360) / 0.6; }
 
+  // what a crash left without a place is taken away
+  mend() { const lost = (o) => !Number.isFinite(o.x + o.z + (o.yaw ?? 0)); for (const c of this.traffic.cars) if (c.on && lost(c)) this.traffic.drop(c); this.loose.bodies = this.loose.bodies.filter((b) => !lost(b)); for (const p of this.walkers.people) if (p.on && lost(p)) this.walkers.leave(p); }
+
   // everybody in place before the first picture
   prime(camera, player) { this.look(camera); this.traffic.player = player; const none = () => false; this.traffic.populate(player.x, player.z, none, true); this.walkers.populate(player.x, player.z, none, true); for (let k = 0; k < 90; k++) this.think(1 / 30, player); this.draw(0); }
   think(dt, player) {

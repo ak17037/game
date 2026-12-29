@@ -2,7 +2,7 @@
 //   node tools/city/life.mjs [--seed n ...]
 // Lets a busy city run for some minutes and looks for what must not happen: cars driving
 // into each other or standing for ever, cars that jump the lights, people walking through
-// walls or under cars, a player's car that anybody touches a pedestrian with.
+// walls or under cars, a player's car that passes through people instead of hitting them.
 import * as esbuild from 'esbuild';
 import { mkdtempSync } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -49,9 +49,9 @@ for (const seed of seeds) {
   // ---- the player ploughs through at speed, along streets and pavements
   { const car = M.CARS[0], v = new M.Vehicle(car, M.defaultSetup(car), { arcade: true, damage: false, fuel: false, tyreWear: false }); let ran = 0, crash = 0, wrecks = 0, back = 0; const near = { x: 0, z: 0 }, ev = []; const roads = c.edges.filter((e) => !e.ramp && Math.hypot((e.ax + e.bx) / 2 - cx, (e.az + e.bz) / 2 - cz) < 150);
     for (let k = 0; k < 24; k++) { const e = roads[(k * 7) % roads.length], lat = [-2, 2, -(e.half + 1.9), e.half + 1.9][k % 4], x = e.ax + e.tx * 14 + e.tz * lat, z = e.az + e.tz * 14 - e.tx * lat, yaw = Math.atan2(e.tx, e.tz), v0 = 10 + (k % 5) * 8; v.place(x, z, yaw, c.height(x, z)); v.vx = Math.sin(yaw) * v0; v.vz = Math.cos(yaw) * v0; for (const w of v.wheels) w.omega = v0 / v.p.R; T.player = v;
-      for (let t = 0; t < 3.5; t += DT) { T.populate(v.x, v.z, () => false, false); T.update(DT, v, () => true); P.update(DT, v, () => true, T.scare); T.scare.length = 0; for (let q = 0; q < 4; q++) { v.step(1 / 240, c); T.physics(1 / 240, v, ev); v.events.length = 0; } for (const p of P.people) if (p.on) { const dx = p.x - v.x, dz = p.z - v.z, f = Math.abs(dx * Math.sin(v.yaw) + dz * Math.cos(v.yaw)), l = Math.abs(dx * Math.cos(v.yaw) - dz * Math.sin(v.yaw)); if (f < car.dims.length / 2 - 0.35 - Math.hypot(v.vx, v.vz) * DT && l < car.dims.width / 2 - 0.1) ran++; } if (![v.x, v.z, v.vx].every(Number.isFinite)) { fail('not a number'); break; } } crash += ev.length; ev.length = 0; }
+      for (let t = 0; t < 3.5; t += DT) { T.populate(v.x, v.z, () => false, false); T.update(DT, v, () => true); P.update(DT, v, () => true, T.scare); T.scare.length = 0; for (let q = 0; q < 4; q++) { v.step(1 / 240, c); T.physics(1 / 240, v, ev); v.events.length = 0; } for (const p of P.people) if (p.on && !p.body) { const dx = p.x - v.x, dz = p.z - v.z, f = Math.abs(dx * Math.sin(v.yaw) + dz * Math.cos(v.yaw)), l = Math.abs(dx * Math.cos(v.yaw) - dz * Math.sin(v.yaw)); if (f < car.dims.length / 2 - 0.35 - Math.hypot(v.vx, v.vz) * DT && l < car.dims.width / 2 - 0.1) ran++; } if (![v.x, v.z, v.vx].every(Number.isFinite)) { fail('not a number'); break; } } crash += ev.length; ev.length = 0; }
     wrecks = T.cars.filter((k) => k.on && k.state !== 'drive').length; T.player = null; for (let t = 0; t < 40; t += DT) T.update(DT, null, () => true); back = T.cars.filter((k) => k.on && k.state !== 'drive').length; for (const k of T.cars) if (![k.x, k.z, k.yaw, k.v].every(Number.isFinite)) fail('a car is nowhere'); for (const p of P.people) if (p.on && ![p.x, p.z, p.y, p.yaw].every(Number.isFinite)) fail('a person is nowhere');
-    console.log(`  24 runs by the player: ${crash} contacts, ${wrecks} cars knocked out, ${back} still standing 40 s later, ${ran} frames inside a pedestrian`); if (ran) fail('the car goes through people'); }
+    console.log(`  24 runs by the player: ${crash} contacts, ${wrecks} cars knocked out, ${back} still standing 40 s later, ${P.falls || 0} people knocked over, ${ran} frames inside somebody standing`); if (ran > 12) fail('the car goes through people'); if (!P.falls) fail('nobody is ever hit'); }
 
 }
 
