@@ -1,7 +1,6 @@
 // Race page: builds the circuit, cars and environment, runs the fixed-step
 // simulation, and draws everything with interpolation between physics steps.
 import * as THREE from 'three';
-import { copilot } from '../core/copilot.js';
 import { load, save, currentSetup, formatTime, recordKey } from '../core/store.js';
 import { trackById, carById, POINTS, COMPOUNDS, WEATHER, TIMES, MODES } from '../core/data.js';
 import { Track, SURF } from '../core/track.js';
@@ -44,6 +43,8 @@ import { City } from '../core/roam/city.js';
 import { RoamSession } from '../core/roam/session.js';
 import { buildRoam, loadCityKit } from '../render/roam/world.js';
 import { CityLife, loadLife } from '../render/life/index.js';
+import { Places } from '../core/roam/places.js';
+import { CityMap } from '../game/map/cityMap.js';
 
 for (const a of document.querySelectorAll('a[data-page]')) a.setAttribute('href', page(a.dataset.page));
 
@@ -107,12 +108,12 @@ const models = new Map();
 let skids, smoke, sparks, spray, rain, ghost = null, lineMesh = null;
 let paused = false, finished = false, started = false, finishScheduled = false;
 let flash = 0;
-let fxScene = null, steam = null, motes = null, haze = null, motion = null, flames = null, photo = null, drops = null, debris = null, carPics = null, fleet = null, fleetAt = [], life = null, pacer = null, dev = null;
-const assistState = {}, pilotState = {};
+let fxScene = null, steam = null, motes = null, haze = null, motion = null, flames = null, photo = null, drops = null, debris = null, carPics = null, fleet = null, fleetAt = [], life = null, pacer = null, dev = null, cityMap = null;
+const assistState = {};
 
 async function init() {
-  document.getElementById('evTitle').textContent = roam ? `Free Roam · ${cityName(worldSeed)}` : `${trackDef.name} · ${MODES[mode].name}`;
-  document.getElementById('evSub').textContent = `${trackDef.generated ? `${cityCharacter(worldSeed).name} · seed ${worldSeed} · ` : ''}${car.name} · ${roam ? '' : `${laps} lap${laps > 1 ? "s" : ""} · `}${WEATHER[weatherId].name} · ${TIMES[timeId].name}`;
+  document.getElementById('evTitle').textContent = roam ? cityName(worldSeed) : trackDef.name;
+  document.getElementById('evSub').textContent = `${roam ? 'Free Roam' : `${MODES[mode].name}, ${laps} lap${laps > 1 ? 's' : ''}`} · ${car.name} · ${WEATHER[weatherId].name}, ${TIMES[timeId].name.toLowerCase()}${trackDef.generated ? ` · seed ${worldSeed}` : ''}`;
   await step('Surveying circuit…', 0.1);
   const kit = await kitLoad;
   if (!kit) trackDef = Object.assign(Object.create(trackDef), { tunnels: [] }); // without its model a tunnel must not exist for the physics either
@@ -223,7 +224,8 @@ async function init() {
   });
   input = new Input(settings);
   audio = new AudioEngine(settings, { theme: trackDef.theme, night, wet, seed: worldSeed });
-  hud = new HUD(document.getElementById('hud'), race, settings);
+  if (roam) cityMap = new CityMap({ city: track, net: life.net, places: new Places(track), name: cityName(worldSeed), night, units: settings.units, car: () => race.player.vehicle, onClose: () => mapClosed() });
+  hud = new HUD(document.getElementById('hud'), race, settings, cityMap);
   pacer = new Pacer({ enabled: settings.pacing !== false, slow: env.integrated }); dev = new DevOverlay(env, pacer);
   bindInput();
   resize();
@@ -246,7 +248,7 @@ async function init() {
   document.getElementById('loading').classList.add('done');
   const btn = document.getElementById('btnStart');
   btn.disabled = false;
-  btn.innerHTML = `${roam ? 'Start driving' : 'Go to the grid'} <span class="arrow">→</span>`;
+  btn.textContent = roam ? 'Start driving' : 'Go to the grid';
   ready = true; needsRender = true;
 }
 
@@ -487,13 +489,14 @@ function bindInput() {
     const e = race.player;
     if (race.timeTrial || e.pitState) return;
     e.pitRequested = !e.pitRequested;
-    race.message(e.pitRequested ? 'Box, box — pit this lap' : 'Pit request cancelled', 'info');
+    race.message(e.pitRequested ? 'Pit this lap' : 'Pit stop cancelled', 'info');
   });
   input.on('reset', () => {
     const e = race.player;
     if (race.phase === 'green' && !e.pitState && !e.finished && (roam || e.vehicle.speed < 8)) race.recoverCar(e);
   });
   input.on('drs', () => { const v = pv(); if (v.drsAvailable) v.drsOpen = !v.drsOpen; });
+  if (roam) { input.on('map', () => openMap()); hud.onMap = () => openMap(); document.getElementById('btnMap')?.addEventListener('click', () => openMap()); }
   input.on('mute', () => { const m = audio.toggleMute(); race.message(m ? 'Audio muted' : 'Audio on', 'info'); });
   input.on('music', () => { const on = (settings.musicVolume ?? 0.45) > 0; if (on) musicWas = settings.musicVolume; settings.musicVolume = on ? 0 : musicWas || 0.45; persistSettings(); race.message(on ? 'Music off' : 'Music on', 'info'); });
   input.on('stats', () => { settings.showStats = !settings.showStats; if (settings.showStats) statsText = sceneryStats(); persistSettings(); });
@@ -533,7 +536,7 @@ function bindInput() {
     el.addEventListener('change', () => { settings[id] = el.checked; race.player.vehicle.opts[id] = el.checked; persistSettings(); });
   }
   const pitBtn = document.getElementById('btnPit');
-  pitBtn.addEventListener('click', () => { const e = race.player; if (!race.timeTrial && !e.pitState) { e.pitRequested = true; race.message('Box, box — pit this lap', 'info'); } togglePause(false); });
+  pitBtn.addEventListener('click', () => { const e = race.player; if (!race.timeTrial && !e.pitState) { e.pitRequested = true; race.message('Pit this lap', 'info'); } togglePause(false); });
 }
 
 // distance driven in the city counts for the career
@@ -568,6 +571,11 @@ function togglePause(force) {
   document.getElementById('pauseInfo').innerHTML = pauseInfo();
   if (paused) audio.suspend(); else { audio.resume(); last = performance.now(); }
 }
+
+// the map covers the whole picture: the world waits behind it and nothing is drawn
+let mapFromPause = false;
+function openMap() { if (!cityMap || !started || finished || cityMap.shown) return; if (photo.on) photo.exit(); mapFromPause = paused; paused = true; audio.suspend(); document.getElementById('pause').classList.remove('show'); cityMap.open(); }
+function mapClosed() { input.keys.clear(); if (mapFromPause) { togglePause(true); return; } paused = false; audio.resume(); last = performance.now(); }
 
 function pauseInfo() {
   const e = race.player, v = e.vehicle, mph = settings.units === 'mph';
@@ -669,7 +677,7 @@ function onImpact(e, speed, x, z) {
 
 // traffic and people, and the horns that are heard of them
 function updateLife(dt) {
-  life.update(dt, rig.camera, race.player.vehicle); const E = life.traffic.events, m = rig.camera.matrixWorld.elements;
+  life.alpha = race.alpha; life.update(dt, rig.camera, race.player.vehicle); const E = life.traffic.events, m = rig.camera.matrixWorld.elements;
   for (const e of E) { const d = camDist(e.x, e.z); if (e.type === 'horn' && d < 90) { audio.hornPitch = e.pitch; audio.oneShot('horn', e.k / (1 + (d / 14) ** 2) ** 0.7, ((e.x - rig.camera.position.x) * m[0] + (e.z - rig.camera.position.z) * m[2]) / Math.max(d, 1)); } } E.length = 0;
   for (const e of life.loose.events) if (camDist(e.x, e.z) < 80) { // something was knocked over: a clank, dust, chips
     audio.oneShot('impact', Math.min(9, e.speed * Math.min(1, e.heavy / 120) * 0.6 + 1)); const y = race.player.vehicle.y + 0.35; if (e.post) for (let k = 0; k < 8; k++) sparks.emit(e.x, y, e.z, (Math.random() - 0.5) * 6, Math.random() * 4, (Math.random() - 0.5) * 6, 0.14, 0.3, 1, 1, 0.6, 0.2, 0);
@@ -737,13 +745,13 @@ function wheelEffects(dt) {
 function raceEvents() {
   for (const ev of race.events) {
     if (ev.type === 'light') audio.oneShot('beep');
-    else if (ev.type === 'go') { audio.oneShot('go'); hud.showBanner('GO GO GO', 'go', 1.4); }
+    else if (ev.type === 'go') { audio.oneShot('go'); hud.showBanner('Go!', 'go', 1.4); }
     else if (ev.type === 'contact' && ev.speed > 1.5) {
       if (ev.player || camDist(ev.x, ev.z) < 80) audio.oneShot('impact', ev.speed);
       for (let k = 0; k < Math.min(20, ev.speed * 2); k++) sparks.emit(ev.x, 0.4 + track.py[track.project(ev.x, ev.z, -1, {}).i], ev.z, (Math.random() - 0.5) * 8, Math.random() * 4, (Math.random() - 0.5) * 8, 0.2, 0.3, 1, 1, 0.6, 0.2, 0);
       if (ev.player) flash = Math.min(0.45, ev.speed * 0.03);
-    } else if (ev.type === 'penalty') { flash = 0.5; const p = race.player.penaltyLog.at(-1); hud.showBanner(`+${p.seconds}s PENALTY<small>${p.reason}</small>`, 'penalty', 3); }
-    else if (ev.type === 'bestLap') hud.showBanner(`PERSONAL BEST<small>${formatTime(ev.time)}</small>`, 'best', 2.5);
+    } else if (ev.type === 'penalty') { flash = 0.5; const p = race.player.penaltyLog.at(-1); hud.showBanner(`+${p.seconds} s penalty<small>${p.reason}</small>`, 'penalty', 3); }
+    else if (ev.type === 'bestLap') hud.showBanner(`Personal best<small>${formatTime(ev.time)}</small>`, 'best', 2.5);
     else if (ev.type === 'finish') onPlayerFinish();
   }
   race.events.length = 0;
@@ -752,7 +760,7 @@ function raceEvents() {
 
 function onPlayerFinish() {
   const e = race.player;
-  hud.showBanner(race.timeTrial ? `SESSION COMPLETE<small>Best ${formatTime(e.bestLap)}</small>` : `P${e.position} · CHEQUERED FLAG`, 'finish', 6);
+  hud.showBanner(race.timeTrial ? `Session complete<small>Best ${formatTime(e.bestLap)}</small>` : `P${e.position}<small>Finished</small>`, 'finish', 6);
   if (race.timeTrial) race.done = true;
 }
 
@@ -824,8 +832,8 @@ function finishRace() {
   // finish overlay
   const fin = document.getElementById('finish');
   const rows = cls.slice(0, 10).map((r) => `<tr class="${r.isPlayer ? 'me' : ''}"><td>${r.pos}</td><td><i style="background:${r.color}"></i>${r.code}</td><td>${r.retired ? 'DNF' : r.pos === 1 ? formatTime(r.total) : typeof r.gap === 'number' ? '+' + r.gap.toFixed(3) : r.gap || 'DNF'}</td><td>${formatTime(r.bestLap)}</td><td>${r.penalties ? '+' + r.penalties + 's' : ''}</td></tr>`).join('');
-  document.getElementById('finishTitle').textContent = e.retired ? 'RETIRED' : race.timeTrial ? 'SESSION COMPLETE' : `P${me.pos}`;
-  document.getElementById('finishSub').textContent = race.timeTrial ? `Best lap ${formatTime(e.bestLap)}${result.newRecord ? ' · NEW RECORD' : ''}` : `${track.def.name} · ${race.laps} lap${race.laps > 1 ? "s" : ""}${result.newRecord ? ' · NEW LAP RECORD' : ''}`;
+  document.getElementById('finishTitle').textContent = e.retired ? 'Retired' : race.timeTrial ? 'Session complete' : `P${me.pos}`;
+  document.getElementById('finishSub').textContent = race.timeTrial ? `Best lap ${formatTime(e.bestLap)}${result.newRecord ? ' · new record' : ''}` : `${track.def.name} · ${race.laps} lap${race.laps > 1 ? "s" : ""}${result.newRecord ? ' · new lap record' : ''}`;
   document.getElementById('finishTable').innerHTML = race.timeTrial ? e.laps.map((l) => `<tr><td>${l.n}</td><td>Lap</td><td>${formatTime(l.time)}</td><td>${l.valid ? '' : 'DELETED'}</td><td></td></tr>`).join('') : rows;
   fin.classList.add('show');
 }
@@ -838,6 +846,7 @@ function frame(now) {
   if (!race) return;
   if (started && !pacer.due(now)) return;
   let dt = (now - last) / 1000; last = now;
+  if (cityMap?.shown) { last = now; return; }
   // before the start the scene sits still behind the blurred briefing card:
   // draw it only when something changes instead of 60 times a second
   if (!started) { if (!needsRender) return; needsRender = false; dt = 0; }
@@ -873,11 +882,11 @@ function simulate(dt) {
   }
   const raw = input.raw;
   race.update(dt, (v, sdt, r) => {
-    driverAssist(v, copilot(v, raw, track, sdt, pilotState), sdt, settings, assistState);
+    driverAssist(v, raw, sdt, settings, assistState); // the car does what the driver says, nothing more
     // on the grid the car is held on the clutch unless the driver lets it creep forward
     if ((r.phase === 'grid' || r.phase === 'lights') && raw.throttle < 0.05) v.controls.brake = Math.max(v.controls.brake, 1);
   });
-  race.mend(); race.frame(dt);
+  race.mend(); race.frame(dt); if (cityMap?.drive(dt)) race.message('You have arrived', 'lap');
   raceEvents();
   wallT += dt;
   if (race.done && !finishScheduled) { finishScheduled = true; setTimeout(finishRace, race.timeTrial ? 2500 : 1500); }

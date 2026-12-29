@@ -8,15 +8,15 @@ const d = load();
 const S = d.settings;
 const app = $('#app');
 app.innerHTML = `
-  <div class="page-head"><div><p class="eyebrow">Options</p><h1>Settings</h1><p class="lead">Saved automatically and applied the next time a session loads. Auto picks a preset to suit your graphics card; dynamic resolution keeps the frame rate up.</p></div></div>
-  <div class="grid cols-2">
+  <div class="page-head"><h1>Settings</h1></div>
+  <div class="settings"><nav class="toc" aria-label="Sections"><a href="#gfx">Graphics</a><a href="#assists">Driving assists</a><a href="#view">Camera and HUD</a><a href="#ctrl">Controls</a><a href="#audio">Audio</a><a href="#data">Save data</a></nav><div class="grid">
     <section class="card" id="gfx"><div class="card-title"><h2>Graphics</h2></div></section>
     <section class="card" id="assists"><div class="card-title"><h2>Driving assists</h2></div></section>
     <section class="card" id="view"><div class="card-title"><h2>Camera &amp; HUD</h2></div></section>
     <section class="card" id="ctrl"><div class="card-title"><h2>Controls</h2></div></section>
     <section class="card" id="audio"><div class="card-title"><h2>Audio</h2></div></section>
     <section class="card" id="data"><div class="card-title"><h2>Save data</h2></div></section>
-  </div>`;
+  </div></div>`;
 
 let t = 0;
 const commit = () => { clearTimeout(t); t = setTimeout(() => { save(d); toast('Settings saved'); }, 300); };
@@ -30,7 +30,7 @@ const showGpu = () => {
   const used = resolveQuality(S.quality, S.gpu);
   let msg = `In use: <b>${gpu.name.replace(/[<>&"]/g, "")}</b> (${gpu.kind === 'integrated' ? 'integrated' : gpu.kind === 'software' ? 'software' : 'dedicated'}). Races run at <b>${PRESET_NAME[used]}</b>.`;
   if (S.gpu === 'dedicated' && gpu.kind !== 'dedicated') {
-    msg += ' <span style="color:var(--warn,#ffd23f)">Your browser is drawing with the integrated chip, so the RTX settings will run slowly. In Windows Settings → System → Display → Graphics, set your browser to <b>High performance</b>, then restart it.</span>';
+    msg += ' <span style="color:var(--warn,#f5b81c)">Your browser is drawing with the integrated chip, so the RTX settings will run slowly. In Windows Settings → System → Display → Graphics, set your browser to <b>High performance</b>, then restart it.</span>';
   }
   gpuHint.innerHTML = msg;
 };
@@ -86,6 +86,7 @@ vw.append(slider({ label: 'Field of view', min: 50, max: 85, value: S.fov, forma
 vw.append(slider({ label: 'Cockpit field of view', min: 55, max: 95, value: S.cockpitFov ?? 75, format: (v) => `${v}°`, onInput: set('cockpitFov') }).el);
 vw.append(slider({ label: 'Camera shake', min: 0, max: 1, step: 0.05, value: S.shake, format: (v) => `${Math.round(v * 100)}%`, onInput: set('shake') }).el);
 vw.append(field('Units', segmented([{ value: 'kmh', label: 'km/h' }, { value: 'mph', label: 'mph' }], S.units, set('units'))));
+vw.append(toggle('Telemetry panels', 'Aero loads and a g-force meter beside the tyres in races.', S.telemetry, set('telemetry')));
 vw.append(toggle('Show FPS', 'Frame-rate counter at the bottom of the screen.', S.showFps, set('showFps')));
 vw.append(toggle('Rendering statistics', 'Adds visible chunks, instances, draw calls and triangles to the counter. Press I during a race to switch it.', S.showStats, set('showStats')));
 
@@ -104,10 +105,11 @@ ct.append(h(`<div class="keys">
   <div><span>DRS</span><span><kbd>F</kbd> · X</span></div>
   <div><span>Pit request</span><span><kbd>P</kbd> · A</span></div>
   <div><span>Camera</span><span><kbd>C</kbd> · Y</span></div>
+  <div><span>City map (Free Roam)</span><kbd>M</kbd></div>
   <div><span>Look back</span><span><kbd>B</kbd> · L3</span></div>
   <div><span>Recover car</span><span><kbd>R</kbd> · Back</span></div>
   <div><span>Standings tower</span><kbd>Tab</kbd></div>
-  <div><span>Mute all / music</span><span><kbd>M</kbd> <kbd>N</kbd></span></div>
+  <div><span>Mute all / music</span><span><kbd>K</kbd> <kbd>N</kbd></span></div>
   <div><span>Photo mode</span><kbd>O</kbd></div>
   <div><span>Rendering statistics</span><kbd>I</kbd></div>
   <div><span>Developer readout</span><kbd>F3</kbd></div>

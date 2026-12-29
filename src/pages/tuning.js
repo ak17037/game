@@ -18,7 +18,7 @@ const base = defaultSetup(car);
 const app = $('#app');
 app.innerHTML = `
   <div class="page-head">
-    <div><p class="eyebrow">Engineering · ${esc(car.name)}</p><h1>Car setup</h1><p class="lead">Changes are saved per car. The readout recalculates the aero map, mechanical balance and a theoretical lap of ${esc(trackDef.name)} as you move each slider.</p></div>
+    <div><h1>Tune the ${esc(car.name)}</h1><p class="lead">Saved as you go, for this car only. The lap time is worked out for ${esc(trackDef.name)}.</p></div>
     <div class="row">
       <div class="seg" id="presets"><button data-p="low">Low drag</button><button data-p="bal">Balanced</button><button data-p="high">High downforce</button></div>
       <button class="btn ghost" id="reset">Defaults</button>
@@ -29,9 +29,9 @@ app.innerHTML = `
     <div class="grid" style="position:sticky;top:84px">
       <section class="card accent"><div class="card-title"><h2>Readout</h2><span class="pill teal" id="est"></span></div><div id="read"></div></section>
       <section class="card"><div class="card-title"><h3 style="margin:0">Aero map</h3></div><canvas id="aeroChart" class="chart"></canvas>
-        <div class="legend"><span><i style="background:#ff3b2f"></i>Front downforce</span><span><i style="background:#2ee6c5"></i>Rear downforce</span><span><i style="background:#ffd23f"></i>Drag</span></div></section>
+        <div class="legend"><span><i style="background:#ee6a50"></i>Front downforce</span><span><i style="background:#74b2dd"></i>Rear downforce</span><span><i style="background:#f5b81c"></i>Drag</span></div></section>
       <section class="card"><div class="card-title"><h3 style="margin:0">Floor · ride height</h3></div><canvas id="geChart" class="chart"></canvas>
-        <div class="legend"><span><i style="background:#b14dff"></i>Ground-effect efficiency</span><span><i style="background:#ff3b2f"></i>Front</span><span><i style="background:#2ee6c5"></i>Rear (static height)</span></div></section>
+        <div class="legend"><span><i style="background:#c993e6"></i>Ground-effect efficiency</span><span><i style="background:#ee6a50"></i>Front</span><span><i style="background:#74b2dd"></i>Rear (static height)</span></div></section>
     </div>
   </div>`;
 
@@ -153,10 +153,10 @@ function drawAero(at) {
   for (let kmh = 0; kmh <= 320; kmh += 10) { const a = at(kmh); pts.push([kmh, a.dfF / G, a.dfR / G, a.drag / G]); max = Math.max(max, a.dfF / G, a.dfR / G, a.drag / G); }
   max = Math.ceil(max / 200) * 200 || 200;
   const X = (v) => pad.l + (v / 320) * (W - pad.l - pad.r), Y = (v) => H - pad.b - (v / max) * (H - pad.t - pad.b);
-  g.font = '10px Consolas, monospace'; g.fillStyle = '#8b96a3'; g.strokeStyle = 'rgba(255,255,255,0.07)';
+  g.font = '10px Bahnschrift, sans-serif'; g.fillStyle = '#b0b4ae'; g.strokeStyle = 'rgba(255,255,255,0.07)';
   for (let y = 0; y <= max; y += max / 4) { g.beginPath(); g.moveTo(pad.l, Y(y)); g.lineTo(W - pad.r, Y(y)); g.stroke(); g.fillText(`${Math.round(y)}kg`, 0, Y(y) + 3); }
   for (let v = 0; v <= 300; v += 100) g.fillText(`${v}`, X(v) - 8, H - 6);
-  for (const [i, col] of [[1, '#ff3b2f'], [2, '#2ee6c5'], [3, '#ffd23f']]) {
+  for (const [i, col] of [[1, '#ee6a50'], [2, '#74b2dd'], [3, '#f5b81c']]) {
     g.strokeStyle = col; g.lineWidth = 2; g.beginPath();
     pts.forEach((p, k) => (k ? g.lineTo(X(p[0]), Y(p[i])) : g.moveTo(X(p[0]), Y(p[i])))); g.stroke();
   }
@@ -167,10 +167,10 @@ function drawGe(ge, p, a200) {
   g.clearRect(0, 0, W, H);
   const hMax = 0.14;
   const X = (hh) => pad.l + (hh / hMax) * (W - pad.l - pad.r), Y = (v) => H - pad.b - v * (H - pad.t - pad.b);
-  g.font = '10px Consolas, monospace'; g.fillStyle = '#8b96a3'; g.strokeStyle = 'rgba(255,255,255,0.07)';
+  g.font = '10px Bahnschrift, sans-serif'; g.fillStyle = '#b0b4ae'; g.strokeStyle = 'rgba(255,255,255,0.07)';
   for (const v of [0, 0.5, 1]) { g.beginPath(); g.moveTo(pad.l, Y(v)); g.lineTo(W - pad.r, Y(v)); g.stroke(); g.fillText(`${v * 100}%`, 4, Y(v) + 3); }
   for (let hh = 0; hh <= 0.14; hh += 0.02) g.fillText(`${Math.round(hh * 1000)}`, X(hh) - 6, H - 6);
-  g.strokeStyle = '#b14dff'; g.lineWidth = 2; g.beginPath();
+  g.strokeStyle = '#c993e6'; g.lineWidth = 2; g.beginPath();
   for (let k = 0; k <= 140; k++) { const hh = (k / 140) * hMax; k ? g.lineTo(X(hh), Y(ge(hh))) : g.moveTo(X(hh), Y(ge(hh))); }
   g.stroke();
   const mark = (hh, col, solid) => {
@@ -178,9 +178,9 @@ function drawGe(ge, p, a200) {
     g.beginPath(); g.moveTo(X(hh), pad.t); g.lineTo(X(hh), H - pad.b); g.stroke(); g.setLineDash([]);
     g.fillStyle = col; g.beginPath(); g.arc(X(hh), Y(ge(hh)), 3.5, 0, Math.PI * 2); g.fill();
   };
-  mark(p.rideF, '#ff3b2f', false); mark(p.rideR, '#2ee6c5', false);
-  mark(Math.max(0, a200.hF), '#ff3b2f', true); mark(Math.max(0, a200.hR), '#2ee6c5', true);
-  g.fillStyle = '#8b96a3'; g.fillText('dashed: static · solid: 200 km/h', W - 190, pad.t + 10);
+  mark(p.rideF, '#ee6a50', false); mark(p.rideR, '#74b2dd', false);
+  mark(Math.max(0, a200.hF), '#ee6a50', true); mark(Math.max(0, a200.hR), '#74b2dd', true);
+  g.fillStyle = '#b0b4ae'; g.fillText('dashed: static · solid: 200 km/h', W - 190, pad.t + 10);
 }
 
 function apply(obj) { Object.assign(setup, obj); for (const [k, s] of Object.entries(sliders)) s.set(setup[k]); changed(); }

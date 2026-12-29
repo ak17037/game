@@ -9,7 +9,8 @@ aerodynamic downforce and drag, ground effect, slipstream and DRS, and full race
 Open `index.html` in a browser. The bundles in `dist/` are prebuilt, so no server is needed.
 
 Keys: W/S or arrows to drive, A/D to steer, Space handbrake, E/Q shift, F DRS, P pit,
-C camera, B look back, R recover, Esc pause. A gamepad works as well.
+C camera, B look back, R recover, Esc pause, K mute. In Free Roam M opens the city map; click a place
+to be shown the way. On the menu pages Q and E switch pages. A gamepad works as well.
 
 ## Windows program
 
@@ -32,7 +33,7 @@ the tag's message (`.github/workflows/release.yml`).
 
 | Page | What it is |
 | --- | --- |
-| `index.html` | Home, with the current car and quick links |
+| `index.html` | Main menu |
 | `events.html` | Race setup: format, circuit, field, conditions and regulations |
 | `garage.html` | Car selection, spec sheet, performance figures and livery |
 | `tuning.html` | Car setup with live aero and balance readouts and a predicted lap |
@@ -44,6 +45,12 @@ the tag's message (`.github/workflows/release.yml`).
 | `rules.html` | Rulebook and an explanation of the physics model |
 | `settings.html` | Graphics, assists, camera, controls and audio |
 | `credits.html` | Work by others in the game, with authors and licences |
+
+## Look of the pages
+
+`css/style.css` holds the shared look (colours and sizes at the top), `css/race.css` the HUD, briefing,
+pause and map, `css/coast.css` Coast Run. It is built like road signage: asphalt, road paint, one amber,
+DIN lettering; no gradients, glows or spaced capitals. The pictures in `assets/ui/` were taken in the game.
 
 ## Develop
 
@@ -118,6 +125,18 @@ the sea on one side.
 | A session without laps, rivals or rules | `src/core/roam/session.js` |
 | Chunks streamed around the camera, at most one handed to the graphics card per frame | `src/render/roam/stream.js` |
 | Land, water, street materials; the scenery renderer with the city's catalogue | `src/render/roam/` |
+
+#### City map
+
+| Part | Where |
+| --- | --- |
+| Names of streets and districts, places worth driving to | `src/core/roam/places.js` |
+| The quickest way along streets, ramps and the highway | `src/core/roam/route.js` |
+| Paints land, sea, parks, trees, every building and the roads from the plan | `src/game/map/painter.js` |
+| Full-screen map (M, or a click on the small one), small map, destination | `src/game/map/cityMap.js` |
+
+The chase camera rises over cars that stand between it and the player (`overSight` in `solids.js`),
+and tree crowns thin out close to it (`clearView` in `render/scenery/materials.js`).
 
 #### Traffic and people
 

@@ -53,6 +53,21 @@ export class Solids {
     return Math.abs(dx * s + dz * c) < hl + bw * a + bd * b && Math.abs(dx * c - dz * s) < hw + bw * e + bd * f && Math.abs(dx * bc - dz * bs) < bw + hl * a + hw * e && Math.abs(dx * bs + dz * bc) < bd + hl * b + hw * f;
   }
 
+  // How high above the road a camera at pos has to be to look over the cars standing between it
+  // and the player: what is too low for clearSight() would otherwise fill the picture.
+  // movers: cars on the move. 0: nothing in the way
+  overSight(x, z, pos, movers) {
+    const dx = pos.x - x, dz = pos.z - z, A = this.a, m = 0.55, EYE = 0.5; let need = 0;
+    const test = (bx, bz, hw, hd, c, s, top) => {
+      const u = (x - bx) * c - (z - bz) * s, w = (x - bx) * s + (z - bz) * c, du = dx * c - dz * s, dw = dx * s + dz * c; let a = 0, b = 1.12; // a little past the camera: its picture starts at once
+      for (const [p, d, h] of [[u, du, hw + m], [w, dw, hd + m]]) { if (Math.abs(d) < 1e-6) { if (Math.abs(p) > h) return; continue; } let q = (-h - p) / d, r = (h - p) / d; if (q > r) [q, r] = [r, q]; a = Math.max(a, q); b = Math.min(b, r); }
+      if (a <= b) need = Math.max(need, EYE + (top + 0.3 - EYE) / Math.max(0.34, Math.min(1, a)));
+    };
+    this.each(Math.min(x, pos.x) - 1, Math.min(z, pos.z) - 1, Math.max(x, pos.x) + 1, Math.max(z, pos.z) + 1, (i) => { const o = i * S, top = A[o + 6]; if (top > 0.9 && top < 3 && A[o + 2] > 0.5 && A[o + 3] > 0.5) test(A[o], A[o + 1], A[o + 2], A[o + 3], A[o + 4], A[o + 5], top); });
+    for (const v of movers || []) if (v.on !== false && (v.x - pos.x) ** 2 + (v.z - pos.z) ** 2 < 64) test(v.x, v.z, v.M.width / 2, v.M.length / 2, Math.cos(v.yaw), Math.sin(v.yaw), v.M.height);
+    return Math.min(need, 5.2);
+  }
+
   // first solid thing between (x, z) and a camera: the camera comes in front of it
   clearSight(x, y, z, pos) {
     const dx = pos.x - x, dz = pos.z - z, A = this.a, m = 0.35; let t = 1;

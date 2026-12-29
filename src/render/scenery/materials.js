@@ -199,9 +199,11 @@ export function sceneryMaterials({ renderer, city, foliage, night, wet, sway, st
   // the dissolving twin is used only while something changes its level of detail:
   // discarding pixels costs the GPU its early depth test
   const solid = patch(solidBase(), solidKey, solidEdit), solidFade = patch(solidBase(), `${solidKey}-fade`, (sh) => { solidEdit(sh); fading(sh, uniforms); });
+  // a crown the camera drives through thins out instead of filling the picture
+  const clearView = (sh) => { const at = '#include <opaque_fragment>'; if (!sh.fragmentShader.includes(at)) throw new Error('no place for the near fade'); sh.uniforms.uTick = tick; if (!sh.fragmentShader.includes('uniform float uTick')) sh.fragmentShader = `uniform float uTick;\n${sh.fragmentShader}`; sh.fragmentShader = sh.fragmentShader.replace(at, `{ float hrNear = length( vViewPosition ); if ( hrNear < 5.5 && ( hrNear - 2.2 ) / 3.3 < fract( 52.9829189 * fract( dot( gl_FragCoord.xy + uTick * 5.588238, vec2( 0.06711056, 0.00583715 ) ) ) ) ) discard; }\n${at}`); };
   const leafy = patch(new THREE.MeshStandardMaterial({
     map: foliage, vertexColors: true, alphaTest: 0.5, side: THREE.DoubleSide, roughness: 0.86, metalness: 0, envMapIntensity: 0.9,
-  }), `leaf-${sway ? 1 : 0}-${night ? 1 : 0}`, (sh) => { vertex(sh, { leaf: true, sway, uniforms }); if (night) worldPos(sh); leafFragment(sh, { night, uniforms }); fading(sh, uniforms); });
+  }), `leaf-${sway ? 1 : 0}-${night ? 1 : 0}`, (sh) => { vertex(sh, { leaf: true, sway, uniforms }); if (night) worldPos(sh); leafFragment(sh, { night, uniforms }); fading(sh, uniforms); clearView(sh); });
   leafy.shadowSide = THREE.DoubleSide;
   // shadows move with the leaves that cast them
   const leafyDepth = patch(new THREE.MeshDepthMaterial({ map: foliage, alphaTest: 0.5, side: THREE.DoubleSide }), `leaf-depth-${sway ? 1 : 0}`, (sh) => { vertex(sh, { leaf: true, sway, uniforms }); });

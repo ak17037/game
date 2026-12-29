@@ -14,13 +14,13 @@ const d = load();
 const app = $('#app');
 app.innerHTML = `
   <div class="page-head">
-    <div><p class="eyebrow">Garage</p><h1>Choose your car</h1><p class="lead">Every number below comes from the same vehicle model the race uses: mass and weight distribution, engine torque curve, gearing, drag and downforce.</p></div>
-    <div class="row"><a class="btn" href="${page('tuning')}">Tune setup</a><a class="btn primary" href="${page('events')}">Continue <span class="arrow">→</span></a></div>
+    <h1>Garage</h1>
+    <div class="row"><a class="btn" href="${page('tuning')}">Tune this car</a><a class="btn primary" href="${page('roam')}">Take it to the city</a></div>
   </div>
-  <div class="split-3">
-    <aside class="car-list" id="cars"></aside>
-    <div class="grid">
-      <div class="stage"><canvas id="stage"></canvas><div class="stage-overlay"><div><div class="cls" id="cls"></div><div class="big" id="name"></div></div><div class="mute" style="font-size:12px">Drag to rotate · scroll to zoom</div></div></div>
+  <div class="garage">
+    <div>
+      <div class="stage"><canvas id="stage"></canvas><div class="stage-overlay"><div><div class="big" id="name"></div><div class="cls" id="cls"></div></div><div class="mute" style="font-size:14px">Drag to turn, scroll to zoom</div></div></div>
+      <div class="car-list" id="cars" role="group" aria-label="Cars"></div>
       <section class="card"><div class="card-title"><h2>Performance</h2><span class="mute" id="tag"></span></div><div class="bars" id="bars"></div></section>
     </div>
     <div class="grid">
@@ -79,7 +79,7 @@ function colorsOf(car) { return d.garage.colors[car.id] || (d.garage.colors[car.
 
 const list = $('#cars');
 for (const car of CARS) {
-  const it = h(`<button class="car-item"><i style="background:${colorsOf(car).body}"></i><div><b>${car.name}</b><span>${car.class} · ${car.drivetrain} · ${car.powerKw} kW</span></div></button>`);
+  const it = h(`<button class="car-item"><i style="background:${colorsOf(car).body}"></i><div><b>${car.name}</b><span>${car.class}, ${car.powerKw} kW</span></div></button>`);
   it.dataset.id = car.id;
   it.addEventListener('click', () => select(car.id));
   list.append(it);
@@ -125,7 +125,7 @@ function renderColors(car) {
   for (const [key, el] of [['body', $('#cBody')], ['accent', $('#cAccent')]]) {
     el.innerHTML = '';
     for (const col of LIVERY_COLORS) {
-      const b = h(`<button class="${c[key] === col ? 'on' : ''}" style="background:${col}" title="${col}"></button>`);
+      const b = h(`<button class="${c[key] === col ? 'on' : ''}" style="background:${col}" title="${col}" aria-label="${key === 'body' ? 'Body' : 'Accent'} ${col}"></button>`);
       b.addEventListener('click', () => { c[key] = col; if (key === 'body') delete c.preset; save(d); renderColors(car); repaint(car); });
       el.append(b);
     }

@@ -89,6 +89,9 @@ export class CameraRig {
       this.lead = damp(this.lead || 0, free && !back ? Math.max(-0.2, Math.min(0.2, v.r * 0.16)) : 0, 2.6, dt); const at = this.yaw + this.lead;
       this.look.set(pose.x + Math.sin(at) * 4, pose.y + (free ? 1.05 : 0.9), pose.z + Math.cos(at) * 4);
       cam.position.copy(this.pos);
+      // over the roofs of cars that stand between it and the player: up quickly, down slowly
+      const roofs = t.overSight ? Math.max(0, pose.y + t.overSight(pose.x, pose.z, this.pos) - this.pos.y) : 0; this.over = fresh ? roofs : damp(this.over || 0, roofs, roofs > (this.over || 0) ? 9 : 2.4, dt);
+      cam.position.y = Math.min(cam.position.y + this.over, Math.max(top, cam.position.y));
       cam.position.y += shake(1); cam.position.x += shake(2) * 0.5;
       cam.lookAt(this.look);
       cam.fov = damp(cam.fov, baseFov + Math.min(14, speed * 0.11), 3, dt);

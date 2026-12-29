@@ -37,7 +37,7 @@ export class CityLife {
     this.cars = cars ? new TrafficView(models.cars, q, o) : null; this.crowd = people ? new CrowdView(models.people, q, o) : null; this.casters = [];
     for (const v of [this.cars, this.crowd]) if (v) { this.group.add(v.group); if (v.caster) this.casters.push(v.caster.mesh); }
     for (const m of [this.cars?.mat, this.crowd?.mat, ...(this.crowd?.actors.map((a) => a.mesh.material) || [])]) if (m) { if (night) lampLit(m); if (indoorOn()) indoorLit(m, { noSun }); }
-    this.loose = new Loose(city); this.traffic.loose = this.loose; this.debris = new LooseView(this.loose, scenery, this.shadows); this.group.add(this.debris.group);
+    this.loose = new Loose(city); this.traffic.loose = this.loose; city.movers = this.traffic.cars; city.knocked = () => this.loose.cars; this.alpha = 1; this.debris = new LooseView(this.loose, scenery, this.shadows); this.group.add(this.debris.group);
     this.lights(); this.ground(); if (night && this.cars) this.beams();
     this.frustum = new THREE.Frustum(); this.pv = new THREE.Matrix4(); this.sphere = new THREE.Sphere(); this.view = { x: 0, z: 0, zoom: 1, far: q.reach * 1.1, farPeople: q.walk * 1.1, around: q.around, sees: (x, z, r, top) => this.sees(x, z, r, top) }; this.seen = (x, z, r) => this.sees(x, z, r, city.height(x, z) + 2.6);
     this.stats = { cars: 0, people: 0, carsDrawn: 0, peopleDrawn: 0, full: 0, ms: 0 };
@@ -58,7 +58,7 @@ export class CityLife {
   update(dt, camera, player) {
     const t0 = performance.now(); this.look(camera); if (dt > 0) this.think(dt, player); this.draw(dt); const s = this.stats; s.ms += (performance.now() - t0 - s.ms) * 0.08; s.cars = this.traffic.driving; s.people = this.walkers.walking; s.carsDrawn = this.cars?.drawn || 0; s.peopleDrawn = this.crowd?.drawn || 0; s.full = this.crowd ? this.crowd.near.length : 0;
   }
-  draw(dt) { this.cars?.update(this.traffic, this.view, dt); this.crowd?.update(this.walkers, this.view); this.debris.update(this.view, (x, z) => this.city.slope(x, z)); this.showLights(); this.showGround(); if (this.beam) this.showBeams(); }
+  draw(dt) { this.traffic.alpha = this.loose.alpha = this.alpha; this.cars?.update(this.traffic, this.view, dt); this.crowd?.update(this.walkers, this.view); this.debris.update(this.view, (x, z) => this.city.slope(x, z)); this.showLights(); this.showGround(); if (this.beam) this.showBeams(); }
 
   // the frame-rate guard: 1 all, less: a share of the cars and people, and shorter ranges
   reduce(k) { this.k = k; this.traffic.count = Math.round(this.want[0] * k); this.walkers.count = Math.round(this.want[1] * k); if (this.cars) this.cars.k = Math.sqrt(k); if (this.crowd) this.crowd.k = Math.sqrt(k); }

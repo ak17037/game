@@ -65,16 +65,17 @@ export class TrafficView {
   }
 
   // where a car stands on the slope, leaning as it brakes and turns
-  place(c, city, out) {
-    const g = city.slope(c.x, c.z), s = Math.sin(c.yaw), q = Math.cos(c.yaw); let fy = g[0] * s + g[1] * q - c.pitch, ly = g[0] * q - g[1] * s + c.roll; const fl = 1 / len(1, fy), ll = 1 / len(1, ly), fx = s * fl, fz = q * fl, lx = q * ll, lz = -s * ll; fy *= fl; ly *= ll;
-    out[0] = lx; out[1] = ly; out[2] = lz; out[3] = 0; out[4] = fy * lz - fz * ly; out[5] = fz * lx - fx * lz; out[6] = fx * ly - fy * lx; out[7] = 0; out[8] = fx; out[9] = fy; out[10] = fz; out[11] = 0; out[12] = c.x; out[13] = c.y; out[14] = c.z; out[15] = 1;
+  place(c, city, out, alpha) {
+    // a sliding car moves with the physics, so like the player's it is shown between two steps
+    const sway = c.state === 'hit' && c.p0 ? alpha - 1 : 0, X = c.x + (sway && (c.x - c.p0[0]) * sway), Z = c.z + (sway && (c.z - c.p0[1]) * sway), yaw = c.yaw + (sway && (c.yaw - c.p0[2]) * sway), g = city.slope(X, Z), s = Math.sin(yaw), q = Math.cos(yaw); let fy = g[0] * s + g[1] * q - c.pitch, ly = g[0] * q - g[1] * s + c.roll; const fl = 1 / len(1, fy), ll = 1 / len(1, ly), fx = s * fl, fz = q * fl, lx = q * ll, lz = -s * ll; fy *= fl; ly *= ll;
+    out[0] = lx; out[1] = ly; out[2] = lz; out[3] = 0; out[4] = fy * lz - fz * ly; out[5] = fz * lx - fx * lz; out[6] = fx * ly - fy * lx; out[7] = 0; out[8] = fx; out[9] = fy; out[10] = fz; out[11] = 0; out[12] = X; out[13] = c.y; out[14] = Z; out[15] = 1;
   }
 
   // view: { x, z, zoom, sees(x, z, r, top) } of the camera
   update(traffic, view, dt) {
     this.t += dt; const wink = this.t % 0.72 < 0.38 ? 1 : 0, far = view.far, S = this.shadows, lamps = this.night ? 1 : 0; for (const m of this.batches) for (const b of m) b.begin(); this.caster?.begin(); this.near.length = 0; this.count = 0;
     for (const c of traffic.cars) {
-      if (!c.on) { this.level[c.id] = 3; continue; } const M = this.now[c.id], d = len(c.x - view.x, c.z - view.z); if (!c.fresh) this.was[c.id].set(M); this.place(c, traffic.city, M); if (c.fresh) { this.was[c.id].set(M); c.fresh = false; }
+      if (!c.on) { this.level[c.id] = 3; continue; } const M = this.now[c.id], d = len(c.x - view.x, c.z - view.z); if (!c.fresh) this.was[c.id].set(M); this.place(c, traffic.city, M, traffic.alpha ?? 1); if (c.fresh) { this.was[c.id].set(M); c.fresh = false; }
       if (S && d < 80 && (d < 22 || c.seen)) { const f = S.focus, r = len(c.x - f.x, c.z - f.z); if (r < S.ext[4] * 1.4 + 4) { const o = this.caster.next(); if (o >= 0) { const a = this.caster.data, sx = this.shape[0] * c.M.width * 0.91, sy = this.shape[1] * c.M.height * 0.95, sz = this.shape[2] * c.M.length * 0.95; // well inside the car: a shape in its skin would speckle it with shadow
         for (let k = 0; k < 3; k++) { a[o + k] = M[k] * sx; a[o + 4 + k] = M[4 + k] * sy; a[o + 8 + k] = M[8 + k] * sz; a[o + 12 + k] = M[12 + k]; } a[o + 3] = a[o + 7] = a[o + 11] = 0; a[o + 15] = 1; } } }
       const inside = view.sees(c.x, c.z, 3.2, c.y + 2.4); if (d > far || (!inside && d > view.around)) { this.level[c.id] = 3; continue; }

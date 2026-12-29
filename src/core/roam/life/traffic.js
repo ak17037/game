@@ -32,7 +32,7 @@ export class Traffic {
     const kinds = MODELS.map((m, i) => [i, m.share]);
     for (let i = 0; i < count; i++) { // every fourth car follows the shares strictly, so a small number of cars has all kinds too
       const k = i < MODELS.length ? i : this.R.weighted(kinds), M = MODELS[k];
-      this.cars.push({ id: i, kind: k, M, paint: this.R.int(colours), on: false, seen: false, x: 0, y: 0, z: 0, yaw: 0, vx: 0, vz: 0, r: 0, v: 0, a: 0, seg: null, s: 0, prev: null, next: null, go: null, left: null, off: 0, offTo: 0, twist: 0, steer: 0, roll: 0, pitch: 0, spin: 0, state: 'drive', rest: 0, hurt: 0, brake: 0, blink: 0, hazard: false, wait: 0, stuck: 0, horn: 0, fear: 0, zeal: 0.9 + this.R.next() * 0.2, due: 0, late: 0, gone: 0, passing: null,
+      this.cars.push({ id: i, kind: k, M, paint: this.R.int(colours), on: false, seen: false, x: 0, y: 0, z: 0, yaw: 0, vx: 0, vz: 0, r: 0, v: 0, a: 0, seg: null, s: 0, prev: null, next: null, go: null, left: null, off: 0, offTo: 0, twist: 0, lean: 0, ex: 0, ez: 0, steer: 0, roll: 0, pitch: 0, spin: 0, state: 'drive', rest: 0, hurt: 0, brake: 0, blink: 0, hazard: false, wait: 0, stuck: 0, horn: 0, fear: 0, zeal: 0.9 + this.R.next() * 0.2, due: 0, late: 0, gone: 0, passing: null,
         mass: M.mass, p: { yawRadius: M.length * 0.29 }, car: { dims: { length: M.length, width: M.width } } }); // these three as in Vehicle: obb() and resolve() take either
     }
   }
@@ -56,7 +56,7 @@ export class Traffic {
     const s = R.range(6, l.len - Math.max(8, l.stop + 6)), p = this.net.place(l, s, this.a), d = len(p.x - x, p.z - z); if (d > this.reach || d < (all ? 14 : 45)) return false; if (!all && d < this.reach * 0.86 && seen(p.x, p.z, 4)) return false;
     for (const o of l.cars) if (Math.abs(o.s - s) < 9 + o.M.length) return false;
     for (const o of this.obstacles) if (len(o.x - p.x, o.z - p.z) < 9) return false;
-    c.on = true; c.state = 'drive'; c.seg = l; c.s = s; c.prev = null; c.next = null; c.go = null; c.off = c.offTo = c.twist = 0; c.v = l.speed * (all ? R.range(0.3, 0.9) : 0.85) * c.zeal; c.a = c.r = c.steer = c.roll = c.pitch = c.hurt = c.brake = c.blink = c.wait = c.stuck = c.horn = c.fear = c.rest = c.gone = c.late = 0; c.hazard = false; c.passing = null; c.fresh = true; l.cars.push(c); this.choose(c); this.pose(c, 0); return true;
+    c.on = true; c.state = 'drive'; c.seg = l; c.s = s; c.prev = null; c.next = null; c.go = null; c.off = c.offTo = c.twist = c.lean = c.offRate = c.ex = c.ez = 0; c.v = l.speed * (all ? R.range(0.3, 0.9) : 0.85) * c.zeal; c.a = c.r = c.steer = c.roll = c.pitch = c.hurt = c.brake = c.blink = c.wait = c.stuck = c.horn = c.fear = c.rest = c.gone = c.late = 0; c.hazard = false; c.passing = null; c.fresh = true; l.cars.push(c); this.choose(c); this.pose(c, 0); return true;
   }
   // the player is put back on the road here
   makeRoom(x, z) { for (const c of this.cars) if (c.on && len(c.x - x, c.z - z) < 7) this.drop(c); }
@@ -79,8 +79,9 @@ export class Traffic {
   }
   pose(c, dt) {
     const h = c.M.base / 2, A = this.ahead(c, h, this.a), B = this.ahead(c, -h, this.b), yaw = Math.atan2(A.x - B.x, A.z - B.z), lx = Math.cos(yaw), lz = -Math.sin(yaw);
-    c.x = (A.x + B.x) / 2 + lx * c.off; c.z = (A.z + B.z) / 2 + lz * c.off; c.y = this.city.height(c.x, c.z);
-    const bend = turn(A.yaw - B.yaw), lean = dt > 0 && c.v > 0.5 ? Math.atan(clamp(c.offRate / c.v, -0.35, 0.35)) : 0, was = c.yaw; c.yaw = yaw + lean + c.twist; c.steer += (clamp(bend * 1.1 + lean, -0.6, 0.6) - c.steer) * (dt ? Math.min(1, dt * 10) : 1);
+    if (c.ex || c.ez) { const k = Math.exp(-dt * Math.min(2.5, c.v * 0.45)); c.ex *= k; c.ez *= k; if (Math.abs(c.ex) + Math.abs(c.ez) < 0.004) c.ex = c.ez = 0; }
+    c.x = (A.x + B.x) / 2 + lx * c.off + c.ex; c.z = (A.z + B.z) / 2 + lz * c.off + c.ez; c.y = this.city.height(c.x, c.z);
+    const bend = turn(A.yaw - B.yaw), toLean = dt > 0 ? Math.atan(clamp(c.offRate / Math.max(c.v, 1.5), -0.35, 0.35)) * Math.min(1, c.v) : 0, lean = c.lean += (toLean - c.lean) * Math.min(1, dt * 7) /* the nose comes round, it does not jump */, was = c.yaw; c.yaw = yaw + lean + c.twist; c.steer += (clamp(bend * 1.1 + lean, -0.6, 0.6) - c.steer) * (dt ? Math.min(1, dt * 10) : 1);
     c.vx = Math.sin(c.yaw) * c.v; c.vz = Math.cos(c.yaw) * c.v; c.r = dt > 0 ? turn(c.yaw - was) / dt : 0;
   }
 
@@ -199,6 +200,7 @@ export class Traffic {
   // 240 times a second, after the player's own physics step. Returns hits for the race
   // page's sparks and noise.
   physics(dt, player, out) {
+    for (const c of this.cars) if (c.on && c.state === 'hit') { const o = c.p0 ??= [0, 0, 0]; o[0] = c.x; o[1] = c.z; o[2] = c.yaw; } else c.p0 = null;
     const track = this.city; for (const c of this.close) {
       if (!c.on || player.ghost) continue; const dx = c.x - player.x, dz = c.z - player.z; if (dx * dx + dz * dz > 49) continue; const hit = obb(player, c); if (!hit) continue;
       resolve(player, c, hit); player.collideBarriers(track, player.q); if (hit.impact > 0.8) { out.push({ type: 'contact', speed: hit.impact, x: hit.cx, z: hit.cz, player: true }); if (hit.impact > 2) player.applyDamage(hit.impact * 0.8, hit.frontA); }
@@ -235,5 +237,7 @@ export class Traffic {
     this.net.place(g, at, p); const off = (c.x - p.x) * Math.cos(p.yaw) - (c.z - p.z) * Math.sin(p.yaw), twist = turn(c.yaw - p.yaw); const slow = c.rest > 6 ? 1.9 : 1; // standing further out or more askew it takes its time first
     if (Math.abs(off) > 2.4 * slow || Math.abs(twist) > 0.8 * slow) return;
     c.state = 'drive'; c.s = at; if (!g.lane && !c.go) { c.go = g; g.node.inside.push(c); } c.off = off; c.twist = twist; c.offTo = 0; c.v = 0; c.a = 0; c.hazard = false; c.hurt = Math.min(c.hurt, 1); c.offRate = 0; c.fear = 1.5;
+    // it drives off from exactly where it came to rest, and works its way back to the lane
+    const x = c.x, z = c.z, yaw = c.yaw; c.ex = c.ez = c.lean = 0; this.pose(c, 0); c.ex = x - c.x; c.ez = z - c.z; c.twist += turn(yaw - c.yaw); this.pose(c, 0);
   }
 }

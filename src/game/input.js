@@ -34,7 +34,7 @@ export class Input {
   action(code) {
     const map = {
       KeyE: 'shiftUp', ShiftRight: 'shiftUp', KeyQ: 'shiftDown', ControlRight: 'shiftDown', ShiftLeft: 'shiftUp', ControlLeft: 'shiftDown',
-      KeyC: 'camera', Escape: 'pause', KeyP: 'pit', KeyR: 'reset', KeyF: 'drs', KeyM: 'mute', Tab: 'tower', KeyH: 'help', KeyV: 'camera', KeyI: 'stats', KeyO: 'photo', KeyN: 'music',
+      KeyC: 'camera', Escape: 'pause', KeyP: 'pit', KeyR: 'reset', KeyF: 'drs', KeyM: this.handlers.map ? 'map' : 'mute', KeyK: 'mute', Tab: 'tower', KeyH: 'help', KeyV: 'camera', KeyI: 'stats', KeyO: 'photo', KeyN: 'music',
     };
     if (map[code]) this.emit(map[code]);
   }
@@ -66,7 +66,8 @@ export class Input {
     act.playEffect('dual-rumble', { duration: ms, strongMagnitude: clamp(strong, 0, 1), weakMagnitude: clamp(weak, 0, 1) }).catch(() => {});
   }
 
-  // easy: Simple physics, where the car cannot fishtail and a key may act at once
+  // easy: Simple physics, where the car cannot fishtail: full lock comes sooner, but at speed
+  // the wheel still has weight, so a tap is a lane change and not a swerve
   update(dt, speed, easy = false) {
     const s = this.settings;
     const pads = navigator.getGamepads ? navigator.getGamepads() : [];
@@ -110,8 +111,8 @@ export class Input {
       const vk = clamp((speed - 8) / 40, 0, 1);
       const sens = s.sensitivity || 1;
       const k = this.kbSteer || 0;
-      const knee = 1 - (easy ? 0.36 : 0.68) * vk; // where the quick stage ends
-      const quick = 7 * sens, slow = (7 - (easy ? 4 : 6.1) * vk) * sens;
+      const knee = 1 - (easy ? 0.45 : 0.68) * vk; // where the quick stage ends
+      const quick = (easy ? 7 - 3 * vk : 7) * sens, slow = (7 - (easy ? 4 : 6.1) * vk) * sens;
       const centre = 10 - 3 * vk;
       if (target === 0) this.kbSteer = approach(k, 0, centre, centre, dt);
       else if (k !== 0 && Math.sign(target) !== Math.sign(k)) this.kbSteer = approach(k, 0, centre + quick, centre + quick, dt);

@@ -4,7 +4,7 @@ import { mountNav, $ } from '../ui/ui.js';
 mountNav('credits');
 const link = (href, text) => `<a href="${href}" target="_blank" rel="noopener">${text}</a>`;
 $('#app').innerHTML = `
-  <div class="page-head"><div><p class="eyebrow">About</p><h1>Credits</h1><p class="lead">Horizon Run's cars, tracks, sounds and music are its own. These people's work is in it as well.</p></div></div>
+  <div class="page-head"><div><h1>Credits</h1><p class="lead">Horizon Run's cars, tracks, sounds and music are its own. These people's work is in it as well.</p></div></div>
   <div class="grid cols-2">
     <section class="card"><div class="card-title"><h2>City of Free Roam</h2></div>
       <p>Bins, crates, kiosks, plant tubs and signs are taken from the 3D scene <b>“drone City”</b> (<code>drone City.blend</code>) by <b>John C.</b>, licensed under ${link('https://creativecommons.org/licenses/by/3.0/', 'Creative Commons Attribution 3.0 (CC BY 3.0)')}.</p>

@@ -8,7 +8,7 @@
 // surroundings is pulled back to them, so nothing leaves a trail.
 import * as THREE from 'three';
 
-export const CARS = 6, KEEP = 48; // cars with their own motion; most samples remembered (while nothing moves)
+export const CARS = 10, KEEP = 48; // cars with their own motion; most samples remembered (while nothing moves)
 
 const halton = (i, b) => { let f = 1, r = 0; while (i > 0) { f /= b; r += f * (i % b); i = Math.floor(i / b); } return r; };
 

@@ -12,12 +12,12 @@ import { centerX } from '../world/Track.js';
 const $ = (s) => document.querySelector(s);
 const PAINTS = ['#d4ddd3', '#1f8f8c', '#e0662e', '#5b2d8c', '#b3121b', '#f2c230', '#1b2a44', '#0e0f10', '#f4f4f0', '#3c6e3a'];
 const TABS = {
-  garage: { eyebrow: '01 · VEHICLE COLLECTION', title: 'THE GARAGE' },
-  events: { eyebrow: '02 · FESTIVAL EVENTS', title: 'CHOOSE A RUN' },
-  map: { eyebrow: '03 · SUNCOAST REGION', title: 'WORLD MAP' },
-  setup: { eyebrow: '04 · DRIVING SETUP', title: 'TUNE THE ROAD' },
-  pause: { eyebrow: 'SESSION TELEMETRY', title: 'PAUSED' },
-  results: { eyebrow: 'EVENT COMPLETE', title: 'FINISH' },
+  garage: { eyebrow: '01 · VEHICLE COLLECTION', title: 'The garage' },
+  events: { eyebrow: '02 · FESTIVAL EVENTS', title: 'Choose a run' },
+  map: { eyebrow: '03 · SUNCOAST REGION', title: 'World map' },
+  setup: { eyebrow: '04 · DRIVING SETUP', title: 'Tune the road' },
+  pause: { eyebrow: 'SESSION TELEMETRY', title: 'Paused' },
+  results: { eyebrow: 'EVENT COMPLETE', title: 'Finish' },
 };
 
 export class UI {
@@ -138,11 +138,11 @@ export class UI {
       <article class="card ${i === g.selected ? 'selected' : ''}" data-car="${i}">
         <div class="row1"><strong>${c.name}</strong><span class="tag">${c.type}</span></div>
         <small>${c.desc}</small>
-        <div class="stat">TOP SPEED<div class="bar"><i data-w="${c.top / maxTop}"></i></div><span class="v">${c.top} KM/H</span></div>
-        <div class="stat">POWER<div class="bar"><i data-w="${c.power / 680000}"></i></div><span class="v">${Math.round(c.power / 745.7)} HP</span></div>
-        <div class="stat">GRIP<div class="bar"><i data-w="${c.grip / 1.25}"></i></div><span class="v">${Math.round(c.grip * 80)}/100</span></div>
+        <div class="stat">Top speed<div class="bar"><i data-w="${c.top / maxTop}"></i></div><span class="v">${c.top} km/h</span></div>
+        <div class="stat">Power<div class="bar"><i data-w="${c.power / 680000}"></i></div><span class="v">${Math.round(c.power / 745.7)} hp</span></div>
+        <div class="stat">Grip<div class="bar"><i data-w="${c.grip / 1.25}"></i></div><span class="v">${Math.round(c.grip * 80)}/100</span></div>
       </article>`).join('') + `
-      <div class="section-label">PAINT · ${CAR_SPECS[g.selected].name}</div>
+      <div class="section-label">Paint for ${CAR_SPECS[g.selected].name}</div>
       <div class="swatches">${PAINTS.map((p) => `<button class="swatch" data-paint="${p}" style="background:${p}" aria-label="Paint ${p}"></button>`).join('')}</div>`;
     requestAnimationFrame(() => this.el.menuBody.querySelectorAll('[data-w]').forEach((i) => (i.style.transform = `scaleX(${Math.min(1, +i.dataset.w)})`)));
     this.el.menuBody.querySelectorAll('[data-car]').forEach((el) => (el.onclick = () => {
@@ -156,8 +156,8 @@ export class UI {
       this._markPaint(el.dataset.paint);
     }));
     this._markPaint();
-    this._foot(`<span class="grow" id="bodyStatus">${g.damage > 1 ? `BODY DAMAGE ${Math.round(g.damage)}%` : 'BODY CONDITION · CLEAN'}</span>
-      <button class="btn" id="repairBtn">PIT SERVICE</button><button class="btn cta" id="driveBtn">DRIVE <b>↗</b></button>`);
+    this._foot(`<span class="grow" id="bodyStatus">${g.damage > 1 ? `Body damage ${Math.round(g.damage)}%` : 'Body is clean'}</span>
+      <button class="btn" id="repairBtn">Pit service</button><button class="btn cta" id="driveBtn">Drive</button>`);
     $('#repairBtn').onclick = () => { g.repair(); $('#bodyStatus').textContent = 'BODY RESTORED · PIT SERVICE COMPLETE'; };
     $('#driveBtn').onclick = () => (g.state === 'intro' ? this.startFreeDrive() : this.closeMenu());
   }
@@ -172,9 +172,9 @@ export class UI {
     let chosen = g.mode === 'FINISHED' ? 'FREE DRIVE' : g.mode;
     this.el.menuBody.innerHTML = Object.entries(EVENTS).map(([name, ev]) => `
       <article class="card ${name === chosen ? 'selected' : ''}" data-mode="${name}">
-        <div class="row1"><strong>${name}</strong><span class="tag">${ev.finish ? `${(ev.finish / 1000).toFixed(1)} KM` : 'OPEN'}</span></div>
+        <div class="row1"><strong>${name}</strong><span class="tag">${ev.finish ? `${(ev.finish / 1000).toFixed(1)} km` : 'Open'}</span></div>
         <small>${ev.desc}</small>
-        <div class="stat">PERSONAL BEST<span></span><span class="v">${ev.finish ? fmtTime(g.records[name]) : '—'}</span></div>
+        <div class="stat">Personal best<span></span><span class="v">${ev.finish ? fmtTime(g.records[name]) : '—'}</span></div>
       </article>`).join('');
     const cards = this.el.menuBody.querySelectorAll('[data-mode]');
     cards.forEach((el) => (el.onclick = () => {
@@ -182,7 +182,7 @@ export class UI {
       cards.forEach((c) => c.classList.toggle('selected', c === el));
       $('#evName').textContent = chosen;
     }));
-    this._foot(`<span class="grow">SELECTED · <b id="evName" style="color:var(--lime)">${chosen}</b></span><button class="btn cta" id="launchBtn">START EVENT <b>↗</b></button>`);
+    this._foot(`<span class="grow">Selected · <b id="evName" style="color:var(--lime)">${chosen}</b></span><button class="btn cta" id="launchBtn">Start event</button>`);
     $('#launchBtn').onclick = () => this.launch(chosen);
   }
 
@@ -207,8 +207,8 @@ export class UI {
 
   _tab_map() {
     this.el.menuBody.innerHTML = `<div class="mapwrap"><canvas id="bigMap"></canvas></div>
-      <div class="legend"><span><i style="background:var(--lime)"></i>YOU</span><span><i style="background:#ff6a50"></i>RIVALS</span><span><i style="background:#fff"></i>FINISH</span><span><i style="background:#2a7d8c"></i>PACIFIC</span></div>`;
-    this._foot(`<span class="grow">${(this.game.s / 1000).toFixed(2)} KM COVERED · ${this.game.mode}</span><button class="btn" id="backBtn">BACK TO ROAD</button>`);
+      <div class="legend"><span><i style="background:var(--lime)"></i>You</span><span><i style="background:#ee6a50"></i>Rivals</span><span><i style="background:#fff"></i>Finish</span><span><i style="background:#2a7d8c"></i>Pacific</span></div>`;
+    this._foot(`<span class="grow">${(this.game.s / 1000).toFixed(2)} km driven · ${this.game.mode}</span><button class="btn" id="backBtn">Back to road</button>`);
     $('#backBtn').onclick = () => this.closeMenu();
     requestAnimationFrame(() => this._drawBigMap());
   }
@@ -265,13 +265,12 @@ export class UI {
     }
     for (const rv of g.rivals) {
       if (!rv.active) continue;
-      ctx.fillStyle = '#ff6a50';
+      ctx.fillStyle = '#ee6a50';
       ctx.beginPath();
       ctx.arc(sx(centerX(rv.s) + rv.laneX), sy(rv.s), 4, 0, Math.PI * 2);
       ctx.fill();
     }
-    ctx.fillStyle = '#c9fb61';
-    ctx.shadowColor = '#c9fb61';
+    ctx.fillStyle = '#f5b81c';
     ctx.shadowBlur = 14;
     ctx.beginPath();
     ctx.arc(sx(centerX(g.s) + g.lateral), sy(g.s), 6, 0, Math.PI * 2);
@@ -307,7 +306,7 @@ export class UI {
         $('#setupStatus').textContent = key === 'timeOfDay' || key === 'weather' ? 'ATMOSPHERE BLENDING LIVE…' : 'SETUP SAVED';
       }));
     });
-    this._foot(`<span class="grow" id="setupStatus">CHANGES APPLY INSTANTLY</span><button class="btn cta" id="doneBtn">DONE <b>↗</b></button>`);
+    this._foot(`<span class="grow" id="setupStatus">Changes apply instantly</span><button class="btn cta" id="doneBtn">Done</button>`);
     $('#doneBtn').onclick = () => this.closeMenu();
   }
 
@@ -323,7 +322,7 @@ export class UI {
     ];
     if (g.finishAt) cells.push(['EVENT TIME', fmtTime(g.time), 'hi'], ['PERSONAL BEST', fmtTime(g.records[g.mode])]);
     this.el.menuBody.innerHTML = `<div class="telemetry">${cells.map(([l, v, c]) => `<div><label>${l}</label><b class="${c || ''}">${v}</b></div>`).join('')}</div>`;
-    this._foot(`<button class="btn" id="restartBtn">RESTART</button><span class="grow"></span><button class="btn cta" id="resumeBtn">RESUME <b>↗</b></button>`);
+    this._foot(`<button class="btn" id="restartBtn">Restart</button><span class="grow"></span><button class="btn cta" id="resumeBtn">Resume</button>`);
     $('#restartBtn').onclick = () => {
       if (g.mode === 'FREE DRIVE') { g.restart(); this.closeMenu(); }
       else this.launch(g.mode);
@@ -350,7 +349,7 @@ export class UI {
     this.el.menuTitle.textContent = r.isBest ? 'NEW RECORD' : r.place === 1 && r.rivals ? 'VICTORY' : 'FINISH';
     this.el.menuEyebrow.textContent = `${r.mode} · COMPLETE`;
     this.el.menuBody.innerHTML = `<div class="telemetry">${cells.map(([l, v, c]) => `<div><label>${l}</label><b class="${c || ''}">${v}</b></div>`).join('')}</div>`;
-    this._foot(`<button class="btn" id="evBtn">EVENTS</button><span class="grow"></span><button class="btn" id="freeBtn">FREE DRIVE</button><button class="btn cta" id="retryBtn">RETRY <b>↗</b></button>`);
+    this._foot(`<button class="btn" id="evBtn">Events</button><span class="grow"></span><button class="btn" id="freeBtn">Free drive</button><button class="btn cta" id="retryBtn">Retry</button>`);
     $('#retryBtn').onclick = () => this.launch(r.mode);
     $('#evBtn').onclick = () => this.showTab('events');
     $('#freeBtn').onclick = () => this.launch('FREE DRIVE');
@@ -402,18 +401,18 @@ export class UI {
     const red = A0 + (A1 - A0) * (7 / 9);
     parts.push(`<circle cx="100" cy="100" r="94" fill="#081013" fill-opacity=".62" stroke="#ffffff18"/>`);
     parts.push(`<path d="${arc(86, A0, A1)}" stroke="#ffffff30" stroke-width="2" fill="none"/>`);
-    parts.push(`<path d="${arc(86, red, A1)}" stroke="#ff5a45" stroke-width="4" fill="none"/>`);
+    parts.push(`<path d="${arc(86, red, A1)}" stroke="#ee6a50" stroke-width="4" fill="none"/>`);
     for (let i = 0; i <= 45; i++) {
       const a = A0 + ((A1 - A0) * i) / 45;
       const major = i % 5 === 0;
       const r0 = major ? 74 : 80;
-      parts.push(`<line x1="${(cx + r0 * Math.sin(a)).toFixed(2)}" y1="${(cy - r0 * Math.cos(a)).toFixed(2)}" x2="${(cx + 86 * Math.sin(a)).toFixed(2)}" y2="${(cy - 86 * Math.cos(a)).toFixed(2)}" stroke="${a >= red ? '#ff5a45' : '#ffffff'}" stroke-opacity="${major ? 0.9 : 0.35}" stroke-width="${major ? 2 : 1}"/>`);
+      parts.push(`<line x1="${(cx + r0 * Math.sin(a)).toFixed(2)}" y1="${(cy - r0 * Math.cos(a)).toFixed(2)}" x2="${(cx + 86 * Math.sin(a)).toFixed(2)}" y2="${(cy - 86 * Math.cos(a)).toFixed(2)}" stroke="${a >= red ? '#ee6a50' : '#ffffff'}" stroke-opacity="${major ? 0.9 : 0.35}" stroke-width="${major ? 2 : 1}"/>`);
       if (major) {
         const rt = 63;
-        parts.push(`<text x="${(cx + rt * Math.sin(a)).toFixed(2)}" y="${(cy - rt * Math.cos(a) + 3).toFixed(2)}" fill="#ffffffaa" font-size="8" font-family="Consolas,monospace" text-anchor="middle">${i / 5}</text>`);
+        parts.push(`<text x="${(cx + rt * Math.sin(a)).toFixed(2)}" y="${(cy - rt * Math.cos(a) + 3).toFixed(2)}" fill="#ffffffaa" font-size="8" font-family="Bahnschrift,sans-serif" text-anchor="middle">${i / 5}</text>`);
       }
     }
-    parts.push(`<text x="100" y="168" fill="#ffffff66" font-size="6.5" font-family="Consolas,monospace" letter-spacing="1.5" text-anchor="middle">RPM ×1000</text>`);
+    parts.push(`<text x="100" y="168" fill="#ffffff66" font-size="6.5" font-family="Bahnschrift,sans-serif"  text-anchor="middle">rpm ×1000</text>`);
     svg.innerHTML = parts.join('');
   }
 
@@ -516,7 +515,7 @@ export class UI {
       p = tx(centerX(t.s) + t.laneX, t.s);
       ctx.fillRect(p[0] - 1.5, p[1] - 2.5, 3, 5);
     }
-    ctx.fillStyle = '#ff6a50';
+    ctx.fillStyle = '#ee6a50';
     for (const r of g.rivals) {
       if (!r.active) continue;
       p = tx(centerX(r.s) + r.laneX, r.s);
@@ -524,7 +523,7 @@ export class UI {
       ctx.arc(p[0], p[1], 3.5, 0, Math.PI * 2);
       ctx.fill();
     }
-    ctx.fillStyle = '#c9fb61';
+    ctx.fillStyle = '#f5b81c';
     ctx.beginPath();
     ctx.moveTo(100, 130);
     ctx.lineTo(106, 145);

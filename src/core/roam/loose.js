@@ -68,6 +68,7 @@ export class Loose {
   physics(dt, player, others, out) {
     const near = [player, ...others]; for (const b of this.bodies) {
       if (b.car) {
+        const o = b.p0 ??= [0, 0, 0]; o[0] = b.x; o[1] = b.z; o[2] = b.yaw;
         for (const v of near) { if ((v.x - b.x) ** 2 + (v.z - b.z) ** 2 > 45) continue; const h = obb(v, b); if (!h) continue; resolve(v, b, h); b.asleep = false; b.still = 0; if (v === player && player.collideBarriers) player.collideBarriers(this.city, player.q); if (h.impact > 0.8) { out.push({ type: 'contact', speed: h.impact, x: h.cx, z: h.cz, player: v === player }); if (h.impact > 2 && v.applyDamage) v.applyDamage(h.impact * 0.8, h.frontA); } }
         if (!b.asleep) this.roll(b, dt, out);
       } else for (const v of near) { const dx = b.x - v.x, dz = b.z - v.z; if (dx * dx + dz * dz > 30 || b.y - b.half[1] * (b.post && b.age < 1 ? 1 : 0.6) > v.y + 1.3) continue; const s = Math.sin(v.yaw), c = Math.cos(v.yaw), f = Math.abs(dx * s + dz * c) - v.car.dims.length / 2, l = Math.abs(dx * c - dz * s) - v.car.dims.width / 2, r = Math.min(b.r2, 0.7); if (f < r && l < r) this.shove(b, v, false); }

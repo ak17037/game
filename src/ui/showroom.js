@@ -66,7 +66,7 @@ float fade = 1.0 - smoothstep( 3.4, 8.8, length( vP.xz ) ); outgoingLight = mix(
 #include <opaque_fragment>`);
     };
     const floor = this.floor = new THREE.Mesh(new THREE.CircleGeometry(16, 72), floorMat); floor.rotation.x = -Math.PI / 2; floor.receiveShadow = true; scene.add(floor);
-    const ring = this.ring = new THREE.Mesh(new THREE.RingGeometry(3.55, 3.60, 128), new THREE.MeshBasicMaterial({ color: new THREE.Color(0xff3b2f).multiplyScalar(1.6), transparent: true, opacity: 0.75, toneMapped: false }));
+    const ring = this.ring = new THREE.Mesh(new THREE.RingGeometry(3.55, 3.60, 128), new THREE.MeshBasicMaterial({ color: new THREE.Color(0xf3f0e7).multiplyScalar(0.55), transparent: true, opacity: 0.5, toneMapped: false }));
     ring.rotation.x = -Math.PI / 2; ring.position.y = 0.004; scene.add(ring);
 
     // ---- direct light: the same boxes for diffuse shading and soft shadows

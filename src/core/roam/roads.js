@@ -182,4 +182,6 @@ export class Roads {
   barrierKind(i) { return this.solids.kind(i); }
   // the camera is pulled in front of whatever stands between it and the car
   clearSight(x, y, z, pos) { this.solids.clearSight(x, y, z, pos); }
+  // and lifted over parked and moving cars (movers: set by render/life)
+  overSight(x, z, pos) { let h = this.solids.overSight(x, z, pos, this.movers); if (this.knocked) h = Math.max(h, this.solids.overSight(x, z, pos, this.knocked())); return h; }
 }

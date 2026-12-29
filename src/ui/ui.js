@@ -2,18 +2,17 @@
 import { load } from '../core/store.js';
 import { page } from '../core/pages.js';
 
+// the tabs along the top, in the order Q and E go through them
 export const PAGES = [
-  { id: 'home', href: page('index'), label: 'Home' },
+  { id: 'home', href: page('index'), label: 'Drive' },
   { id: 'events', href: page('events'), label: 'Race' },
   { id: 'garage', href: page('garage'), label: 'Garage' },
   { id: 'tuning', href: page('tuning'), label: 'Tuning' },
   { id: 'tracks', href: page('tracks'), label: 'Circuits' },
-  { id: 'coast', href: page('coast'), label: 'Coast Run' },
-  { id: 'results', href: page('results'), label: 'Results' },
   { id: 'profile', href: page('profile'), label: 'Career' },
-  { id: 'rules', href: page('rules'), label: 'Rulebook' },
   { id: 'settings', href: page('settings'), label: 'Settings' },
 ];
+const UNDER = { results: 'profile' }; // pages without a tab of their own
 
 export const $ = (sel, root = document) => root.querySelector(sel);
 export const $$ = (sel, root = document) => Array.from(root.querySelectorAll(sel));
@@ -21,20 +20,22 @@ export function h(html) { const t = document.createElement('template'); t.innerH
 export const esc = (s) => String(s).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 
 export function mountNav(active) {
-  const d = load();
-  const nav = h(`<header class="nav">
-      <a class="brand" href="${page('index')}"><span class="brand-mark"></span>Horizon<b>Run</b></a>
-      <nav class="nav-links">${PAGES.map((p) => `<a href="${p.href}" class="${p.id === active ? 'active' : ''}">${p.label}</a>`).join('')}</nav>
-      <a class="btn primary small nav-cta" href="${page('race')}" title="Start the configured event">Race now <span class="arrow">→</span></a>
-    </header>`);
-  document.body.prepend(nav);
-  const foot = h(`<footer class="footer"><span>Horizon Run · ${esc(d.profile.name)} #${d.profile.number}</span><span>Physics 240 Hz · Magic-formula tyres · Ground-effect aero</span><a href="${page('credits')}">Credits</a></footer>`);
-  document.body.append(foot);
+  const d = load(), tab = UNDER[active] || active;
+  document.body.prepend(h('<a class="skip" href="#app">Skip to content</a>'), h(`<header class="nav">
+      <a class="brand" href="${page('index')}">Horizon Run</a>
+      <nav class="nav-links" aria-label="Pages">${PAGES.map((p) => `<a href="${p.href}" ${p.id === tab ? 'class="active" aria-current="page"' : ''}>${p.label}</a>`).join('')}</nav>
+      <div class="nav-side"><a href="${page('rules')}">Rulebook</a><a href="${page('credits')}">Credits</a><span class="who">${esc(d.profile.name)} #${d.profile.number}</span><span><kbd>Q</kbd> <kbd>E</kbd> switch page</span></div>
+    </header>`));
+  document.addEventListener('keydown', (e) => {
+    if (e.repeat || e.ctrlKey || e.altKey || e.metaKey || (e.code !== 'KeyQ' && e.code !== 'KeyE') || /^(INPUT|SELECT|TEXTAREA)$/.test(e.target.tagName) && e.target.type !== 'range' && e.target.type !== 'checkbox') return;
+    const i = PAGES.findIndex((p) => p.id === tab), n = PAGES.length; location.href = PAGES[i < 0 ? 0 : (i + (e.code === 'KeyE' ? 1 : n - 1)) % n].href;
+  });
+  $('.nav-links .active')?.scrollIntoView({ block: 'nearest', inline: 'center' });
 }
 
 let toastEl = null, toastT = 0;
 export function toast(text) {
-  if (!toastEl) { toastEl = h('<div class="toast"></div>'); document.body.append(toastEl); }
+  if (!toastEl) { toastEl = h('<div class="toast" role="status"></div>'); document.body.append(toastEl); }
   toastEl.textContent = text;
   toastEl.classList.add('show');
   clearTimeout(toastT);
@@ -43,10 +44,10 @@ export function toast(text) {
 
 // Segmented control. options: [{value, label}] ; returns element
 export function segmented(options, value, onChange) {
-  const el = h(`<div class="seg">${options.map((o) => `<button type="button" data-v="${esc(o.value)}" class="${String(o.value) === String(value) ? 'on' : ''}">${esc(o.label)}</button>`).join('')}</div>`);
+  const el = h(`<div class="seg">${options.map((o) => `<button type="button" data-v="${esc(o.value)}" aria-pressed="${String(o.value) === String(value)}" class="${String(o.value) === String(value) ? 'on' : ''}">${esc(o.label)}</button>`).join('')}</div>`);
   el.addEventListener('click', (e) => {
     const b = e.target.closest('button'); if (!b) return;
-    $$('button', el).forEach((x) => x.classList.toggle('on', x === b));
+    $$('button', el).forEach((x) => { x.classList.toggle('on', x === b); x.setAttribute('aria-pressed', x === b); });
     const o = options.find((q) => String(q.value) === b.dataset.v);
     onChange(o ? o.value : b.dataset.v);
   });
@@ -61,7 +62,7 @@ export function toggle(label, desc, checked, onChange) {
 
 // Slider with label + formatted value. Returns {el, set(v)}
 export function slider({ label, min, max, step = 1, value, format = (v) => v, hint = '', onInput }) {
-  const el = h(`<div class="field"><div class="field-label"><span>${esc(label)}</span><b></b></div><input type="range" min="${min}" max="${max}" step="${step}" value="${value}">${hint ? `<div class="hint">${esc(hint)}</div>` : ''}</div>`);
+  const el = h(`<div class="field"><div class="field-label"><span>${esc(label)}</span><b></b></div><input type="range" aria-label="${esc(label)}" min="${min}" max="${max}" step="${step}" value="${value}">${hint ? `<div class="hint">${esc(hint)}</div>` : ''}</div>`);
   const input = $('input', el), out = $('b', el);
   const paint = () => {
     const v = +input.value;

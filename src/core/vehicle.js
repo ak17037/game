@@ -710,10 +710,9 @@ export class Vehicle {
     // at once, and its tail drifts out a little before the tyres take hold
     const street = this.opts.street;
     if (street) { const gap = this.r - (this.lean ?? this.r), w = this.r - gap * (Math.abs(gap) > 0.5 ? Math.exp(-dt * 60) : 1), k = Math.abs(rT) > Math.abs(w) ? 10.5 - Math.min(2.5, sp * 0.05) : 10; this.lean = w + (rT - w) * Math.min(1, dt * k); this.r += (this.lean - this.r) * Math.min(1, dt * 22); } else this.r += (rT - this.r) * Math.min(1, dt * 10);
-    // (eased: more braking than the tyres have, when the unseen co-driver asks for it)
     // sideways velocity decays quickly; the speed it carried is mostly kept
     const vNew = v * Math.exp(-dt * (Math.abs(u) > 3 ? (street ? 4.6 : 7) : 3));
-    const eased = c.slow > 0 && u > 5 ? Math.max(0, 1 - c.slow * dt / sp) : 1, uNew = eased * Math.sign(u || 1) * Math.sqrt(u * u + 0.9 * (v * v - vNew * vNew));
+    const uNew = Math.sign(u || 1) * Math.sqrt(u * u + 0.9 * (v * v - vNew * vNew));
     this.vx = uNew * sinY + vNew * cosY;
     this.vz = uNew * cosY - vNew * sinY;
   }

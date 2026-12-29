@@ -48,11 +48,14 @@ Never win speed by emptying the world or by stretching a small picture over the 
 - **Light and weather:** moving sun shadows, leaves that let light through and move in the wind, lit
   windows and street lamps at night, water with ripples, mist, steam and heat haze where they belong.
 - **Tunnels** are real places to drive through: solid walls, lamps, eyes adapting to the dark.
-- Pages and HUD are clean and aligned. Each panel has its own page.
+- Pages and HUD are clean and aligned. Each panel has its own page. They must not look AI-made: no
+  gradients, glows, neon, tiny spaced capitals or numbered cards (see "Look of the pages" in README.md).
 
 ## Driving
 
 - Two models, switched in Settings: **Simple** (easy, the default) and **Real**.
+- **The player steers, nobody else.** No hidden help that turns, brakes or takes junctions for them (a
+  co-driver in 2.3.0 did, and the owner hated it). Let go of the keys and the car keeps its heading.
 - The car turns left and right promptly, does not shake after small inputs, drifts when provoked
   and otherwise follows the corner. Keyboard and analog controllers both work.
 - Cars hitting walls or each other bounce believably and never pass through.
@@ -97,7 +100,9 @@ State on 29 December 2026. Update this list when something changes.
 
 - Medium on Intel UHD graphics runs at 54 to 59 FPS on the circuits, not 60 (1280x720). Free Roam
   reaches 60 to 68 there; at 1920x1080 it was only about 47 when last measured.
-- RTX 3050 at 1920x1080, High: 102 to 118 FPS. Ultra on the circuits has not been measured.
+- RTX 3050 at 1920x1080 (2.4.0): High 109 to 113 FPS in Free Roam and 116 on Suncoast, Ultra 98 in Free
+  Roam. Ultra on the circuits has not been measured.
+- Moving cars still have slightly rough edges on Medium: only High and Ultra have MSAA.
 - Faces of pedestrians look modelled within two metres; trousers stretch in a wide stride.
 - White flowers still stand in dense drifts on some verges.
 - The road close to the car softens a little at speed.

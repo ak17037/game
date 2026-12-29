@@ -89,7 +89,7 @@ export class Race {
       this.entries.push(entry);
     });
     this.player = this.entries.find((e) => e.isPlayer);
-    if (this.timeTrial) { this.phase = 'green'; this.time = 0; this.message('Time trial — flying lap starts at the line', 'info'); }
+    if (this.timeTrial) { this.phase = 'green'; this.time = 0; this.message('The timed lap starts at the line', 'info'); }
   }
 
   message(text, type = 'info', entry = null) {
@@ -141,7 +141,7 @@ export class Race {
       if (this.phaseTime >= this.lightsOutAt) {
         this.phase = 'green'; this.phaseTime = 0; this.lights = 0; this.time = 0;
         this.events.push({ type: 'go' });
-        this.message('LIGHTS OUT — GO!', 'flag');
+        this.message('Lights out!', 'flag');
         const p = this.player;
         if (p && Math.abs(p.dist - p.gridDist) > 0.8 && this.rules.penalties) this.penalize(p, 5, 'Jump start');
       }
@@ -295,10 +295,10 @@ export class Race {
           e.offExcursion = false;
           e.warnings++;
           if (this.rules.penalties && !this.timeTrial) {
-            if (e.warnings === 3) { this.message('BLACK & WHITE FLAG — Track limits, final warning', 'warn', e); e.bwFlag = this.wallTime; }
+            if (e.warnings === 3) { this.message('Track limits: last warning', 'warn', e); e.bwFlag = this.wallTime; }
             else if (e.warnings > 3) this.penalize(e, 5, 'Track limits');
-            else this.message(`Track limits warning ${e.warnings}/3 — lap time deleted`, 'warn', e);
-          } else if (e.isPlayer) this.message('Track limits — lap invalidated', 'warn', e);
+            else this.message(`Track limits warning ${e.warnings}/3, lap time deleted`, 'warn', e);
+          } else if (e.isPlayer) this.message('Track limits: lap not valid', 'warn', e);
         }
         e.offTime = 0;
       }
@@ -354,7 +354,7 @@ export class Race {
     if (!this.drsEnabled && e.position === 1 && e.lap >= 2 && this.rules.drs && !this.wet && this.mode !== 'timetrial') { this.drsEnabled = true; this.message('DRS ENABLED', 'flag'); }
     // finish
     if (!this.timeTrial) {
-      if (!this.chequered && e.lap >= this.laps) { this.chequered = true; this.phase = 'chequered'; this.message('CHEQUERED FLAG', 'flag'); }
+      if (!this.chequered && e.lap >= this.laps) { this.chequered = true; this.phase = 'chequered'; this.message('Chequered flag', 'flag'); }
       if (this.chequered) this.finishEntry(e);
     } else if (e.lap >= this.laps) {
       this.finishEntry(e);
@@ -378,7 +378,7 @@ export class Race {
   penalize(e, seconds, reason) {
     e.penalties += seconds;
     e.penaltyLog.push({ seconds, reason, lap: e.lap + 1, t: this.time });
-    this.message(`${seconds}s TIME PENALTY — ${reason}`, 'penalty', e);
+    this.message(`${seconds} s penalty: ${reason}`, 'penalty', e);
     if (e.isPlayer) this.events.push({ type: 'penalty' });
   }
 
@@ -394,7 +394,7 @@ export class Race {
       const off = Math.abs(v.q.lat) > tr.halfW + 3;
       if ((v.speed < 12 && off) || v.speed < 4) {
         const sec = this.sectorOf(tr.wrapS(e.dist));
-        if (this.sectorYellow[sec] <= 0) this.message(`YELLOW FLAG — Sector ${sec + 1}`, 'flag');
+        if (this.sectorYellow[sec] <= 0) this.message(`Yellow flag in sector ${sec + 1}`, 'flag');
         this.sectorYellow[sec] = 5;
       }
     }
@@ -420,7 +420,7 @@ export class Race {
       if (o.lap > p.lap && o.dist < p.dist && p.dist - o.dist < 50) blue = true;
     }
     if (blue && this.rules.flags) {
-      if (!p.blue) this.message('BLUE FLAG — let the faster car through', 'flag');
+      if (!p.blue) this.message('Blue flag: let the faster car through', 'flag');
       p.blueTime += dt;
       if (p.blueTime > 10 && this.rules.penalties) { p.blueTime = 0; this.penalize(p, 5, 'Ignoring blue flags'); }
     } else p.blueTime = Math.max(0, p.blueTime - dt);
@@ -497,10 +497,10 @@ export class Race {
     if (e.pitState === 'entering' && rel > 70) e.pitState = 'lane';
     if (e.pitState === 'lane' && rel >= box - 1.2 && v.speed < 1.2) {
       e.pitState = 'stopped'; e.pitTimer = this.service(e); e.pitLap = true;
-      this.message(`Pit stop — ${COMPOUNDS[e.compound].name} tyres`, 'info', e);
+      this.message(`Pit stop: ${COMPOUNDS[e.compound].name} tyres`, 'info', e);
     }
     if (e.pitState === 'lane' && rel > box + 4) { e.pitState = 'stopped'; e.pitTimer = this.service(e); } // overshoot safety
-    if (e.pitState === 'stopped') { e.pitTimer -= dt; if (e.pitTimer <= 0) { e.pitState = 'exiting'; e.pitStops++; this.message('Released — go go go!', 'info', e); } }
+    if (e.pitState === 'stopped') { e.pitTimer -= dt; if (e.pitTimer <= 0) { e.pitState = 'exiting'; e.pitStops++; this.message('Go!', 'info', e); } }
     if (e.pitState === 'exiting' && rel > len + 60 && rel < len + 400) { e.pitState = null; if (e._pilot) e._pilot = null; }
   }
 
@@ -512,7 +512,7 @@ export class Race {
     v.ghost = true;
     e.ghostTimer = 3;
     e.lapValid = false;
-    if (e.isPlayer) this.message('Car recovered to the track — lap invalidated', 'warn', e);
+    if (e.isPlayer) this.message('Back on the track. Lap not valid', 'warn', e);
   }
 
   // per-frame housekeeping not tied to the physics rate

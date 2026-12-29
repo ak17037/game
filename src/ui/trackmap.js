@@ -10,7 +10,7 @@ export function getTrack(id) {
   return cache.get(key);
 }
 
-const SECTOR_COLORS = ['#ff3b2f', '#2ee6c5', '#ffd23f'];
+const SECTOR_COLORS = ['#ee6a50', '#74b2dd', '#f5b81c'];
 
 // options: { sectors, drs, corners, pit, start, line, mono, width }
 export function drawTrackMap(g, track, W, H, o = {}) {
@@ -52,7 +52,7 @@ export function drawTrackMap(g, track, W, H, o = {}) {
       g.strokeStyle = SECTOR_COLORS[s]; g.lineWidth = lw; path(0, a, e, false); g.stroke();
     }
   } else {
-    g.strokeStyle = o.mono || '#e9edf1'; g.lineWidth = lw; path(0); g.stroke();
+    g.strokeStyle = o.mono || '#f3f0e7'; g.lineWidth = lw; path(0); g.stroke();
   }
   if (o.drs) {
     g.strokeStyle = 'rgba(255,255,255,0.95)'; g.lineWidth = Math.max(1.5, lw * 0.28); g.setLineDash([4, 4]);
@@ -88,7 +88,7 @@ export function drawTrackMap(g, track, W, H, o = {}) {
       const x = X(track.px[k] + track.nx[k] * side * off), z = Z(track.pz[k] + track.nz[k] * side * off);
       g.fillStyle = 'rgba(8,9,12,0.85)'; g.beginPath(); g.arc(x, z, 9, 0, Math.PI * 2); g.fill();
       g.strokeStyle = 'rgba(255,255,255,0.35)'; g.lineWidth = 1; g.stroke();
-      g.fillStyle = '#e9edf1'; g.fillText(String(c.number), x, z + 0.5);
+      g.fillStyle = '#f3f0e7'; g.fillText(String(c.number), x, z + 0.5);
     }
   }
   return { X, Z, scale };
@@ -103,7 +103,7 @@ export function drawElevation(g, track, W, H) {
   const X = (i) => pad.l + (i / N) * (W - pad.l - pad.r);
   const Y = (y) => H - pad.b - ((y - min) / span) * (H - pad.t - pad.b);
   g.clearRect(0, 0, W, H);
-  g.strokeStyle = 'rgba(255,255,255,0.07)'; g.fillStyle = '#8b96a3'; g.font = '10px Consolas, monospace'; g.lineWidth = 1;
+  g.strokeStyle = 'rgba(255,255,255,0.07)'; g.fillStyle = '#b0b4ae'; g.font = '10px Bahnschrift, sans-serif'; g.lineWidth = 1;
   for (let k = 0; k <= 2; k++) {
     const y = min + (span * k) / 2;
     g.beginPath(); g.moveTo(pad.l, Y(y)); g.lineTo(W - pad.r, Y(y)); g.stroke();
@@ -118,7 +118,7 @@ export function drawElevation(g, track, W, H) {
   g.lineTo(X(N), Y(min)); g.closePath(); g.fillStyle = grad; g.fill();
   g.beginPath();
   for (let i = 0; i < N; i += 2) i ? g.lineTo(X(i), Y(track.py[i])) : g.moveTo(X(i), Y(track.py[i]));
-  g.strokeStyle = '#ff3b2f'; g.lineWidth = 2; g.stroke();
-  g.fillStyle = '#8b96a3';
+  g.strokeStyle = '#ee6a50'; g.lineWidth = 2; g.stroke();
+  g.fillStyle = '#b0b4ae';
   for (let km = 0; km <= track.length / 1000; km++) g.fillText(`${km} km`, X((km * 1000) / track.ds) - 8, H - 6);
 }

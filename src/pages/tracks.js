@@ -14,13 +14,13 @@ const app = $('#app');
 let sel = new URLSearchParams(location.search).get('id') || d.event.trackId;
 app.innerHTML = `
   <div class="page-head">
-    <div><p class="eyebrow">Circuit guide</p><h1 id="tName"></h1><p class="lead" id="tDesc"></p></div>
+    <div><h1 id="tName"></h1><p class="lead" id="tDesc"></p></div>
     <div class="row" id="picker"></div>
   </div>
   <div class="split">
     <div class="grid">
       <section class="card flush"><canvas id="map" class="chart"></canvas>
-        <div class="legend" style="padding:0 20px 16px"><span><i style="background:#ff3b2f"></i>Sector 1</span><span><i style="background:#2ee6c5"></i>Sector 2</span><span><i style="background:#ffd23f"></i>Sector 3</span><span><i style="background:#fff"></i>DRS zone (dashed)</span><span><i style="background:#b14dff"></i>Racing line</span><span><i style="background:rgba(255,255,255,0.3)"></i>Pit lane</span></div>
+        <div class="legend" style="padding:0 20px 16px"><span><i style="background:#ee6a50"></i>Sector 1</span><span><i style="background:#74b2dd"></i>Sector 2</span><span><i style="background:#f5b81c"></i>Sector 3</span><span><i style="background:#fff"></i>DRS zone (dashed)</span><span><i style="background:#c993e6"></i>Racing line</span><span><i style="background:rgba(255,255,255,0.3)"></i>Pit lane</span></div>
       </section>
       <section class="card"><div class="card-title"><h2>Elevation</h2></div><canvas id="elev" class="chart"></canvas></section>
     </div>
@@ -28,7 +28,7 @@ app.innerHTML = `
       <section class="card accent"><div class="card-title"><h2>Fact sheet</h2></div><div id="facts"></div></section>
       <section class="card"><div class="card-title"><h2>Corners</h2></div><div style="max-height:340px;overflow:auto"><table class="data"><thead><tr><th>#</th><th>Dir</th><th class="num">Radius</th><th class="num">Approach</th></tr></thead><tbody id="corners"></tbody></table></div></section>
       <section class="card"><div class="card-title"><h2>Your records</h2></div><table class="data"><thead><tr><th>Car</th><th class="num">Best lap</th><th class="num">Theoretical</th></tr></thead><tbody id="records"></tbody></table></section>
-      <button class="btn primary" id="raceHere">Race here <span class="arrow">→</span></button>
+      <button class="btn primary" id="raceHere">Race here</button>
     </div>
   </div>`;
 

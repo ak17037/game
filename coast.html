@@ -33,42 +33,42 @@
   <!-- Loading gate: textures are generated and shaders pre-compiled before reveal -->
   <div id="loader">
     <div class="loader-inner">
-      <div class="brand big">HR<em>/</em>06</div>
+      <div class="brand big">Coast Run</div>
       <div class="loader-bar"><i id="loadBar"></i></div>
-      <div class="loader-status" id="loadStatus">PREPARING THE COAST</div>
+      <div class="loader-status" id="loadStatus">Preparing the coast</div>
     </div>
   </div>
 
   <!-- Title screen over the live 3D showcase -->
   <section id="intro">
     <div class="intro-col">
-      <div class="eyebrow">HORIZON RUN · SUNCOAST</div>
-      <h1>CHASE<br />THE <span>HORIZON.</span></h1>
-      <p>Take the wheel, find your racing line and carve the Suncoast. Every hit has a cost. Every clean pass earns style.</p>
+      <h1>Coast Run</h1>
+      <p>The Suncoast highway from golden hour into the night. Drive it freely, or race the clock and the locals.</p>
       <div class="intro-actions">
-        <button class="btn cta" id="startDrive">START FREE DRIVE <b>↗</b></button>
-        <button class="btn" data-open="events">EVENTS</button>
-        <button class="btn" data-open="garage">GARAGE</button>
-        <button class="btn" data-open="setup">SETUP</button>
+        <button class="btn cta" id="startDrive">Start free drive</button>
+        <button class="btn" data-open="events">Events</button>
+        <button class="btn" data-open="garage">Garage</button>
+        <button class="btn" data-open="setup">Setup</button>
+        <a class="btn" href="index.html">Main menu</a>
       </div>
-      <div class="fine">WASD / ARROWS DRIVE · SHIFT BOOST · SPACE HANDBRAKE · C CAMERA · ESC PAUSE · DRAG / SCROLL TO ORBIT</div>
+      <div class="fine">WASD or arrows drive, Shift boosts, Space is the handbrake, C changes the camera, Esc pauses.</div>
     </div>
   </section>
 
   <!-- In-race HUD -->
   <div id="hud">
     <header class="hud-top">
-      <a class="brand hub-link" href="index.html" title="Back to Horizon Run">HR<em>/</em>06<small>HORIZON RUN · SUNCOAST</small></a>
+      <a class="brand hub-link" href="index.html" title="Back to Horizon Run">Horizon Run</a>
       <nav class="hud-nav">
-        <button data-open="garage">GARAGE</button>
-        <button data-open="events">EVENTS</button>
-        <button data-open="map">MAP</button>
-        <button data-open="setup">SETUP</button>
+        <button data-open="garage">Garage</button>
+        <button data-open="events">Events</button>
+        <button data-open="map">Map</button>
+        <button data-open="setup">Setup</button>
         <button data-open="pause" aria-label="Pause">II</button>
       </nav>
       <div class="hud-event">
-        <b id="eventName">FREE DRIVE</b>
-        <span id="eventInfo">SUNCOAST · CLEAR</span>
+        <b id="eventName">Free drive</b>
+        <span id="eventInfo">Suncoast · clear</span>
         <strong id="eventTimer"></strong>
       </div>
     </header>
@@ -80,42 +80,42 @@
         <div class="tach-read">
           <div class="speed" id="speed">0</div>
           <div class="unit">KM/H</div>
-          <div class="gear"><span id="gear">1</span><small id="gearMode">AUTO</small></div>
+          <div class="gear"><span id="gear">1</span><small id="gearMode">Auto</small></div>
         </div>
       </div>
       <div class="meters">
-        <div class="meter"><label>NITRO</label><div class="bar nitro"><i id="nitro"></i></div></div>
-        <div class="meter"><label>BODY</label><div class="bar body"><i id="damage"></i></div><span id="damageText">CLEAN</span></div>
+        <div class="meter"><label>Nitro</label><div class="bar nitro"><i id="nitro"></i></div></div>
+        <div class="meter"><label>Body</label><div class="bar body"><i id="damage"></i></div><span id="damageText">Clean</span></div>
       </div>
     </div>
 
     <div class="side">
       <canvas id="minimap" width="200" height="200"></canvas>
       <div class="stats">
-        <div><label>DIST</label><b id="distance">0.00</b><small>KM</small></div>
-        <div><label>STYLE</label><b id="score">0</b></div>
-        <div class="combo" id="comboBox"><label>COMBO</label><b id="combo">x1</b></div>
+        <div><label>Dist</label><b id="distance">0.00</b><small>KM</small></div>
+        <div><label>Style</label><b id="score">0</b></div>
+        <div class="combo" id="comboBox"><label>Combo</label><b id="combo">x1</b></div>
       </div>
     </div>
 
     <div class="toast" id="toast"></div>
     <div class="countdown" id="countdown"></div>
-    <div class="keys" id="keysHint"><kbd>W</kbd><kbd>A</kbd><kbd>S</kbd><kbd>D</kbd> DRIVE <kbd>SHIFT</kbd> BOOST <kbd>SPACE</kbd> DRIFT <kbd>C</kbd> CAMERA <kbd>ESC</kbd> PAUSE</div>
+    <div class="keys" id="keysHint"><kbd>W</kbd><kbd>A</kbd><kbd>S</kbd><kbd>D</kbd> Drive <kbd>Shift</kbd> Boost <kbd>Space</kbd> Drift <kbd>C</kbd> Camera <kbd>Esc</kbd> Pause</div>
   </div>
 
   <!-- Menu: single column over the live world; the camera swings into a showcase orbit -->
   <div id="menu" aria-hidden="true">
     <aside class="menu-col">
       <nav class="tabs" id="tabs">
-        <button data-tab="garage">GARAGE</button>
-        <button data-tab="events">EVENTS</button>
-        <button data-tab="map">MAP</button>
-        <button data-tab="setup">SETUP</button>
-        <button data-tab="pause">SESSION</button>
+        <button data-tab="garage">Garage</button>
+        <button data-tab="events">Events</button>
+        <button data-tab="map">Map</button>
+        <button data-tab="setup">Setup</button>
+        <button data-tab="pause">Session</button>
       </nav>
       <header class="menu-head">
         <div>
-          <div class="eyebrow" id="menuEyebrow"></div>
+          <div id="menuEyebrow" hidden></div>
           <h2 id="menuTitle"></h2>
         </div>
         <button class="x" id="menuClose" aria-label="Close">✕</button>
@@ -128,7 +128,7 @@
   <div class="mobile">
     <button data-key="a">◀</button><button data-key="d">▶</button>
     <span></span>
-    <button data-key="s">▼</button><button data-key="shift" class="boost">BOOST</button><button data-key="w">▲</button>
+    <button data-key="s">▼</button><button data-key="shift" class="boost">Boost</button><button data-key="w">▲</button>
   </div>
 
   <script src="dist/coast.js"></script>

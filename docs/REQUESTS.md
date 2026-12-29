@@ -1850,3 +1850,9 @@ then commit an push
 > why the graphics and texture and surface of car and backgorund is soo blury and pixel cut didn't i say it you do better fix this properly
 
 > push it live and also made a claude rule guide md file of all the commands i give you in this chat specially last 6-7 hours which make it releastic game(not properly) and other also
+
+## 29 December 2026: steering, city map, new pages
+
+> there are some problems in free roam there still glitches of side and moving cars also who the hell said you to turn the main user car fully computerizally i said just make it naturally by user so said user feel they turn it not fuly by computer take reference from gta 5 and 6 then change the map also make it show the whole city not only roads or lane and also user can see it when click on it then also redesign the all whole panel and pages fully this looks soo ai generated take reference ui ux pro max repo or anything else
+
+> Also release it for dowload

@@ -12,7 +12,8 @@ const winRate = P.races ? Math.round((P.wins / P.races) * 100) : 0;
 
 app.innerHTML = `
   <div class="page-head">
-    <div><p class="eyebrow">Career</p><h1>${esc(P.name)} <span class="red">#${P.number}</span></h1><p class="lead">Racing since ${dateStr(P.created)}. Every session you finish updates these numbers.</p></div>
+    <div><h1>${esc(P.name)} #${P.number}</h1><p class="lead">Driving since ${dateStr(P.created)}.</p></div>
+    <a class="btn" href="${page('results')}">Last result in detail</a>
   </div>
   <div class="stats card" style="margin-bottom:18px">
     <div class="stat"><b>${P.races}</b><span>Races</span></div>
@@ -21,19 +22,19 @@ app.innerHTML = `
     <div class="stat"><b>${P.poles}</b><span>Pole starts</span></div>
     <div class="stat"><b>${P.fastestLaps}</b><span>Fastest laps</span></div>
     <div class="stat"><b>${winRate}%</b><span>Win rate</span></div>
-    <div class="stat"><b>${P.distance.toFixed(1)}</b><span>Km driven</span></div>
+    <div class="stat"><b>${P.distance.toFixed(1)}</b><span>km driven</span></div>
     <div class="stat"><b>${P.penalties}</b><span>Penalties</span></div>
   </div>
   <div class="split">
     <div class="grid">
       <section class="card"><div class="card-title"><h2>Personal records</h2></div>
-        <table class="data"><thead><tr><th>Circuit</th>${CARS.map((c) => `<th class="num">${esc(c.name)}</th>`).join('')}</tr></thead><tbody>
+        <div class="scroll"><table class="data"><thead><tr><th>Circuit</th>${CARS.map((c) => `<th class="num">${esc(c.name)}</th>`).join('')}</tr></thead><tbody>
         ${TRACKS.map((t) => `<tr><td><a href="${page('tracks')}?id=${t.id}">${esc(t.name)}</a></td>${CARS.map((c) => { const r = P.records[recordKey(t.id, c.id)]; return `<td class="num mono">${r ? formatTime(r.time) : '<span class="mute">—</span>'}</td>`; }).join('')}</tr>`).join('')}
-        </tbody></table></section>
+        </tbody></table></div></section>
       <section class="card"><div class="card-title"><h2>Recent sessions</h2></div>
         ${P.history.length ? `<table class="data"><thead><tr><th>Date</th><th>Event</th><th>Circuit</th><th>Car</th><th class="num">Result</th><th class="num">Best lap</th></tr></thead><tbody>
         ${P.history.map((r) => `<tr><td>${dateStr(r.date)}</td><td>${esc(MODES[r.mode] ? MODES[r.mode].name : r.mode)}</td><td>${esc(trackById(r.trackId).name)}</td><td>${esc(carById(r.carId).name)}</td><td class="num">${r.retired ? '<span class="red">DNF</span>' : r.mode === 'timetrial' ? 'Solo' : `${ordinal(r.pos)} / ${r.field}`}</td><td class="num mono">${formatTime(r.bestLap)}</td></tr>`).join('')}
-        </tbody></table>` : `<p class="mute" style="margin:0">No sessions yet — <a class="red" href="${page('race')}">go racing</a>.</p>`}</section>
+        </tbody></table>` : `<p class="mute" style="margin:0">No sessions yet. <a class="yellow" href="${page('race')}">Start a race</a>.</p>`}</section>
     </div>
     <div class="grid">
       <section class="card accent"><div class="card-title"><h2>Driver</h2></div><div id="driver"></div></section>
@@ -69,9 +70,9 @@ if (races.length) {
   races.forEach((r, k) => {
     const v = r.retired ? 0 : 1 - (r.pos - 1) / Math.max(1, maxF - 1);
     const hh = 8 + v * (H - 30);
-    g.fillStyle = r.retired ? '#5d6773' : r.pos === 1 ? '#ffd23f' : r.pos <= 3 ? '#ff3b2f' : '#2ee6c5';
+    g.fillStyle = r.retired ? '#5d6773' : r.pos === 1 ? '#f5b81c' : r.pos <= 3 ? '#ee6a50' : '#74b2dd';
     g.fillRect(10 + k * bw + 2, H - 14 - hh, bw - 4, hh);
-    g.fillStyle = '#8b96a3'; g.font = '10px Consolas, monospace'; g.textAlign = 'center';
+    g.fillStyle = '#b0b4ae'; g.font = '10px Bahnschrift, sans-serif'; g.textAlign = 'center';
     g.fillText(r.retired ? 'DNF' : `P${r.pos}`, 10 + k * bw + bw / 2, H - 2);
   });
-} else { g.fillStyle = '#8b96a3'; g.font = '13px sans-serif'; g.fillText('No races yet.', 10, 30); }
+} else { g.fillStyle = '#b0b4ae'; g.font = '13px sans-serif'; g.fillText('No races yet.', 10, 30); }

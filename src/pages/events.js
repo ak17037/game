@@ -14,24 +14,23 @@ const app = $('#app');
 
 app.innerHTML = `
   <div class="page-head">
-    <div><p class="eyebrow">Race weekend</p><h1>Event setup</h1><p class="lead">Pick a format and circuit, set the field and conditions, and choose which parts of the sporting regulations race control enforces.</p></div>
-    <div class="row"><a class="btn" href="${page('garage')}">Garage</a><button class="btn primary big" id="go">Start event <span class="arrow">→</span></button></div>
+    <h1>Set up a race</h1>
   </div>
   <div class="split">
     <div class="grid">
-      <section class="card"><div class="card-title"><h2>Format</h2></div><div class="tiles" id="modes"></div>
-        <a class="roam-entry" href="${page('roam')}"><div><b>Free Roam</b><span>No race: the car, livery and setup from your garage in an open city. Uses the weather, time of day and world seed set below.</span></div><span class="btn">Drive <span class="arrow">→</span></span></a></section>
+      <section class="card"><div class="card-title"><h2>Format</h2></div><div class="tiles" id="modes"></div></section>
       <section class="card"><div class="card-title"><h2>Circuit</h2><span class="mute" id="trackNote"></span></div><div class="tiles" id="tracks"></div>
-        <div class="field seed-field"><div class="field-label"><span>World seed</span><b id="seedName"></b></div><div class="row" style="gap:8px"><input id="seed" class="input" inputmode="numeric" autocomplete="off" aria-label="World seed"><button class="btn small" id="seedNew" type="button">New city</button></div><div class="hint">One number lays out everything: the generated street circuit, and the streets, buildings, trees and hills around every other track. The same number always gives the same world. Lap records of the generated circuit are kept per seed.</div></div></section>
+        <div class="field seed-field"><div class="field-label"><span>World seed</span><b id="seedName"></b></div><div class="row" style="flex-wrap:nowrap"><input id="seed" class="input" inputmode="numeric" autocomplete="off" aria-label="World seed"><button class="btn small" id="seedNew" type="button">New city</button></div><div class="hint">This number lays out the Free Roam city and the street circuit. The same number always gives the same place.</div></div></section>
       <section class="card"><div class="card-title"><h2>Field &amp; length</h2></div><div class="grid cols-2" id="field"></div></section>
       <section class="card"><div class="card-title"><h2>Conditions</h2></div><div id="cond"></div></section>
     </div>
     <div class="grid">
       <section class="card accent" id="summary"></section>
-      <section class="card"><div class="card-title"><h2>Regulations</h2><a class="mute" href="${page('rules')}">Read the rulebook →</a></div><div id="rules"></div></section>
+      <section class="card"><div class="card-title"><h2>Regulations</h2><a class="mute" href="${page('rules')}">Rulebook</a></div><div id="rules"></div></section>
       <section class="card hidden" id="champ"></section>
     </div>
   </div>`;
+app.after(h('<div class="actionbar"><div><div class="what" id="what"></div><div class="row"><button class="btn primary big" id="go">Start race</button></div></div></div>'));
 
 function persist() { save(d); renderSummary(); }
 
@@ -134,6 +133,7 @@ function renderSummary() {
       ['Conditions', `${WEATHER[ev.weather].name} · ${time}`],
       ['Rules', Object.entries(R).filter(([, v]) => v).length + ' of ' + Object.keys(R).length + ' active'],
     ])}`;
+  $('#what').innerHTML = `${esc(ev.mode === 'championship' ? 'Championship' : `${MODES[ev.mode].name}, ${def.name}`)}<span>${esc(car.name)} · ${ev.mode === 'championship' ? '3 rounds' : `${laps} lap${laps > 1 ? 's' : ''}`} · ${WEATHER[ev.weather].name}, ${esc(time.toLowerCase())}</span>`;
   $('#trackNote').textContent = ev.mode === 'championship' ? 'Championship visits the three permanent circuits' : '';
 }
 renderSummary();
